@@ -1,0 +1,436 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+)
+
+// fakeClock lets tests move time forward deterministically.
+type fakeClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *fakeClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+func newTestStore(t *testing.T) (*Store, *fakeClock, string) {
+	t.Helper()
+	clk := &fakeClock{t: time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)}
+	path := filepath.Join(t.TempDir(), "jobs.db")
+	s, err := Open(path, Options{Now: clk.Now, Lease: 2 * time.Minute})
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s, clk, path
+}
+
+func produceJob(key string) NewJob {
+	return NewJob{
+		IdempotencyKey: key,
+		Kind:           KindProduce,
+		Agent:          "claude",
+		Mode:           ModeNew,
+		Permission:     PermWorkspaceWrite,
+		Workdir:        "/work/demo",
+		Prompt:         "write a haiku",
+		MaxAttempts:    3,
+	}
+}
+
+func mustCreate(t *testing.T, s *Store, nj NewJob) Job {
+	t.Helper()
+	j, _, err := s.CreateJob(context.Background(), nj, "reed", false)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	return j
+}
+
+func mustClaim(t *testing.T, s *Store, worker string, agents ...string) Job {
+	t.Helper()
+	if len(agents) == 0 {
+		agents = []string{"claude", "codex"}
+	}
+	j, err := s.Claim(context.Background(), worker, agents)
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if j == nil {
+		t.Fatalf("claim: expected a job, got none")
+	}
+	return *j
+}
+
+func TestCreateJobIsIdempotent(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+
+	a, created, err := s.CreateJob(ctx, produceJob("k1"), "reed", false)
+	if err != nil || !created {
+		t.Fatalf("first create: created=%v err=%v", created, err)
+	}
+	b, created, err := s.CreateJob(ctx, produceJob("k1"), "reed", false)
+	if err != nil {
+		t.Fatalf("second create: %v", err)
+	}
+	if created {
+		t.Fatalf("second create with same key must not create a new job")
+	}
+	if a.ID != b.ID {
+		t.Fatalf("expected same job, got %s and %s", a.ID, b.ID)
+	}
+	jobs, err := s.List(ctx, ListFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 1 {
+		t.Fatalf("expected exactly 1 job, got %d", len(jobs))
+	}
+}
+
+func TestCreateJobValidation(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	cases := map[string]func(*NewJob){
+		"missing key":      func(j *NewJob) { j.IdempotencyKey = "" },
+		"bad kind":         func(j *NewJob) { j.Kind = KindFix },
+		"bad permission":   func(j *NewJob) { j.Permission = "root" },
+		"resume no sess":   func(j *NewJob) { j.Mode = ModeResume },
+		"empty prompt":     func(j *NewJob) { j.Prompt = "" },
+		"artifact escapes": func(j *NewJob) { j.ExpectedArtifacts = []string{"../x"} },
+		"artifact abs":     func(j *NewJob) { j.ExpectedArtifacts = []string{"/etc/passwd"} },
+		"bad schema":       func(j *NewJob) { j.OutputSchema = json.RawMessage(`[1]`) },
+	}
+	for name, mut := range cases {
+		t.Run(name, func(t *testing.T) {
+			nj := produceJob("v-" + name)
+			mut(&nj)
+			_, _, err := s.CreateJob(context.Background(), nj, "reed", false)
+			if !errors.Is(err, ErrValidation) {
+				t.Fatalf("expected ErrValidation, got %v", err)
+			}
+		})
+	}
+}
+
+func TestApprovalGate(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	j, _, err := s.CreateJob(ctx, produceJob("k"), "muse", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j.State != StateAwaitingApproval {
+		t.Fatalf("state = %s", j.State)
+	}
+	if got, _ := s.Claim(ctx, "w1", []string{"claude"}); got != nil {
+		t.Fatalf("awaiting_approval job must not be claimable")
+	}
+	if _, err := s.Approve(ctx, j.ID, "reed"); err != nil {
+		t.Fatal(err)
+	}
+	mustClaim(t, s, "w1")
+	if _, err := s.Approve(ctx, j.ID, "reed"); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("approving a running job: expected ErrInvalidState, got %v", err)
+	}
+}
+
+func TestConcurrentClaimHandsOutJobOnce(t *testing.T) {
+	s, clk, path := newTestStore(t)
+	mustCreate(t, s, produceJob("only"))
+
+	// A second, independent connection pool simulates a separate process.
+	s2, err := Open(path, Options{Now: clk.Now, Lease: 2 * time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+
+	const n = 16
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	got := 0
+	errs := []error{}
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		st := s
+		if i%2 == 1 {
+			st = s2
+		}
+		go func(st *Store, i int) {
+			defer wg.Done()
+			j, err := st.Claim(context.Background(), "w", []string{"claude"})
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				errs = append(errs, err)
+				return
+			}
+			if j != nil {
+				got++
+			}
+		}(st, i)
+	}
+	wg.Wait()
+	if len(errs) > 0 {
+		t.Fatalf("claim errors: %v", errs)
+	}
+	if got != 1 {
+		t.Fatalf("expected exactly 1 successful claim, got %d", got)
+	}
+}
+
+func TestClaimFiltersByAgent(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	mustCreate(t, s, produceJob("k"))
+	if j, _ := s.Claim(context.Background(), "w", []string{"codex"}); j != nil {
+		t.Fatalf("codex-only worker must not get a claude job")
+	}
+}
+
+func TestExpiredLeaseReturnsJobToQueue(t *testing.T) {
+	s, clk, _ := newTestStore(t)
+	ctx := context.Background()
+	j := mustCreate(t, s, produceJob("k"))
+	first := mustClaim(t, s, "w1")
+	if first.Attempt != 1 {
+		t.Fatalf("attempt = %d", first.Attempt)
+	}
+
+	clk.Advance(3 * time.Minute) // past the 2 minute lease
+	n, err := s.Reap(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("reaped %d jobs, want 1", n)
+	}
+	got, _ := s.Get(ctx, j.ID)
+	if got.State != StateQueued || got.LeaseOwner != "" {
+		t.Fatalf("after reap: state=%s owner=%q", got.State, got.LeaseOwner)
+	}
+	second := mustClaim(t, s, "w2")
+	if second.Attempt != 2 || second.LeaseOwner != "w2" {
+		t.Fatalf("second claim: attempt=%d owner=%s", second.Attempt, second.LeaseOwner)
+	}
+}
+
+func TestClaimReapsExpiredLeasesItself(t *testing.T) {
+	s, clk, _ := newTestStore(t)
+	mustCreate(t, s, produceJob("k"))
+	mustClaim(t, s, "w1")
+	clk.Advance(3 * time.Minute)
+	j := mustClaim(t, s, "w2") // no separate reaper run
+	if j.Attempt != 2 {
+		t.Fatalf("attempt = %d", j.Attempt)
+	}
+}
+
+func TestHeartbeatExtendsLease(t *testing.T) {
+	s, clk, _ := newTestStore(t)
+	ctx := context.Background()
+	mustCreate(t, s, produceJob("k"))
+	j := mustClaim(t, s, "w1")
+	clk.Advance(90 * time.Second)
+	hb, err := s.Heartbeat(ctx, j.ID, Lease{Owner: "w1", Attempt: 1}, HeartbeatInput{Started: true, AgentSessionID: "sess-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hb.StartedAt == nil || hb.AgentSessionID != "sess-1" {
+		t.Fatalf("heartbeat did not record start/session: %+v", hb)
+	}
+	clk.Advance(90 * time.Second) // 180s after claim, 90s after heartbeat
+	if n, _ := s.Reap(ctx); n != 0 {
+		t.Fatalf("lease should have been extended, reaped %d", n)
+	}
+}
+
+func TestStaleAttemptIsRejected(t *testing.T) {
+	s, clk, _ := newTestStore(t)
+	ctx := context.Background()
+	mustCreate(t, s, produceJob("k"))
+	old := mustClaim(t, s, "w1")
+	clk.Advance(3 * time.Minute)
+	cur := mustClaim(t, s, "w2")
+
+	oldLease := Lease{Owner: "w1", Attempt: old.Attempt}
+	if _, err := s.Complete(ctx, old.ID, oldLease, CompleteInput{Result: json.RawMessage(`{"text":"late"}`)}); !errors.Is(err, ErrLeaseMismatch) {
+		t.Fatalf("stale complete: expected ErrLeaseMismatch, got %v", err)
+	}
+	if _, err := s.Heartbeat(ctx, old.ID, oldLease, HeartbeatInput{}); !errors.Is(err, ErrLeaseMismatch) {
+		t.Fatalf("stale heartbeat: expected ErrLeaseMismatch, got %v", err)
+	}
+	if _, err := s.Fail(ctx, old.ID, oldLease, FailInput{ErrorClass: "nonzero_exit"}); !errors.Is(err, ErrLeaseMismatch) {
+		t.Fatalf("stale fail: expected ErrLeaseMismatch, got %v", err)
+	}
+	// Same owner name but an old attempt number is stale too.
+	if _, err := s.Complete(ctx, cur.ID, Lease{Owner: "w2", Attempt: 1}, CompleteInput{}); !errors.Is(err, ErrLeaseMismatch) {
+		t.Fatalf("wrong attempt: expected ErrLeaseMismatch, got %v", err)
+	}
+	done, err := s.Complete(ctx, cur.ID, Lease{Owner: "w2", Attempt: cur.Attempt}, CompleteInput{Result: json.RawMessage(`{"text":"ok"}`)})
+	if err != nil {
+		t.Fatalf("current complete: %v", err)
+	}
+	if done.State != StateSucceeded {
+		t.Fatalf("state = %s", done.State)
+	}
+}
+
+func TestCompleteAfterLeaseExpiryIsRejected(t *testing.T) {
+	s, clk, _ := newTestStore(t)
+	mustCreate(t, s, produceJob("k"))
+	j := mustClaim(t, s, "w1")
+	clk.Advance(3 * time.Minute) // expired, but not reaped yet
+	_, err := s.Complete(context.Background(), j.ID, Lease{Owner: "w1", Attempt: 1}, CompleteInput{})
+	if !errors.Is(err, ErrLeaseMismatch) {
+		t.Fatalf("expected ErrLeaseMismatch, got %v", err)
+	}
+}
+
+func TestCompleteIsIdempotentForSameAttempt(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	nj := produceJob("k")
+	nj.AutoReview = boolPtr(false)
+	mustCreate(t, s, nj)
+	j := mustClaim(t, s, "w1")
+	l := Lease{Owner: "w1", Attempt: 1}
+	if _, err := s.Complete(ctx, j.ID, l, CompleteInput{Result: json.RawMessage(`{"text":"a"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	// The worker's outbox may resend after a lost response.
+	again, err := s.Complete(ctx, j.ID, l, CompleteInput{Result: json.RawMessage(`{"text":"a"}`)})
+	if err != nil {
+		t.Fatalf("resend must succeed idempotently: %v", err)
+	}
+	if again.State != StateSucceeded {
+		t.Fatalf("state = %s", again.State)
+	}
+	evs, _ := s.Events(ctx, j.ID)
+	completed := 0
+	for _, e := range evs {
+		if e.Type == "completed" {
+			completed++
+		}
+	}
+	if completed != 1 {
+		t.Fatalf("expected 1 completed event, got %d", completed)
+	}
+}
+
+func TestFailRetriesThenDead(t *testing.T) {
+	s, clk, _ := newTestStore(t)
+	ctx := context.Background()
+	nj := produceJob("k")
+	nj.MaxAttempts = 2
+	j := mustCreate(t, s, nj)
+
+	c1 := mustClaim(t, s, "w")
+	got, err := s.Fail(ctx, j.ID, Lease{Owner: "w", Attempt: c1.Attempt}, FailInput{ErrorClass: "nonzero_exit", ErrorMessage: "exit 1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != StateQueued {
+		t.Fatalf("after 1st failure state = %s", got.State)
+	}
+	if j2, _ := s.Claim(ctx, "w", []string{"claude"}); j2 != nil {
+		t.Fatalf("retry must wait for backoff")
+	}
+	clk.Advance(10 * time.Minute)
+	c2 := mustClaim(t, s, "w")
+	got, err = s.Fail(ctx, j.ID, Lease{Owner: "w", Attempt: c2.Attempt}, FailInput{ErrorClass: "nonzero_exit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != StateDead {
+		t.Fatalf("after max attempts state = %s, want dead", got.State)
+	}
+}
+
+func TestLeaseExpiryAtMaxAttemptsIsDead(t *testing.T) {
+	s, clk, _ := newTestStore(t)
+	ctx := context.Background()
+	nj := produceJob("k")
+	nj.MaxAttempts = 1
+	j := mustCreate(t, s, nj)
+	mustClaim(t, s, "w")
+	clk.Advance(3 * time.Minute)
+	if _, err := s.Reap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Get(ctx, j.ID)
+	if got.State != StateDead || got.ErrorClass != "lease_expired" {
+		t.Fatalf("state=%s class=%s", got.State, got.ErrorClass)
+	}
+}
+
+func TestRateLimitPausesAgentWithoutConsumingAttempt(t *testing.T) {
+	s, clk, _ := newTestStore(t)
+	ctx := context.Background()
+	nj := produceJob("k")
+	nj.MaxAttempts = 1
+	j := mustCreate(t, s, nj)
+	c := mustClaim(t, s, "w")
+	got, err := s.Fail(ctx, j.ID, Lease{Owner: "w", Attempt: c.Attempt}, FailInput{ErrorClass: ErrClassRateLimited, RetryAfter: 30 * time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// attempt stays monotonic (it is the fencing token); the budget grows instead.
+	if got.State != StateQueued || got.Attempt != 1 || got.MaxAttempts != 2 {
+		t.Fatalf("state=%s attempt=%d max=%d, want queued/1/2", got.State, got.Attempt, got.MaxAttempts)
+	}
+	mustCreate(t, s, produceJob("other"))
+	if j2, _ := s.Claim(ctx, "w", []string{"claude"}); j2 != nil {
+		t.Fatalf("paused agent must not be handed jobs")
+	}
+	agents, _ := s.Agents(ctx)
+	if len(agents) != 1 || agents[0].Agent != "claude" || agents[0].PausedUntil == nil {
+		t.Fatalf("agent status = %+v", agents)
+	}
+	clk.Advance(31 * time.Minute)
+	mustClaim(t, s, "w")
+}
+
+func TestCancel(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	j := mustCreate(t, s, produceJob("k"))
+	c := mustClaim(t, s, "w")
+	if _, err := s.Cancel(ctx, j.ID, "reed"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Heartbeat(ctx, j.ID, Lease{Owner: "w", Attempt: c.Attempt}, HeartbeatInput{}); !errors.Is(err, ErrLeaseMismatch) {
+		t.Fatalf("heartbeat on cancelled job: expected ErrLeaseMismatch, got %v", err)
+	}
+	if _, err := s.Cancel(ctx, j.ID, "reed"); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("second cancel: expected ErrInvalidState, got %v", err)
+	}
+}
+
+func TestEventsAreAppendOnly(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	mustCreate(t, s, produceJob("k"))
+	if _, err := s.db.Exec(`UPDATE job_events SET type='x'`); err == nil {
+		t.Fatalf("job_events update must be rejected")
+	}
+	if _, err := s.db.Exec(`DELETE FROM job_events`); err == nil {
+		t.Fatalf("job_events delete must be rejected")
+	}
+}
+
+func boolPtr(b bool) *bool { return &b }

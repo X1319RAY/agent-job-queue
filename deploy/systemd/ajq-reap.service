@@ -1,0 +1,14 @@
+[Unit]
+Description=agent-job-queue: return expired leases to the queue
+
+[Service]
+Type=oneshot
+User=ajq
+Group=ajq
+Environment=AJQ_DB=/var/lib/ajq/ajq.db
+ExecStart=/usr/local/bin/ajq reap
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/ajq

@@ -1,0 +1,113 @@
+# API 仕様
+
+実装: `internal/api/api.go`。JSON over HTTP。認証は `Authorization: Bearer <token>`。
+
+## スコープ
+
+| スコープ | 許可される操作 | 想定する担当 |
+| --- | --- | --- |
+| `jobs:read` | `GET /jobs`、`GET /jobs/{id}`、`GET /jobs/{id}/events`、`GET /agents` | 人間、Muse |
+| `jobs:create` | `POST /jobs`(`queued`。`require_approval` で承認待ちにもできる) | 人間 |
+| `jobs:propose` | `POST /jobs`(常に `awaiting_approval`) | Muse |
+| `jobs:approve` | `POST /jobs/{id}/approve` | 人間 |
+| `jobs:cancel` | `POST /jobs/{id}/cancel` | 人間 |
+| `worker` | claim、heartbeat、complete、fail | ワーカー |
+
+トークンファイルには、名前・SHA-256 ハッシュ・スコープだけを書く(`examples/tokens.example.json`)。
+ワーカーの `lease_owner` はトークンの名前になる。ワーカーごとに別のトークンを発行する。
+
+## エラー
+
+```json
+{"error": "lease_mismatch", "message": "..."}
+```
+
+| コード | `error` | 意味 |
+| --- | --- | --- |
+| 400 | `bad_request` / `validation` | JSON が不正、未知のフィールド、入力の検証に失敗 |
+| 401 | `unauthorized` | トークンが無い・不正 |
+| 403 | `forbidden` | スコープが足りない |
+| 404 | `not_found` | ジョブが無い |
+| 409 | `lease_mismatch` | リースを持つ試行ではない、またはリースの期限切れ |
+| 409 | `invalid_state` | 今の状態ではできない操作(例: 終了したジョブの取り消し) |
+
+## エンドポイント
+
+### `GET /healthz`(認証なし)
+`{"status":"ok"}`
+
+### `POST /jobs`
+```json
+{
+  "idempotency_key": "必須。最大200文字",
+  "kind": "produce",
+  "agent": "claude",
+  "review_agent": "codex",
+  "mode": "new",
+  "agent_session_id": "mode=resume のとき必須",
+  "permission": "read_only | workspace_write",
+  "workdir": "ワーカー上の絶対パス",
+  "prompt": "指示本文",
+  "output_schema": {"type": "object"},
+  "expected_artifacts": ["report.md", "data/out.json"],
+  "max_attempts": 3,
+  "auto_review": true,
+  "max_review_rounds": 2,
+  "require_approval": false
+}
+```
+- `kind` は `produce` だけ受け付ける(`review` と `fix` はワークフローが作る)。
+- `expected_artifacts` は成果物ディレクトリからの相対パス(`/` 区切り、`..` 不可)。
+- 応答: 新規なら 201、同じ `idempotency_key` が既にあれば既存のジョブを 200 で返す(本文の違いは見ない)。
+
+### `GET /jobs?state=&root_id=&limit=`
+`{"jobs": [Job...]}`。新しい順。`limit` の既定は 100、最大 1000。
+
+### `GET /jobs/{id}`
+Job。
+
+### `GET /jobs/{id}/events`
+`{"events": [{"id","job_id","at","type","from_state","to_state","attempt","actor","detail"}]}`
+
+### `POST /jobs/claim`(worker)
+```json
+{"agents": ["claude", "codex"]}
+```
+200 で Job(`state=running`、`attempt`、`lease_until`)、ジョブが無ければ 204。
+
+### `POST /jobs/{id}/heartbeat`(worker)
+```json
+{"attempt": 1, "started": true, "agent_session_id": "..."}
+```
+リースを延長する。`started=true` の最初の1回で `started_at` を記録する。409 なら、ワーカーは実行を止める。
+
+### `POST /jobs/{id}/complete`(worker)
+```json
+{"attempt": 1, "agent_session_id": "...", "result": {
+  "text": "エージェントの最終メッセージ",
+  "output": {"出力スキーマがあるとき、検証済みの JSON"},
+  "artifacts": [{"path": "report.md", "bytes": 123, "sha256": "..."}],
+  "artifact_dir": "<artifacts_dir>/<job_id>/final",
+  "exit_code": 0,
+  "agent": {"CLI ごとの付加情報"},
+  "agent_session_id": "...",
+  "log_dir": "..."
+}}
+```
+同じ試行からの再送は 200(冪等)。
+
+### `POST /jobs/{id}/fail`(worker)
+```json
+{"attempt": 1, "error_class": "nonzero_exit", "error_message": "...", "retry_after_seconds": 0, "result": {}}
+```
+`error_class` の一覧は [design.md](design.md#エラーの分類error_class)。
+
+### `POST /jobs/{id}/approve`、`POST /jobs/{id}/cancel`
+本文なし。Job を返す。
+
+### `GET /agents`
+`{"agents": [{"agent","paused_until","reason","consecutive_limits","updated_at"}]}`
+
+## Job の表現
+
+`internal/store/types.go` の `Job` の JSON タグのとおり。時刻は RFC 3339(UTC)。

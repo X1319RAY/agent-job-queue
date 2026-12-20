@@ -1,0 +1,568 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"path"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+var agentNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+
+func validationErr(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrValidation, fmt.Sprintf(format, args...))
+}
+
+func validateNewJob(nj *NewJob) error {
+	if strings.TrimSpace(nj.IdempotencyKey) == "" || len(nj.IdempotencyKey) > 200 {
+		return validationErr("idempotency_key is required (max 200 chars)")
+	}
+	if nj.Kind == "" {
+		nj.Kind = KindProduce
+	}
+	if nj.Kind != KindProduce {
+		return validationErr("only kind=produce can be submitted; review and fix jobs are created by the workflow")
+	}
+	if !agentNameRE.MatchString(nj.Agent) {
+		return validationErr("agent must match %s", agentNameRE)
+	}
+	if nj.ReviewAgent != "" && !agentNameRE.MatchString(nj.ReviewAgent) {
+		return validationErr("review_agent must match %s", agentNameRE)
+	}
+	if nj.Mode == "" {
+		nj.Mode = ModeNew
+	}
+	switch nj.Mode {
+	case ModeNew:
+		if nj.AgentSessionID != "" {
+			return validationErr("agent_session_id is only allowed with mode=resume")
+		}
+	case ModeResume:
+		if nj.AgentSessionID == "" {
+			return validationErr("mode=resume requires agent_session_id")
+		}
+	default:
+		return validationErr("mode must be new or resume")
+	}
+	if nj.Permission != PermReadOnly && nj.Permission != PermWorkspaceWrite {
+		return validationErr("permission must be read_only or workspace_write")
+	}
+	if strings.TrimSpace(nj.Workdir) == "" {
+		return validationErr("workdir is required")
+	}
+	if strings.TrimSpace(nj.Prompt) == "" {
+		return validationErr("prompt is required")
+	}
+	if len(nj.OutputSchema) > 0 {
+		var obj map[string]any
+		if err := json.Unmarshal(nj.OutputSchema, &obj); err != nil {
+			return validationErr("output_schema must be a JSON object")
+		}
+	}
+	for _, a := range nj.ExpectedArtifacts {
+		if err := validateArtifactPath(a); err != nil {
+			return err
+		}
+	}
+	if nj.MaxAttempts == 0 {
+		nj.MaxAttempts = 3
+	}
+	if nj.MaxAttempts < 1 || nj.MaxAttempts > 20 {
+		return validationErr("max_attempts must be between 1 and 20")
+	}
+	if nj.MaxReviewRounds == 0 {
+		nj.MaxReviewRounds = 2
+	}
+	if nj.MaxReviewRounds < 1 || nj.MaxReviewRounds > 10 {
+		return validationErr("max_review_rounds must be between 1 and 10")
+	}
+	return nil
+}
+
+// validateArtifactPath accepts only relative, slash-separated paths that stay inside
+// the artifact directory.
+func validateArtifactPath(p string) error {
+	if p == "" || strings.Contains(p, `\`) || strings.HasPrefix(p, "/") || strings.Contains(p, ":") {
+		return validationErr("expected_artifacts entries must be relative slash-separated paths: %q", p)
+	}
+	clean := path.Clean(p)
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
+		return validationErr("expected_artifacts entry escapes the artifact directory: %q", p)
+	}
+	return nil
+}
+
+// CreateJob inserts a produce job. If a job with the same idempotency key exists,
+// it is returned unchanged and created is false.
+func (s *Store) CreateJob(ctx context.Context, nj NewJob, actor string, requireApproval bool) (job Job, created bool, err error) {
+	if err := validateNewJob(&nj); err != nil {
+		return Job{}, false, err
+	}
+	state := StateQueued
+	if requireApproval {
+		state = StateAwaitingApproval
+	}
+	autoReview := true
+	if nj.AutoReview != nil {
+		autoReview = *nj.AutoReview
+	}
+	err = s.inTx(ctx, func(tx *sql.Tx) error {
+		var e error
+		job, created, e = insertJob(ctx, tx, s.now(), jobRow{
+			key: nj.IdempotencyKey, kind: nj.Kind, agent: nj.Agent, reviewAgent: nj.ReviewAgent,
+			mode: nj.Mode, permission: nj.Permission, workdir: nj.Workdir, prompt: nj.Prompt,
+			schema: nj.OutputSchema, artifacts: nj.ExpectedArtifacts, state: state,
+			maxAttempts: nj.MaxAttempts, session: nj.AgentSessionID, autoReview: autoReview,
+			maxReviewRounds: nj.MaxReviewRounds, createdBy: actor,
+		})
+		return e
+	})
+	return job, created, err
+}
+
+type jobRow struct {
+	key, parent, root, kind, agent, reviewAgent, mode, permission, workdir, prompt string
+	schema                                                                         json.RawMessage
+	artifacts                                                                      []string
+	state, pin, session, createdBy                                                 string
+	maxAttempts, reviewRound, maxReviewRounds                                      int
+	autoReview                                                                     bool
+}
+
+func insertJob(ctx context.Context, tx *sql.Tx, now int64, r jobRow) (Job, bool, error) {
+	id, err := uuid.NewV7()
+	if err != nil {
+		return Job{}, false, err
+	}
+	if r.artifacts == nil {
+		r.artifacts = []string{}
+	}
+	arts, _ := json.Marshal(r.artifacts)
+	var schema any
+	if len(r.schema) > 0 {
+		schema = string(r.schema)
+	}
+	auto := 0
+	if r.autoReview {
+		auto = 1
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO jobs (id, idempotency_key, parent_id, root_id, kind, agent,
+		review_agent, mode, permission, workdir, prompt, output_schema, expected_artifacts, state,
+		max_attempts, pin_worker, agent_session_id, auto_review, review_round, max_review_rounds,
+		created_by, created_at, updated_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT(idempotency_key) DO NOTHING`,
+		id.String(), r.key, nullStr(r.parent), nullStr(r.root), r.kind, r.agent,
+		nullStr(r.reviewAgent), r.mode, r.permission, r.workdir, r.prompt, schema, string(arts), r.state,
+		r.maxAttempts, nullStr(r.pin), nullStr(r.session), auto, r.reviewRound, r.maxReviewRounds,
+		r.createdBy, now, now)
+	if err != nil {
+		return Job{}, false, err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		j, err := scanJob(tx.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobs WHERE idempotency_key = ?`, r.key))
+		return j, false, err
+	}
+	if err := addEvent(ctx, tx, now, id.String(), "created", "", r.state, 0, r.createdBy, nil); err != nil {
+		return Job{}, false, err
+	}
+	j, err := getJob(ctx, tx, id.String())
+	return j, true, err
+}
+
+// Approve moves an awaiting_approval job to queued.
+func (s *Store) Approve(ctx context.Context, id, actor string) (Job, error) {
+	var out Job
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		j, err := getJob(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if j.State != StateAwaitingApproval {
+			return fmt.Errorf("%w: job is %s", ErrInvalidState, j.State)
+		}
+		now := s.now()
+		if err := setState(ctx, tx, now, j, StateQueued, "approved", actor, nil); err != nil {
+			return err
+		}
+		out, err = getJob(ctx, tx, id)
+		return err
+	})
+	return out, err
+}
+
+// Cancel stops a job that has not finished. Cancelling a root also cancels its
+// unfinished workflow children; cancelling a child escalates the workflow.
+func (s *Store) Cancel(ctx context.Context, id, actor string) (Job, error) {
+	var out Job
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		j, err := getJob(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if isTerminal(j.State) {
+			return fmt.Errorf("%w: job is %s", ErrInvalidState, j.State)
+		}
+		now := s.now()
+		if err := cancelOne(ctx, tx, now, j, actor); err != nil {
+			return err
+		}
+		if j.RootID == "" {
+			rows, err := tx.QueryContext(ctx, `SELECT `+jobColumns+` FROM jobs
+				WHERE root_id = ? AND state NOT IN ('succeeded','dead','cancelled')`, j.ID)
+			if err != nil {
+				return err
+			}
+			children := []Job{}
+			for rows.Next() {
+				c, err := scanJob(rows)
+				if err != nil {
+					rows.Close()
+					return err
+				}
+				children = append(children, c)
+			}
+			rows.Close()
+			for _, c := range children {
+				if err := cancelOne(ctx, tx, now, c, actor); err != nil {
+					return err
+				}
+			}
+		} else if err := escalate(ctx, tx, now, j.RootID, actor, "a workflow job was cancelled"); err != nil {
+			return err
+		}
+		out, err = getJob(ctx, tx, id)
+		return err
+	})
+	return out, err
+}
+
+func cancelOne(ctx context.Context, tx *sql.Tx, now int64, j Job, actor string) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE jobs SET lease_until = NULL, finished_at = ? WHERE id = ?`, now, j.ID); err != nil {
+		return err
+	}
+	return setState(ctx, tx, now, j, StateCancelled, "cancelled", actor, nil)
+}
+
+func isTerminal(state string) bool {
+	return state == StateSucceeded || state == StateDead || state == StateCancelled
+}
+
+func setState(ctx context.Context, tx *sql.Tx, now int64, j Job, to, event, actor string, detail any) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE jobs SET state = ?, updated_at = ? WHERE id = ?`, to, now, j.ID); err != nil {
+		return err
+	}
+	return addEvent(ctx, tx, now, j.ID, event, j.State, to, j.Attempt, actor, detail)
+}
+
+// Claim hands out at most one queued job to worker, inside one write transaction.
+// It first returns expired leases to the queue, so correctness does not depend on
+// the separate reaper process running.
+func (s *Store) Claim(ctx context.Context, worker string, agents []string) (*Job, error) {
+	if len(agents) == 0 {
+		return nil, validationErr("agents must not be empty")
+	}
+	var out *Job
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		now := s.now()
+		if _, err := s.reapTx(ctx, tx, now); err != nil {
+			return err
+		}
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(agents)), ",")
+		args := []any{worker, now + s.opts.Lease.Milliseconds(), now, now}
+		for _, a := range agents {
+			args = append(args, a)
+		}
+		args = append(args, worker, now)
+		j, err := scanJob(tx.QueryRowContext(ctx, `UPDATE jobs SET state = 'running', attempt = attempt + 1,
+			lease_owner = ?, lease_until = ?, updated_at = ?, error_class = NULL, error_message = NULL
+			WHERE id = (
+				SELECT j.id FROM jobs j
+				WHERE j.state = 'queued'
+				  AND (j.not_before IS NULL OR j.not_before <= ?)
+				  AND j.agent IN (`+placeholders+`)
+				  AND (j.pin_worker IS NULL OR j.pin_worker = ?)
+				  AND NOT EXISTS (SELECT 1 FROM agent_status a WHERE a.agent = j.agent AND a.paused_until > ?)
+				  AND NOT (j.mode = 'resume' AND EXISTS (
+				        SELECT 1 FROM jobs r WHERE r.state = 'running' AND r.agent_session_id = j.agent_session_id))
+				ORDER BY j.created_at, j.id
+				LIMIT 1)
+			AND state = 'queued'
+			RETURNING `+jobColumns, args...))
+		if err == sql.ErrNoRows {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := addEvent(ctx, tx, now, j.ID, "claimed", StateQueued, StateRunning, j.Attempt, worker, nil); err != nil {
+			return err
+		}
+		out = &j
+		return nil
+	})
+	return out, err
+}
+
+// checkLease returns the job if l is the attempt currently holding an unexpired lease.
+func checkLease(j Job, l Lease, now int64) error {
+	if j.State != StateRunning || j.LeaseOwner != l.Owner || j.Attempt != l.Attempt ||
+		j.LeaseUntil == nil || j.LeaseUntil.UnixMilli() < now {
+		return fmt.Errorf("%w: job %s is %s (owner %q, attempt %d)", ErrLeaseMismatch, j.ID, j.State, j.LeaseOwner, j.Attempt)
+	}
+	return nil
+}
+
+// alreadyReported reports whether this attempt already produced an event of type typ,
+// which makes resends from the worker's outbox idempotent.
+func alreadyReported(ctx context.Context, q querier, jobID, typ string, l Lease) (bool, error) {
+	var n int
+	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM job_events WHERE job_id = ? AND type = ? AND attempt = ? AND actor = ?`,
+		jobID, typ, l.Attempt, l.Owner).Scan(&n)
+	return n > 0, err
+}
+
+func (s *Store) Heartbeat(ctx context.Context, id string, l Lease, in HeartbeatInput) (Job, error) {
+	var out Job
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		j, err := getJob(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		now := s.now()
+		if err := checkLease(j, l, now); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET lease_until = ?, updated_at = ?,
+			agent_session_id = COALESCE(?, agent_session_id) WHERE id = ?`,
+			now+s.opts.Lease.Milliseconds(), now, nullStr(in.AgentSessionID), id); err != nil {
+			return err
+		}
+		if in.Started && j.StartedAt == nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE jobs SET started_at = ? WHERE id = ?`, now, id); err != nil {
+				return err
+			}
+			if err := addEvent(ctx, tx, now, id, "started", "", "", l.Attempt, l.Owner, nil); err != nil {
+				return err
+			}
+		}
+		out, err = getJob(ctx, tx, id)
+		return err
+	})
+	return out, err
+}
+
+// Complete records a successful attempt and advances the review workflow.
+func (s *Store) Complete(ctx context.Context, id string, l Lease, in CompleteInput) (Job, error) {
+	var out Job
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		j, err := getJob(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		now := s.now()
+		if j.State == StateSucceeded {
+			if ok, err := alreadyReported(ctx, tx, id, "completed", l); err != nil {
+				return err
+			} else if ok {
+				out = j
+				return nil
+			}
+		}
+		if err := checkLease(j, l, now); err != nil {
+			return err
+		}
+		var result any
+		if len(in.Result) > 0 {
+			if !json.Valid(in.Result) {
+				return validationErr("result must be valid JSON")
+			}
+			result = string(in.Result)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET result_json = ?, lease_until = NULL, finished_at = ?,
+			agent_session_id = COALESCE(?, agent_session_id), error_class = NULL, error_message = NULL
+			WHERE id = ?`, result, now, nullStr(in.AgentSessionID), id); err != nil {
+			return err
+		}
+		if err := setState(ctx, tx, now, j, StateSucceeded, "completed", l.Owner, nil); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE agent_status SET consecutive_limits = 0, updated_at = ? WHERE agent = ?`, now, j.Agent); err != nil {
+			return err
+		}
+		done, err := getJob(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if err := s.onSucceeded(ctx, tx, now, done); err != nil {
+			return err
+		}
+		out, err = getJob(ctx, tx, id)
+		return err
+	})
+	return out, err
+}
+
+// Fail records a failed attempt. The job is requeued with backoff, or becomes dead
+// once max_attempts is reached. rate_limited and session_busy do not consume an attempt.
+func (s *Store) Fail(ctx context.Context, id string, l Lease, in FailInput) (Job, error) {
+	if in.ErrorClass == "" {
+		return Job{}, validationErr("error_class is required")
+	}
+	var out Job
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		j, err := getJob(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		now := s.now()
+		if ok, err := alreadyReported(ctx, tx, id, "failed", l); err != nil {
+			return err
+		} else if ok { // resend of a failure that was already recorded
+			out = j
+			return nil
+		}
+		if err := checkLease(j, l, now); err != nil {
+			return err
+		}
+		detail := map[string]any{"error_class": in.ErrorClass, "error_message": in.ErrorMessage}
+		if len(in.Result) > 0 && json.Valid(in.Result) {
+			detail["result"] = json.RawMessage(in.Result)
+		}
+		// attempt is the fencing token and never decreases. A failure that should not
+		// count against the retry budget raises max_attempts instead.
+		maxAttempts := j.MaxAttempts
+		var to string
+		var notBefore any
+		switch in.ErrorClass {
+		case ErrClassRateLimited:
+			until, err := s.pauseAgent(ctx, tx, now, j.Agent, in.RetryAfter, in.ErrorMessage)
+			if err != nil {
+				return err
+			}
+			maxAttempts, to, notBefore = j.MaxAttempts+1, StateQueued, until
+		case ErrClassSessionBusy:
+			maxAttempts, to, notBefore = j.MaxAttempts+1, StateQueued, now+(30*time.Second).Milliseconds()
+		default:
+			if j.Attempt >= j.MaxAttempts {
+				to = StateDead
+			} else {
+				to, notBefore = StateQueued, now+s.backoff(j.Attempt).Milliseconds()
+			}
+		}
+		var finished any
+		if to == StateDead {
+			finished = now
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET max_attempts = ?, lease_owner = NULL, lease_until = NULL,
+			not_before = ?, error_class = ?, error_message = ?, finished_at = ?,
+			agent_session_id = COALESCE(?, agent_session_id) WHERE id = ?`,
+			maxAttempts, notBefore, in.ErrorClass, nullStr(in.ErrorMessage), finished, nullStr(in.AgentSessionID), id); err != nil {
+			return err
+		}
+		if err := setState(ctx, tx, now, j, to, "failed", l.Owner, detail); err != nil {
+			return err
+		}
+		if to == StateDead && j.RootID != "" {
+			if err := escalate(ctx, tx, now, j.RootID, "system", "a workflow job is dead: "+in.ErrorClass); err != nil {
+				return err
+			}
+		}
+		out, err = getJob(ctx, tx, id)
+		return err
+	})
+	return out, err
+}
+
+func (s *Store) backoff(attempt int) time.Duration {
+	d := s.opts.RetryBase
+	for i := 1; i < attempt && d < s.opts.RetryMax; i++ {
+		d *= 2
+	}
+	if d > s.opts.RetryMax {
+		d = s.opts.RetryMax
+	}
+	return d
+}
+
+// pauseAgent pauses agent with exponential backoff and returns the pause end (ms).
+func (s *Store) pauseAgent(ctx context.Context, tx *sql.Tx, now int64, agent string, retryAfter time.Duration, reason string) (int64, error) {
+	var k int
+	err := tx.QueryRowContext(ctx, `SELECT consecutive_limits FROM agent_status WHERE agent = ?`, agent).Scan(&k)
+	if err != nil && err != sql.ErrNoRows {
+		return 0, err
+	}
+	d := s.opts.PauseBase
+	for i := 0; i < k && d < s.opts.PauseMax; i++ {
+		d *= 2
+	}
+	if d > s.opts.PauseMax {
+		d = s.opts.PauseMax
+	}
+	if retryAfter > d {
+		d = retryAfter
+	}
+	until := now + d.Milliseconds()
+	_, err = tx.ExecContext(ctx, `INSERT INTO agent_status (agent, paused_until, reason, consecutive_limits, updated_at)
+		VALUES (?, ?, ?, 1, ?)
+		ON CONFLICT(agent) DO UPDATE SET paused_until = excluded.paused_until, reason = excluded.reason,
+			consecutive_limits = agent_status.consecutive_limits + 1, updated_at = excluded.updated_at`,
+		agent, until, nullStr(reason), now)
+	return until, err
+}
+
+// Reap returns running jobs whose lease expired to the queue (or dead at max_attempts).
+func (s *Store) Reap(ctx context.Context) (int, error) {
+	var n int
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		n, err = s.reapTx(ctx, tx, s.now())
+		return err
+	})
+	return n, err
+}
+
+func (s *Store) reapTx(ctx context.Context, tx *sql.Tx, now int64) (int, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT `+jobColumns+` FROM jobs WHERE state = 'running' AND lease_until < ?`, now)
+	if err != nil {
+		return 0, err
+	}
+	expired := []Job{}
+	for rows.Next() {
+		j, err := scanJob(rows)
+		if err != nil {
+			rows.Close()
+			return 0, err
+		}
+		expired = append(expired, j)
+	}
+	rows.Close()
+	for _, j := range expired {
+		to := StateQueued
+		var finished any
+		if j.Attempt >= j.MaxAttempts {
+			to, finished = StateDead, now
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET lease_owner = NULL, lease_until = NULL, not_before = NULL,
+			error_class = ?, error_message = 'lease expired', finished_at = ? WHERE id = ?`,
+			ErrClassLeaseExpired, finished, j.ID); err != nil {
+			return 0, err
+		}
+		if err := setState(ctx, tx, now, j, to, "lease_expired", "reaper", map[string]any{"lease_owner": j.LeaseOwner}); err != nil {
+			return 0, err
+		}
+		if to == StateDead && j.RootID != "" {
+			if err := escalate(ctx, tx, now, j.RootID, "reaper", "a workflow job is dead: lease expired"); err != nil {
+				return 0, err
+			}
+		}
+	}
+	return len(expired), nil
+}

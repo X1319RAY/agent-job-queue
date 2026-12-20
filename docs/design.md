@@ -1,0 +1,139 @@
+# 設計
+
+## 全体
+
+```text
+ajq server ──── SQLite (WAL)
+   ▲   ▲
+   │   └── ajq reap(systemd timer。claim の中でも同じ回収を行う)
+   │ HTTP(Bearer トークン、Tailscale の内側)
+ajq worker ── adapter ── claude / codex(子プロセス)
+```
+
+| パッケージ | 役割 |
+| --- | --- |
+| `internal/store` | スキーマ、マイグレーション、すべての状態遷移、レビューループ。唯一 DB に触る |
+| `internal/api` | HTTP の入口。認証とスコープの確認、JSON の変換だけを行う |
+| `internal/auth` | トークンファイル(SHA-256 ハッシュのみ)とスコープ |
+| `internal/client` | API クライアント |
+| `internal/adapter` | CLI ごとのコマンド組み立て(`Build`)と結果判定(`Parse`) |
+| `internal/worker` | claim → 実行 → 判定 → 報告。プロセス管理、outbox、ロック |
+
+言語と構成の判断は [ADR-0001](adr/0001-go-single-binary.md)。
+
+## データモデル
+
+マイグレーションは `internal/store/migrations/NNNN_*.sql`。適用済みの版は `PRAGMA user_version` で管理する。
+時刻はすべて UTC の Unix ミリ秒。
+
+### jobs
+
+仕様案の列に加えて、次の列を持つ。
+
+| 列 | 理由 |
+| --- | --- |
+| `root_id` | ワークフロー(produce とその review / fix)のまとまり |
+| `review_agent` | レビュー担当の明示指定(省略時は claude⇔codex) |
+| `not_before` | 再試行のバックオフ、一時停止明けまでの待ち |
+| `pin_worker` | ワークフローの子ジョブを、ルートを実行したワーカーに固定する(作業ディレクトリとセッションファイルがそのマシンにあるため) |
+| `error_message` | エラーの詳細 |
+| `auto_review` | produce の後にレビューを自動で行うか(既定 true) |
+| `max_review_rounds` | レビュー往復の上限 N(既定 2) |
+| `review_status` | ワークフローの結果。ルートジョブにだけ入る |
+| `started_at`、`finished_at` | 「始まった」「終わった」の時刻 |
+
+`failed` は保存する状態にしない(fail を受けた時点で `queued` か `dead` に移す)。失敗の記録は `job_events` に残る。
+レビューの判定(approved / changes_requested)はジョブの実行状態ではなく、ルートの `review_status` で持つ。→ [state-machine.md](state-machine.md)
+
+### job_events
+
+状態の変化をすべて記録する追記専用の表。UPDATE と DELETE はトリガーで拒否する。
+主な `type`: `created`, `approved`, `claimed`, `started`, `completed`, `failed`, `lease_expired`, `cancelled`, `review_status`。
+
+### agent_status
+
+担当ごとの一時停止。`paused_until` を過ぎるまで、その担当のジョブは claim で返さない。
+`consecutive_limits` は連続して上限に達した回数で、一時停止の長さを倍々にするのに使う(成功で 0 に戻る)。
+
+## 並行性と整合性
+
+- すべての状態遷移は `BEGIN IMMEDIATE` のトランザクションで行う(ドライバの `_txlock=immediate`)。API の複数リクエストと、別プロセスの `ajq reap` は SQLite の書き込みロックで直列化される。`busy_timeout` は 10 秒。
+- claim は、トランザクションの中で期限切れリースを回収してから、条件付きの `UPDATE ... WHERE id = (SELECT ...) AND state='queued' RETURNING` で1件だけ `running` にする。
+- claim で返さないもの: `not_before` 前、`agent_status` で一時停止中の担当、別ワーカーに固定されたジョブ、同じ `agent_session_id` が実行中の resume ジョブ。
+- **フェンシング**: heartbeat / complete / fail は `(lease_owner, attempt)` が現在の値と一致し、かつリースが期限内のときだけ受け付ける(それ以外は 409)。`lease_owner` は認証したトークンの名前なので、別のワーカーのリースは名乗れない。`attempt` は claim ごとに増え、減ることはない。
+- **冪等性**:
+  - 登録: `idempotency_key` の UNIQUE 制約。同じキーなら既存のジョブを返す(200)。
+  - complete / fail の再送: 同じ試行の報告が既に記録されていれば、成功として現在の状態を返す。
+  - ワークフローの子ジョブ: 冪等キーを `<root>:review:<n>`、`<root>:fix:<n>` に固定する。
+- **試行回数を消費しない失敗**: `rate_limited` と `session_busy` は、`attempt` を戻す代わりに `max_attempts` を1増やす(`attempt` をフェンシングに使うため、減らさない)。
+- **リース期限切れ**も1回の試行として数える。上限に達していれば `dead`。
+
+## レビュー・修正ループ
+
+`internal/store/workflow.go`。complete と同じトランザクションの中で次のジョブを作る。
+
+1. produce(`auto_review=true`)が成功 → `review_status=pending`、review ジョブ(round 1)を作る。
+   - 担当: `review_agent` か、既定の対応(claude→codex、codex→claude)。同じ担当になる場合は escalated。
+   - `permission=read_only`、出力スキーマは `ReviewOutputSchema`(`{verdict, severity, issues[{id,title,detail}]}`、strict 形式)。
+2. review が成功 → ワーカーが検証した `result_json.output` を読む。
+   - approved → `review_status=approved`
+   - blocked → escalated
+   - changes_requested: round ≥ N なら escalated。前の round と同じ指摘(issue の id 集合、id が空なら title)なら escalated。それ以外は fix ジョブを作る(`review_status=changes_requested`)。
+   - 出力が読めない → escalated
+3. fix: 作成担当、`mode=resume`、最新の produce / fix の `agent_session_id` を再開する。セッションIDが無ければ、元の依頼を添えた `mode=new` にする。成功したら次の round の review を作る。
+4. ワークフローの子ジョブが `dead` か `cancelled` になったら escalated。
+
+## ワーカー
+
+1 回の試行の流れ(`internal/worker/worker.go`):
+
+1. outbox を送り直してから claim する。
+2. 作業ディレクトリを確認する: 絶対パスで、存在し、シンボリックリンクを解決した後で `allowed_workdirs` の中にあること。
+3. `workspace_write` のときだけ、成果物ディレクトリ `<artifacts_dir>/<job_id>/attempt-<n>/` を作る。
+4. セッションID: resume ならジョブの値。Claude の new ならワーカーが UUID を決める。Codex の new は出力の `thread.started` から読む。
+   IDがあれば、セッションごとの排他ロック(`O_EXCL` のロックファイル)を取る。取れなければ `session_busy`。
+5. アダプタがコマンドを組み立てる。危険なフラグが含まれていれば実行しない(`forbidden_flag`)。
+6. 子プロセスを起動する。stdout と stderr はログディレクトリのファイルに書く。起動直後に `started=true` のハートビートを送り、以後は一定間隔で送る。409 が返ったら(取り消し、リース喪失)プロセスツリーを終了して結果を捨てる。
+7. タイムアウトしたらプロセスツリーを終了する(Unix: プロセスグループに SIGKILL、Windows: `taskkill /T /F`)。
+8. 判定: アダプタの `Parse` → 期待する成果物の存在 → 出力スキーマの検証。
+9. 結果を outbox に書いてから送る。受理されたら、試行ディレクトリを `<job_id>/final/` に改名して公開し、outbox を消す。409 なら公開せずに破棄する。
+
+### 成功の判定
+
+| CLI | 条件 |
+| --- | --- |
+| Claude | 終了コード 0 **かつ** `is_error=false`(`subtype` だけでは判定しない) |
+| Codex | 終了コード 0、`turn.completed` あり、`turn.failed` と `error` なし |
+| 共通 | 期待した成果物があり、出力スキーマがあれば検証に通る |
+
+### コマンド
+
+権限はジョブの `permission` と `mode` だけから決める。プロンプトは先頭にワーカーの見出し行を付けるので、`-` で始まってフラグと誤解されることはない。
+
+- Claude: `claude -p <prompt> --output-format json (--session-id <uuid> | --resume <id>) --permission-mode acceptEdits --allowedTools <list> --max-turns <n>`
+  - read_only: 編集系ツール(Edit, Write, MultiEdit, NotebookEdit, Bash)を許可リストから外し、`--disallowedTools` にも渡す。
+  - workspace_write: `--add-dir <成果物ディレクトリ>`。
+  - 出力スキーマはプロンプトで指示し、ワーカーが検証する。
+- Codex(プロンプトは標準入力):
+  - new: `codex exec --json --sandbox <read-only|workspace-write> -C <workdir> -o <file> [--output-schema <f>] [--add-dir <dir>] -`
+  - resume: `codex exec resume --json -o <file> -c sandbox_mode="<mode>" [--output-schema <f>] <SESSION_ID> -`(作業ディレクトリはプロセスのカレントディレクトリ)。codex-cli 0.166 の `exec resume` には `--sandbox`、`-C`、`--add-dir` が無いため。
+- 禁止: `--dangerously-skip-permissions`、`--permission-mode bypassPermissions`、`--dangerously-bypass-approvals-and-sandbox`、`--full-auto`、`--yolo`、`danger-full-access`。設定の `extra_args` も読み込み時に検査する。
+
+### エラーの分類(`error_class`)
+
+| 値 | 意味 | 試行を消費 |
+| --- | --- | --- |
+| `nonzero_exit` | 終了コードが 0 以外 | する |
+| `agent_error` | Claude の `is_error=true`、Codex の `turn.failed` / `error` | する |
+| `bad_output` | CLI の出力が読めない | する |
+| `timeout` | タイムアウトでプロセスツリーを終了した | する |
+| `artifact_missing` | 期待した成果物が無い | する |
+| `schema_invalid` | 出力スキーマの検証に失敗 | する |
+| `forbidden_workdir`、`forbidden_flag`、`spawn_failed`、`build_failed`、`unsupported_agent`、`internal`、`worker_shutdown` | 設定や環境の問題 | する |
+| `rate_limited` | 利用上限・レート制限。担当を一時停止する | しない |
+| `session_busy` | 同じセッションが使用中。30秒後に再試行 | しない |
+| `lease_expired` | 回収処理が設定する | する |
+
+## 会話層を後から足すとき
+
+会話層(メッセージング OSS や Muse との連携)は、このキューの「依頼する側」として、`POST /jobs`(`jobs:propose` なら承認待ち)と `GET /jobs/{id}` だけを使えば足りる形にしてある。完了の判定はキュー側に残す。

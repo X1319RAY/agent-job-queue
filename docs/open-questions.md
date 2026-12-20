@@ -1,0 +1,51 @@
+# 未決定事項・未検証事実・次フェーズの検証項目
+
+コード中の `UNVERIFIED:` コメントは、このページの項目に対応します。
+
+## 未検証の事実(実装の前提にしているもの)
+
+| # | 事実 | 実装での扱い | 場所 |
+| --- | --- | --- | --- |
+| U1 | Claude の `-p` での Stop フックの挙動 | 使っていない。完了は終了コードと `is_error` だけで判定 | — |
+| U2 | 利用上限に達したときの、Claude と Codex の正確なエラー文言 | 正規表現(`usage limit`、`rate limit`、`429`、`quota exceeded`)で検知。設定の `rate_limit_patterns` で差し替え可能 | `internal/adapter/adapter.go` |
+| U3 | Codex の `turn.failed` / `error` イベントのフィールド構成(公式に記載なし) | `error.message`、`message` の順に探し、無ければイベント全体を文字列にする | `internal/adapter/codex.go` |
+| U4 | Codex の `thread.started` イベントと `thread_id` フィールド | ここからセッションIDを読む。読めなければ fix は `mode=new`(元の依頼を添える)になる | `internal/adapter/codex.go`、`internal/store/workflow.go` |
+| U5 | `codex exec resume` で `-c sandbox_mode=...` と `-c sandbox_workspace_write.writable_roots=[...]` が効くか | resume には `--sandbox`、`-C`、`--add-dir` が無いので `-c` で渡している(codex-cli 0.166 の `--help` で確認したのはフラグが無いことだけ) | `internal/adapter/codex.go` |
+| U6 | Claude の `--resume` で再開したとき、出力の `session_id` が元と同じか | 出力の `session_id` を毎回記録し、次の fix は最新の値を再開する | `internal/worker/worker.go` |
+| U7 | Claude の `-p` で、許可リストに無いツールが自動で拒否されるか | read_only では `--disallowedTools` でも編集系を明示的に拒否している | `internal/adapter/claude.go` |
+| U8 | Claude Code にネイティブの JSON スキーマ指定フラグがあるか | 使っていない。スキーマをプロンプトで指示し、ワーカーが検証する | `internal/adapter/claude.go` |
+| U9 | タスクスケジューラーから起動した CLI が、ログイン情報を正しく読めるか | — | フェーズ2 |
+| U10 | Windows で `taskkill /T /F` がプロセスツリー全体を終了できるか | 親が先に終了した孫プロセスは残る可能性がある | `internal/worker/proc_windows.go` |
+| U11 | Windows のコマンドライン長の上限(約 32,767 文字)と、Claude のプロンプトを引数で渡すこと | Codex は標準入力で渡すので影響なし。Claude は引数で渡している | `internal/adapter/claude.go` |
+| U12 | `claude` が `.cmd` シムの場合の引数のクォート | ネイティブの `claude.exe` を絶対パスで指定することを推奨 | `docs/operations.md` |
+
+## 未決定事項
+
+| # | 事項 | 現状の暫定 |
+| --- | --- | --- |
+| D1 | API のバージョン付け(`/v1/` を付けるか) | 仕様どおり `/jobs`。OSS で公開する前に決める |
+| D2 | OpenAPI ファイルを置くか | `docs/api.md` だけ。会話層や Muse との連携を作る前に用意する |
+| D3 | 同じ冪等キーで本文が違う登録を、エラーにするか | 既存のジョブを返す(仕様どおり) |
+| D4 | ワークフローの子ジョブを、ルートを実行したワーカーに固定すること | 固定する。固定先のワーカーがレビュー担当の CLI を持っていないと、ジョブが進まない |
+| D5 | リースの期限切れ後(回収前)に届いた complete を受け付けるか | 拒否する(厳格)。ネットワークが長く切れると作業がやり直しになる |
+| D6 | 一時停止中の担当を、手動で再開する API | 無い(期限が来れば自動で再開) |
+| D7 | 「合格」の判定にレビュー以外(人間の承認など)を加えるか | レビューの approved だけ |
+| D8 | 成果物の Google Drive への保存 | 未対応 |
+| D9 | README を英語にするか(OSS 公開時) | 日本語 |
+| D10 | Windows で Job Object を使うか(`golang.org/x/sys/windows` の依存が増える) | `taskkill /T /F` |
+| D11 | リリースの配布(GoReleaser など) | 未設定 |
+| D12 | 1つのワーカープロセスで複数ジョブを並行実行するときの上限 | `concurrency`(既定 1) |
+
+## フェーズ2の検証項目(Windows 実機)
+
+1. `ajq.exe worker` をタスクスケジューラーで専用ユーザーのログオン時に起動し、`claude` と `codex` がログイン済みの状態で動くこと(U9)。
+2. Claude: new(`--session-id`)と resume(`--resume`)で、`is_error`、`session_id` が期待どおり出ること(U6)。
+3. Claude: read_only のジョブで、ファイルの編集が実際に拒否されること(U7)。
+4. Codex: new と resume で、`thread.started`、`turn.completed`、`-o` のファイル、`--output-schema` が期待どおり動くこと(U4、U5)。
+5. Codex: 失敗させたときの `turn.failed` / `error` の実際の形(U3)。
+6. 利用上限に達したときの、両 CLI の実際のエラー文言(U2)。`rate_limit_patterns` を見直す。
+7. タイムアウトで、CLI とその子プロセス(MCP サーバーなど)がすべて終了すること(U10)。
+8. 長いプロンプト(数万文字)を Claude に渡せること(U11)。
+9. ネットワークを切った状態で結果が outbox に残り、つながった後に送られること。
+10. Tailscale ACL を適用した状態で、ワーカーと管理者の端末からだけ API に届くこと。
+11. 成果物ディレクトリの改名(`attempt-<n>` → `final`)が、ウイルス対策ソフトなどにファイルを開かれていても失敗しないか。

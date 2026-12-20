@@ -1,0 +1,109 @@
+# agent-job-queue (`ajq`)
+
+ベンダーの違う CLI 型の AI エージェント(Claude Code CLI、Codex CLI など)に、人の仲介なしで
+**依頼 → 作成 → レビュー → 修正 → 報告** を回させるための、**確実に実行されるジョブキュー** です。
+
+会話を中継するチャットではありません。次の4つを区別して記録します。
+
+| 区別 | どこで分かるか |
+| --- | --- |
+| 届いた | ワーカーが claim した(`claimed` イベント、`state=running`) |
+| 始まった | CLI を起動した直後の最初のハートビート(`started_at`) |
+| 終わった | complete / fail(`state=succeeded`、または再試行・`dead`) |
+| 合格した | 別ベンダーのレビューで approved(ルートジョブの `review_status=approved`) |
+
+> 状態: フェーズ1(API・ワーカーの骨組み・自動テスト)。実機の Windows での検証はフェーズ2です。
+> 未検証の前提は [docs/open-questions.md](docs/open-questions.md) にまとめています。
+
+## 手法
+
+- **pull 型**: ワーカーが API にジョブを取りに行きます。ワーカー側では受信ポートを開けません。
+- **リースとフェンシング**: claim したワーカーは期限付きのリースを持ち、ハートビートで延長します。
+  報告は「今リースを持っている試行」(`lease_owner` と `attempt` の一致)からだけ受け付けます。
+- **少なくとも1回の配信 + 冪等な結果**: 登録は `idempotency_key` で、報告は試行番号で重複を吸収します。
+  結果はまずワーカーの送信待ちファイル(outbox)に書き、届いてから消します。
+- **完了は機械的に判定**: プロセスの終了コード、CLI の構造化された最終結果、成果物の有無、出力スキーマの検証で判定します。AI の自己申告は使いません。
+- **レビューループは状態機械が制御**: produce の成功 → 別ベンダーが読み取り専用で review →
+  changes_requested なら作成者のセッションを再開する fix → … → 上限・blocked・同じ指摘の繰り返しで escalated。
+- **CLI は本人のログインのまま呼び出す**: 別途の LLM API 契約や SDK は使いません。
+
+## 構成
+
+```text
+[サーバー: Ubuntu など]  ajq server(HTTP + SQLite WAL、Tailscale の内側だけ)
+        ▲  claim / heartbeat / complete / fail(ワーカーから取りに行く)
+[ワーカー: Windows など]  ajq worker
+        ├─ claude -p ... --output-format json
+        └─ codex exec --json ...
+```
+
+1つのバイナリ `ajq` が、サーバー・ワーカー・回収処理・管理コマンドを兼ねます。
+1台に server と worker を両方置く構成も、別々のマシンに分ける構成も取れます。
+
+## クイックスタート(1台で試す)
+
+```bash
+go build -o ajq ./cmd/ajq
+./ajq token new                      # 表示されたトークンを控え、sha256 を tokens.json に書く
+cp examples/tokens.example.json tokens.json   # sha256 を書き換える
+./ajq server --db ajq.db --tokens tokens.json  # 既定は 127.0.0.1:8080
+```
+
+別の端末から:
+
+```bash
+export AJQ_URL=http://127.0.0.1:8080 AJQ_TOKEN=<控えたトークン>
+./ajq job submit -f examples/job.example.json
+./ajq job list
+```
+
+ワーカーは `examples/worker.example.json` を元に設定ファイルを作り、`ajq worker --config worker.json` で起動します。
+本番の構成(systemd、Tailscale ACL、Windows のタスクスケジューラー)は [docs/operations.md](docs/operations.md) を参照してください。
+
+## ディレクトリ構造
+
+```text
+agent-job-queue/
+├── cmd/ajq/              # バイナリの入口(server / reap / worker / job / token)
+├── internal/
+│   ├── store/            # SQLite スキーマ、マイグレーション、状態遷移、レビューループ
+│   ├── api/              # HTTP API(net/http)
+│   ├── auth/             # Bearer トークンとスコープ
+│   ├── client/           # API クライアント(ワーカーと CLI が使う)
+│   ├── adapter/          # CLI ごとのコマンド組み立てと結果判定(claude, codex)
+│   └── worker/           # ワーカー本体、プロセス管理、outbox、偽の CLI テスト
+├── docs/                 # 要件、設計、状態遷移、API、運用、未決定事項、ADR、レポート
+├── deploy/systemd/       # systemd ユニットの例
+├── examples/             # 設定とジョブのサンプル(ダミー値)
+├── AGENTS.md             # AI エージェント向けの作業ルール
+└── CLAUDE.md             # Claude Code 用(AGENTS.md を読み込むだけ)
+```
+
+## 開発
+
+| 用途 | コマンド |
+| --- | --- |
+| テスト | `go test -race ./...` |
+| 静的検査 | `go vet ./...`、`gofmt -l .` |
+| Windows 向けの確認 | `GOOS=windows go vet ./...` |
+| ビルド | `go build -o ajq ./cmd/ajq` |
+
+Go 1.26 以上が必要です(`go.mod` の `toolchain` 行の版が自動で使われます)。
+
+### 依存パッケージ
+
+| パッケージ | 理由 |
+| --- | --- |
+| `modernc.org/sqlite` | cgo 不要の SQLite。各 OS 向けにクロスコンパイルできる([ADR-0002](docs/adr/0002-sqlite-modernc.md)) |
+| `github.com/santhosh-tekuri/jsonschema/v6` | 出力スキーマの検証。自作しない([ADR-0003](docs/adr/0003-jsonschema.md)) |
+| `github.com/google/uuid` | ジョブID(UUIDv7)と Claude のセッションID。SQLite ドライバの間接依存として既に入っている |
+
+## AI エージェント向けメモ
+
+- 作業前に [AGENTS.md](AGENTS.md) を読んでください。
+- 経緯は `docs/reports/` を新しい順に、設計判断は `docs/adr/` を見ると把握できます。
+- 状態遷移を変えるときは、`internal/store` のテストと [docs/state-machine.md](docs/state-machine.md) を一緒に直してください。
+
+## ライセンス
+
+MIT

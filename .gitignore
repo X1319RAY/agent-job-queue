@@ -1,0 +1,31 @@
+# Secrets: never commit
+.env
+.env.*
+*.token
+tokens.json
+auth.json
+!examples/*.example.json
+
+# Runtime data
+*.db
+*.db-wal
+*.db-shm
+/data/
+/artifacts/
+
+# Build output
+/ajq
+/ajq.exe
+/dist/
+*.test
+*.out
+coverage.*
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Local Claude settings
+.claude/settings.local.json
