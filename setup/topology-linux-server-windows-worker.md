@@ -77,8 +77,8 @@ curl.exe -s http://<server.tailscale_ip>:<server.port>/healthz
 確認: `{"status":"ok"}` が返る。
 
 ### W2. 実行ユーザーと CLI
-1. `run_as_user` が専用ユーザーなら作成し、そのユーザーでサインインする(人の操作)。
-2. そのユーザーで Claude Code と Codex にログインする(人の操作)。
+1. ワーカーは普段使いのユーザーで動かす(専用ユーザーは作らない。[ADR-0005](../docs/adr/0005-worker-runs-as-everyday-user.md))。
+2. そのユーザーで Claude Code と Codex にログイン済みであることを確かめる(まだなら人がログインする)。
 3. 場所を調べ、environment.yaml の `agents.*.path` に `.exe` の絶対パスを書く。
 ```powershell
 where.exe claude
@@ -119,11 +119,13 @@ AI が environment.yaml の値から `<config_file>` を作ります(書式は e
 確認: `worker started` が出て、エラーが続かない(サーバー側で `ajq job list` が使えること)。下の「動作確認」V1 をこの状態で行う。
 
 ### W7. タスクスケジューラーに登録する(V1 が通ってから)
+普段のユーザー(`<run_as_user>`)のサインイン時に起動します。
 ```bat
 schtasks /Create /TN "ajq-worker" /SC ONLOGON /RU <run_as_user> /RL LIMITED ^
   /TR "<install_dir>\ajq.exe worker --config <config_file>"
 ```
 確認: サインインし直した後、タスクが「実行中」になり、V1 のジョブがもう一度処理できる(open-questions U9)。
+起動時にコンソールのウィンドウが開いたままになる場合は、notes に書いて報告する(未検証)。
 
 ## 動作確認(V1〜V2)
 

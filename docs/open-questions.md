@@ -50,7 +50,7 @@ Windows 版の CLI での基本の流れは C4・C5 で確かめた。タスク�
 
 ## フェーズ2の検証項目(Windows 実機)
 
-1. `ajq.exe worker` をタスクスケジューラーで専用ユーザーのログオン時に起動し、`claude` と `codex` がログイン済みの状態で動くこと(U9)。
+1. `ajq.exe worker` をタスクスケジューラーで普段のユーザーのサインイン時に起動し、`claude` と `codex` がログイン済みの状態で動くこと(U9)。
 2. Claude: new(`--session-id`)と resume(`--resume`)で、`is_error`、`session_id` が期待どおり出ること(U6)。
 3. Claude: read_only のジョブで、ファイルの編集が実際に拒否されること(U7)。
 4. Codex: resume と `--output-schema` が期待どおり動くこと、Windows 版でも C1・C2 が成り立つこと(U5)。

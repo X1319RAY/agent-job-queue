@@ -61,7 +61,7 @@ workers:
       codex:  { enabled: null, path: null, logged_in: null }
 
     # Q9. worker をどのユーザーで、どう起動しますか?
-    run_as_user: null     # 例: ajq-worker(専用ユーザーを推奨。CLI はこのユーザーでログインする)
+    run_as_user: null     # 例: X1319(普段使いのユーザー。CLI はこのユーザーでログイン済みであること。ADR-0005)
     start_method: null    # manual | task_scheduler | systemd | launchd
 
     # Q10. ファイルの置き場所は?

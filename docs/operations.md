@@ -82,13 +82,13 @@ sudo systemctl enable --now ajq-server ajq-reap.timer
 
 ## ワーカー(Windows、フェーズ2で検証)
 
-1. ワーカー専用のローカルユーザー(例: `ajq-worker`)を作り、そのユーザーで Claude Code CLI と Codex CLI にログインしておきます。
+1. ワーカーは普段使いのユーザーで動かします(専用ユーザーは作りません。[ADR-0005](adr/0005-worker-runs-as-everyday-user.md))。そのユーザーで Claude Code CLI と Codex CLI にログインしておきます。
 2. `C:\ajq\` に `ajq.exe`、`worker.json`(`examples/worker.example.json` が元)、`worker.token` を置きます。`worker.token` は、そのユーザーだけが読めるようにします。
 3. `allowed_workdirs` に、エージェントに触らせてよい作業ディレクトリだけを書きます。
-4. タスクスケジューラーで、そのユーザーのログオン時に起動します(例。未検証):
+4. タスクスケジューラーで、そのユーザーのサインイン時に起動します(例。未検証):
 
 ```bat
-schtasks /Create /TN "ajq-worker" /SC ONLOGON /RU ajq-worker /RL LIMITED ^
+schtasks /Create /TN "ajq-worker" /SC ONLOGON /RU %USERNAME% /RL LIMITED ^
   /TR "C:\ajq\ajq.exe worker --config C:\ajq\worker.json"
 ```
 
