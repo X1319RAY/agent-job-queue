@@ -1,0 +1,79 @@
+# AGENTS.md
+
+AIエージェント(Claude / GPT / Codex など)がこのリポジトリで作業するときのルールです。
+概要は [README.md](README.md)、設計は [docs/](docs/) を参照してください。
+
+## 基本方針
+
+- **シンプルに保つ**: 依頼された範囲だけを変更します。先回りの抽象化や機能追加はしません。
+- **独自実装と依存は最小限**: 依存パッケージを増やすときは、理由を `docs/adr/` に書きます。
+- **既存のやり方に合わせる**: 書く前に、周りのコードと文書を読みます。
+- **推測で進めない**: 結果が大きく変わる曖昧さは、作業前に確認します。軽い判断は妥当な既定値で進め、レポートに書きます。
+- **正直に報告する**: 失敗したテストや未検証の部分は、そのまま書きます。
+- **未検証の前提は明記する**: 公式に確かめていない CLI の挙動に頼るときは、コードに `UNVERIFIED:` コメントを付け、`docs/open-questions.md` に載せます。
+
+## テスト駆動開発(TDD)
+
+1. **Red**: 期待する振る舞いを表す、失敗するテストを先に書き、失敗を確認します。
+2. **Green**: テストを通す最小限の実装を書きます。
+3. **Refactor**: テストが通る状態のまま整理します。
+4. 完了前に、下の「確認コマンド」をすべて実行します。
+
+- バグ修正では、まずバグを再現するテストを書きます。
+- テストを通すためにテストを弱めたり消したりしません(必要なら理由をレポートに書きます)。
+- 実在の CLI やネットワークに依存させません。CLI は偽の CLI(`internal/worker/fakecli_test.go`)で置き換えます。
+
+## 確認コマンド
+
+```bash
+gofmt -l .                 # 何も出なければOK
+go vet ./...
+go test -race ./...
+GOOS=windows go vet ./...  # Windows 向けのビルドも確認する
+```
+
+Go は `go.mod` の `toolchain` 行の版を使います(`GOTOOLCHAIN=auto` で自動取得されます)。
+
+## タスクレポート
+
+1つのタスクが終わるごとに、`docs/reports/` にレポートを作ります。`docs/reports/` は git の管理対象外で、各マシンの手元にだけ残します(コミットしない)。
+
+- ファイル名: `YYYY-MM-DD-HH-MM_task-title.md`(例: `2026-12-20-21-16_add-enqueue-api.md`)
+  - 日時は作業完了時のローカル時刻(`date '+%Y-%m-%d-%H-%M'`)
+  - `task-title` は英小文字とハイフン
+- 内容:
+
+```markdown
+# <タスク名>
+
+## 目的
+## 変更内容
+## テスト(実行したコマンドと結果)
+## 判断したこと・未解決事項
+```
+
+## 文書
+
+| 場所 | 内容 |
+| --- | --- |
+| `docs/requirements.md` | 要件 |
+| `docs/design.md` | 設計 |
+| `docs/state-machine.md` | 状態遷移 |
+| `docs/api.md` | API仕様 |
+| `docs/operations.md` | 起動、systemd、Tailscale ACL |
+| `docs/open-questions.md` | 未決定事項、未検証事実、次フェーズの検証項目 |
+| `docs/adr/` | 設計判断の記録(`NNNN-title.md`) |
+| `docs/reports/` | タスクレポート(git の管理対象外) |
+| `setup/` | セットアップの質問票(`environment.template.yaml`)、AI 向けプロンプト、構成ごとの手順書 |
+
+実装を変えたら、食い違う文書を同じ作業の中で直します。設定項目や起動方法を変えたときは、`setup/` の質問票と手順書も見直します。
+
+セットアップを頼まれたときは、[setup/SETUP_PROMPT.md](setup/SETUP_PROMPT.md) の手順に従います。
+
+## 禁止事項
+
+- 秘密情報(トークン、`auth.json`、`.env`)と `setup/environment.yaml` をコミットしたり出力したりしない。サンプルにはダミー値を使う。
+- 実在のトークンを作ったり、ファイルに書いたりしない。
+- 取り消しにくい操作(`git push`、外部への送信や公開、システム設定の変更)は、実行前に人間に確認する。
+- ワーカーに危険なフラグ(`--dangerously-skip-permissions`、`bypassPermissions`、`--dangerously-bypass-approvals-and-sandbox`、`--full-auto`)を使わせない。
+- ジョブ本文(プロンプト)の内容で権限を上げない。権限は `permission` と `mode` だけから決める。

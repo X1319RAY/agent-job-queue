@@ -1,0 +1,226 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/X1319RAY/agent-job-queue/internal/auth"
+	"github.com/X1319RAY/agent-job-queue/internal/store"
+)
+
+// Dummy tokens used only in tests.
+const (
+	tokReed   = "test-reed"
+	tokWorker = "test-worker"
+	tokMuse   = "test-muse"
+)
+
+func newTestServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "jobs.db"), store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	cfg := fmt.Sprintf(`{"tokens":[
+		{"name":"reed","sha256":"%s","scopes":["jobs:read","jobs:create","jobs:approve","jobs:cancel"]},
+		{"name":"win-worker","sha256":"%s","scopes":["worker"]},
+		{"name":"muse","sha256":"%s","scopes":["jobs:read","jobs:propose"]}]}`,
+		auth.HashToken(tokReed), auth.HashToken(tokWorker), auth.HashToken(tokMuse))
+	ts, err := auth.Parse([]byte(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(New(st, ts, nil))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func call(t *testing.T, srv *httptest.Server, token, method, path string, body any) (int, map[string]any) {
+	t.Helper()
+	var r io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		r = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, srv.URL+path, r)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	out := map[string]any{}
+	raw, _ := io.ReadAll(resp.Body)
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &out)
+	}
+	return resp.StatusCode, out
+}
+
+func newJobBody(key string) map[string]any {
+	return map[string]any{
+		"idempotency_key": key, "kind": "produce", "agent": "claude", "mode": "new",
+		"permission": "workspace_write", "workdir": "/work/x", "prompt": "do it",
+		"auto_review": false,
+	}
+}
+
+func TestAuthRequired(t *testing.T) {
+	srv := newTestServer(t)
+	if code, _ := call(t, srv, "", "GET", "/jobs", nil); code != 401 {
+		t.Fatalf("no token: %d", code)
+	}
+	if code, _ := call(t, srv, "nope", "GET", "/jobs", nil); code != 401 {
+		t.Fatalf("bad token: %d", code)
+	}
+	if code, _ := call(t, srv, "", "GET", "/healthz", nil); code != 200 {
+		t.Fatalf("healthz: %d", code)
+	}
+}
+
+func TestScopes(t *testing.T) {
+	srv := newTestServer(t)
+	if code, _ := call(t, srv, tokWorker, "POST", "/jobs", newJobBody("k")); code != 403 {
+		t.Fatalf("worker creating a job: %d", code)
+	}
+	_, j := call(t, srv, tokReed, "POST", "/jobs", newJobBody("k"))
+	id := j["id"].(string)
+	if code, _ := call(t, srv, tokWorker, "POST", "/jobs/"+id+"/cancel", nil); code != 403 {
+		t.Fatalf("worker cancelling: %d", code)
+	}
+	if code, _ := call(t, srv, tokMuse, "POST", "/jobs/claim", map[string]any{"agents": []string{"claude"}}); code != 403 {
+		t.Fatalf("muse claiming: %d", code)
+	}
+	if code, _ := call(t, srv, tokWorker, "GET", "/jobs", nil); code != 403 {
+		t.Fatalf("worker listing: %d", code)
+	}
+}
+
+func TestCreateIsIdempotentOverHTTP(t *testing.T) {
+	srv := newTestServer(t)
+	c1, a := call(t, srv, tokReed, "POST", "/jobs", newJobBody("same"))
+	c2, b := call(t, srv, tokReed, "POST", "/jobs", newJobBody("same"))
+	if c1 != 201 || c2 != 200 {
+		t.Fatalf("status codes %d %d", c1, c2)
+	}
+	if a["id"] != b["id"] {
+		t.Fatalf("ids differ: %v %v", a["id"], b["id"])
+	}
+}
+
+func TestMuseProposalsAwaitApproval(t *testing.T) {
+	srv := newTestServer(t)
+	_, j := call(t, srv, tokMuse, "POST", "/jobs", newJobBody("m"))
+	if j["state"] != "awaiting_approval" {
+		t.Fatalf("state = %v", j["state"])
+	}
+	if code, _ := call(t, srv, tokMuse, "POST", "/jobs/"+j["id"].(string)+"/approve", nil); code != 403 {
+		t.Fatalf("muse approving its own proposal: %d", code)
+	}
+	code, a := call(t, srv, tokReed, "POST", "/jobs/"+j["id"].(string)+"/approve", nil)
+	if code != 200 || a["state"] != "queued" {
+		t.Fatalf("approve: %d %v", code, a["state"])
+	}
+}
+
+func TestValidationAndNotFound(t *testing.T) {
+	srv := newTestServer(t)
+	b := newJobBody("")
+	if code, _ := call(t, srv, tokReed, "POST", "/jobs", b); code != 400 {
+		t.Fatalf("missing key: %d", code)
+	}
+	b = newJobBody("u")
+	b["unknown_field"] = 1
+	if code, _ := call(t, srv, tokReed, "POST", "/jobs", b); code != 400 {
+		t.Fatalf("unknown field: %d", code)
+	}
+	if code, _ := call(t, srv, tokReed, "GET", "/jobs/nope", nil); code != 404 {
+		t.Fatalf("unknown job: %d", code)
+	}
+}
+
+func TestWorkerFlowAndStaleRejection(t *testing.T) {
+	srv := newTestServer(t)
+	call(t, srv, tokReed, "POST", "/jobs", newJobBody("k"))
+	code, j := call(t, srv, tokWorker, "POST", "/jobs/claim", map[string]any{"agents": []string{"claude"}})
+	if code != 200 {
+		t.Fatalf("claim: %d", code)
+	}
+	id := j["id"].(string)
+	if j["lease_owner"] != "win-worker" {
+		t.Fatalf("lease owner must come from the token, got %v", j["lease_owner"])
+	}
+	code, hb := call(t, srv, tokWorker, "POST", "/jobs/"+id+"/heartbeat", map[string]any{"attempt": 1, "started": true})
+	if code != 200 || hb["started_at"] == nil {
+		t.Fatalf("heartbeat: %d %v", code, hb)
+	}
+	if code, _ := call(t, srv, tokWorker, "POST", "/jobs/"+id+"/complete", map[string]any{"attempt": 2, "result": map[string]any{}}); code != 409 {
+		t.Fatalf("wrong attempt: %d", code)
+	}
+	code, done := call(t, srv, tokWorker, "POST", "/jobs/"+id+"/complete", map[string]any{"attempt": 1, "result": map[string]any{"text": "ok"}})
+	if code != 200 || done["state"] != "succeeded" {
+		t.Fatalf("complete: %d %v", code, done)
+	}
+	if code, _ := call(t, srv, tokWorker, "POST", "/jobs/claim", map[string]any{"agents": []string{"claude"}}); code != 204 {
+		t.Fatalf("empty queue claim: %d", code)
+	}
+	code, evs := call(t, srv, tokReed, "GET", "/jobs/"+id+"/events", nil)
+	if code != 200 || len(evs["events"].([]any)) < 4 {
+		t.Fatalf("events: %d %v", code, evs)
+	}
+}
+
+func TestFailOverHTTP(t *testing.T) {
+	srv := newTestServer(t)
+	b := newJobBody("k")
+	b["max_attempts"] = 1
+	call(t, srv, tokReed, "POST", "/jobs", b)
+	_, j := call(t, srv, tokWorker, "POST", "/jobs/claim", map[string]any{"agents": []string{"claude"}})
+	code, f := call(t, srv, tokWorker, "POST", "/jobs/"+j["id"].(string)+"/fail",
+		map[string]any{"attempt": 1, "error_class": "nonzero_exit", "error_message": "exit 2"})
+	if code != 200 || f["state"] != "dead" {
+		t.Fatalf("fail: %d %v", code, f)
+	}
+}
+
+func TestConcurrentClaimOverHTTP(t *testing.T) {
+	srv := newTestServer(t)
+	call(t, srv, tokReed, "POST", "/jobs", newJobBody("only"))
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	codes := map[int]int{}
+	for i := 0; i < 12; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			code, _ := call(t, srv, tokWorker, "POST", "/jobs/claim", map[string]any{"agents": []string{"claude"}})
+			mu.Lock()
+			codes[code]++
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	if codes[200] != 1 || codes[204] != 11 {
+		t.Fatalf("codes = %v", codes)
+	}
+}
+
+func TestListFilter(t *testing.T) {
+	srv := newTestServer(t)
+	call(t, srv, tokReed, "POST", "/jobs", newJobBody("a"))
+	call(t, srv, tokMuse, "POST", "/jobs", newJobBody("b"))
+	_, out := call(t, srv, tokReed, "GET", "/jobs?state=awaiting_approval", nil)
+	if n := len(out["jobs"].([]any)); n != 1 {
+		t.Fatalf("filtered list has %d jobs", n)
+	}
+}

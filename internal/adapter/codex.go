@@ -1,0 +1,143 @@
+package adapter
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/X1319RAY/agent-job-queue/internal/store"
+)
+
+type CodexConfig struct {
+	Command           []string `json:"command"`             // default ["codex"]
+	SkipGitRepoCheck  bool     `json:"skip_git_repo_check"` // needed for non-git workdirs
+	ExtraArgs         []string `json:"extra_args"`
+	RateLimitPatterns []string `json:"rate_limit_patterns"`
+}
+
+type Codex struct {
+	cfg       CodexConfig
+	rateLimit []*regexp.Regexp
+}
+
+func NewCodex(cfg CodexConfig) *Codex {
+	if len(cfg.Command) == 0 {
+		cfg.Command = []string{"codex"}
+	}
+	return &Codex{cfg: cfg, rateLimit: compilePatterns(cfg.RateLimitPatterns)}
+}
+
+func sandboxMode(perm string) string {
+	if perm == store.PermWorkspaceWrite {
+		return "workspace-write"
+	}
+	return "read-only"
+}
+
+// Build produces, with the prompt on stdin:
+//
+//	new:    codex exec --json --sandbox <mode> -C <workdir> -o <file> [--output-schema <f>] [--add-dir <art>] -
+//	resume: codex exec resume --json -o <file> -c sandbox_mode="<mode>" [...] <SESSION_ID> -
+//
+// Verified against codex-cli 0.166 --help: `exec resume` has no --sandbox, -C or
+// --add-dir, so the sandbox is set with -c and the workdir is the process cwd.
+// UNVERIFIED: the sandbox_workspace_write.writable_roots key used for the
+// artifact directory on resume.
+func (c *Codex) Build(r Run) (Command, error) {
+	if r.OutputFile == "" {
+		return Command{}, fmt.Errorf("codex: output file is required")
+	}
+	mode := sandboxMode(r.Job.Permission)
+	args := append([]string{}, c.cfg.Command...)
+	if r.Job.Mode == store.ModeResume {
+		if r.sessionID() == "" {
+			return Command{}, fmt.Errorf("codex: resume requires a session id")
+		}
+		args = append(args, "exec", "resume", "--json", "-o", r.OutputFile, "-c", fmt.Sprintf("sandbox_mode=%q", mode))
+		if r.ArtifactDir != "" && r.Job.Permission == store.PermWorkspaceWrite {
+			args = append(args, "-c", fmt.Sprintf("sandbox_workspace_write.writable_roots=['%s']", r.ArtifactDir))
+		}
+	} else {
+		args = append(args, "exec", "--json", "--sandbox", mode, "-C", r.Job.Workdir, "-o", r.OutputFile)
+		if r.ArtifactDir != "" && r.Job.Permission == store.PermWorkspaceWrite {
+			args = append(args, "--add-dir", r.ArtifactDir)
+		}
+	}
+	if r.SchemaFile != "" {
+		args = append(args, "--output-schema", r.SchemaFile)
+	}
+	if c.cfg.SkipGitRepoCheck {
+		args = append(args, "--skip-git-repo-check")
+	}
+	args = append(args, c.cfg.ExtraArgs...)
+	if r.Job.Mode == store.ModeResume {
+		args = append(args, r.sessionID())
+	}
+	args = append(args, "-")
+	return Command{Args: args, Dir: r.Job.Workdir, Stdin: r.Prompt}, nil
+}
+
+// Parse: success means exit code 0, a turn.completed event, and no turn.failed
+// or error event. UNVERIFIED: field layout of turn.failed / error events and the
+// thread.started event; messages are looked up leniently.
+func (c *Codex) Parse(r Run, exitCode int, stdout, stderr, outputFile []byte) Result {
+	out := Result{Text: strings.TrimSpace(string(outputFile)), Details: map[string]any{}}
+	completed, failed := false, false
+	msgs := []string{}
+	for _, line := range strings.Split(string(stdout), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var ev map[string]any
+		if json.Unmarshal([]byte(line), &ev) != nil {
+			continue
+		}
+		switch ev["type"] {
+		case "thread.started":
+			if id, ok := ev["thread_id"].(string); ok {
+				out.SessionID = id
+			}
+		case "turn.completed":
+			completed = true
+			if u, ok := ev["usage"]; ok {
+				out.Details["usage"] = u
+			}
+		case "turn.failed", "error":
+			failed = true
+			msgs = append(msgs, eventMessage(ev))
+		}
+	}
+	msg := strings.Join(msgs, "; ")
+	limited := matchesAny(c.rateLimit, msg, string(stderr))
+	switch {
+	case exitCode != 0:
+		out.ErrorClass, out.Message = "nonzero_exit", fmt.Sprintf("exit code %d: %s %s", exitCode, msg, tail(stderr, 1500))
+	case failed:
+		out.ErrorClass, out.Message = "agent_error", msg
+	case !completed:
+		out.ErrorClass, out.Message = "bad_output", "no turn.completed event: "+tail(stderr, 1000)
+		limited = false
+	default:
+		out.OK = true
+		return out
+	}
+	if limited {
+		out.ErrorClass = store.ErrClassRateLimited
+	}
+	return out
+}
+
+func eventMessage(ev map[string]any) string {
+	if e, ok := ev["error"].(map[string]any); ok {
+		if m, ok := e["message"].(string); ok {
+			return m
+		}
+	}
+	if m, ok := ev["message"].(string); ok {
+		return m
+	}
+	b, _ := json.Marshal(ev)
+	return string(b)
+}

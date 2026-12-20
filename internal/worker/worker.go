@@ -1,0 +1,444 @@
+// Package worker claims jobs from the API, runs the matching CLI, and reports
+// the result. Success is judged from the process exit code and the CLI's
+// structured output, plus artifact and schema checks — never from the agent's
+// own claim that it is done.
+package worker
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/santhosh-tekuri/jsonschema/v6"
+
+	"github.com/X1319RAY/agent-job-queue/internal/adapter"
+	"github.com/X1319RAY/agent-job-queue/internal/client"
+	"github.com/X1319RAY/agent-job-queue/internal/store"
+)
+
+type Config struct {
+	Client            *client.Client
+	Adapters          map[string]adapter.Adapter // agent name -> adapter
+	Timeouts          map[string]time.Duration   // agent name -> process timeout
+	DataDir           string                     // outbox, logs, locks
+	ArtifactsDir      string                     // <job_id>/attempt-<n>/ and <job_id>/final/
+	AllowedWorkdirs   []string                   // a job's workdir must be inside one of these
+	HeartbeatInterval time.Duration
+	PollInterval      time.Duration
+	Concurrency       int
+	Logger            *slog.Logger
+}
+
+type Worker struct {
+	cfg      Config
+	agents   []string
+	log      *slog.Logger
+	outboxMu sync.Mutex
+}
+
+var (
+	errLeaseLost = errors.New("lease lost")
+	errTimeout   = errors.New("timeout")
+)
+
+func New(cfg Config) (*Worker, error) {
+	if cfg.Client == nil || len(cfg.Adapters) == 0 {
+		return nil, fmt.Errorf("worker: client and at least one adapter are required")
+	}
+	if cfg.DataDir == "" || cfg.ArtifactsDir == "" {
+		return nil, fmt.Errorf("worker: data_dir and artifacts_dir are required")
+	}
+	if len(cfg.AllowedWorkdirs) == 0 {
+		return nil, fmt.Errorf("worker: allowed_workdirs must list at least one directory")
+	}
+	if cfg.HeartbeatInterval == 0 {
+		cfg.HeartbeatInterval = 30 * time.Second
+	}
+	if cfg.PollInterval == 0 {
+		cfg.PollInterval = 10 * time.Second
+	}
+	if cfg.Concurrency <= 0 {
+		cfg.Concurrency = 1
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.New(slog.DiscardHandler)
+	}
+	if cfg.Timeouts == nil {
+		cfg.Timeouts = map[string]time.Duration{}
+	}
+	for _, d := range []string{cfg.DataDir, cfg.ArtifactsDir, filepath.Join(cfg.DataDir, "outbox")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	w := &Worker{cfg: cfg, log: cfg.Logger}
+	for name := range cfg.Adapters {
+		w.agents = append(w.agents, name)
+	}
+	return w, nil
+}
+
+// Run polls until ctx is cancelled.
+func (w *Worker) Run(ctx context.Context) error {
+	var wg sync.WaitGroup
+	for i := 0; i < w.cfg.Concurrency; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for ctx.Err() == nil {
+				ran, err := w.RunOnce(ctx)
+				if err != nil {
+					w.log.Warn("poll failed", "err", err)
+				}
+				if !ran {
+					jitter := time.Duration(rand.Int64N(int64(w.cfg.PollInterval)/5 + 1))
+					select {
+					case <-ctx.Done():
+					case <-time.After(w.cfg.PollInterval + jitter):
+					}
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	return nil
+}
+
+// RunOnce flushes the outbox, then claims and runs at most one job.
+func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
+	w.FlushOutbox(ctx)
+	j, err := w.cfg.Client.Claim(ctx, w.agents)
+	if err != nil || j == nil {
+		return false, err
+	}
+	w.runJob(ctx, *j)
+	return true, nil
+}
+
+// failure is reported with error_class; result may carry partial output.
+type failure struct {
+	class, msg string
+	result     map[string]any
+	session    string
+}
+
+func (w *Worker) runJob(ctx context.Context, j store.Job) {
+	log := w.log.With("job", j.ID, "kind", j.Kind, "agent", j.Agent, "attempt", j.Attempt)
+	log.Info("running")
+	jobDir := filepath.Join(w.cfg.ArtifactsDir, j.ID)
+	attemptDir := filepath.Join(jobDir, fmt.Sprintf("attempt-%d", j.Attempt))
+	finalDir := filepath.Join(jobDir, "final")
+	logDir := filepath.Join(w.cfg.DataDir, "logs", j.ID, fmt.Sprintf("attempt-%d", j.Attempt))
+
+	result, f, leaseLost := w.execute(ctx, j, attemptDir, finalDir, logDir)
+	if leaseLost {
+		// The server has already moved on (cancelled, or the lease expired and the
+		// job was requeued). Reporting would be rejected, so only log it.
+		log.Warn("lease lost; result discarded")
+		return
+	}
+	if f != nil {
+		log.Warn("attempt failed", "class", f.class, "msg", f.msg)
+		body := map[string]any{"attempt": j.Attempt, "error_class": f.class, "error_message": truncate(f.msg, 4000)}
+		if f.result != nil {
+			body["result"] = f.result
+		}
+		if f.session != "" {
+			body["agent_session_id"] = f.session
+		}
+		w.report(ctx, outboxEntry{Kind: "fail", JobID: j.ID, Attempt: j.Attempt, Body: mustJSON(body)})
+		return
+	}
+	body := map[string]any{"attempt": j.Attempt, "result": result}
+	if s, _ := result["agent_session_id"].(string); s != "" {
+		body["agent_session_id"] = s
+	}
+	e := outboxEntry{Kind: "complete", JobID: j.ID, Attempt: j.Attempt, Body: mustJSON(body)}
+	if _, err := os.Stat(attemptDir); err == nil {
+		e.PromoteFrom, e.PromoteTo = attemptDir, finalDir
+	}
+	w.report(ctx, e)
+	log.Info("succeeded")
+}
+
+// execute runs one attempt. It returns either a result or a failure, or leaseLost.
+func (w *Worker) execute(ctx context.Context, j store.Job, attemptDir, finalDir, logDir string) (map[string]any, *failure, bool) {
+	ad, ok := w.cfg.Adapters[j.Agent]
+	if !ok {
+		return nil, &failure{class: "unsupported_agent", msg: "no adapter for agent " + j.Agent}, false
+	}
+	if err := checkWorkdir(j.Workdir, w.cfg.AllowedWorkdirs); err != nil {
+		return nil, &failure{class: "forbidden_workdir", msg: err.Error()}, false
+	}
+	if err := os.MkdirAll(logDir, 0o700); err != nil {
+		return nil, &failure{class: "internal", msg: err.Error()}, false
+	}
+	artDir := ""
+	if j.Permission == store.PermWorkspaceWrite {
+		artDir = attemptDir
+		_ = os.RemoveAll(artDir) // leftovers from a crashed run of this same attempt
+		if err := os.MkdirAll(artDir, 0o755); err != nil {
+			return nil, &failure{class: "internal", msg: err.Error()}, false
+		}
+	}
+
+	sessionID := ""
+	switch {
+	case j.Mode == store.ModeResume:
+		sessionID = j.AgentSessionID
+	case j.Agent == "claude":
+		sessionID = uuid.NewString() // the worker decides the id up front
+	}
+	if sessionID != "" {
+		release, err := acquireLock(filepath.Join(w.cfg.DataDir, "locks"), "session-"+sessionID, w.timeout(j.Agent)+10*time.Minute)
+		if err != nil {
+			return nil, &failure{class: store.ErrClassSessionBusy, msg: err.Error()}, false
+		}
+		defer release()
+	}
+
+	run := adapter.Run{Job: j, Prompt: buildPrompt(j, artDir), SessionID: sessionID, ArtifactDir: artDir,
+		OutputFile: filepath.Join(logDir, "last_message.txt")}
+	if len(j.OutputSchema) > 0 {
+		run.SchemaFile = filepath.Join(logDir, "output_schema.json")
+		if err := os.WriteFile(run.SchemaFile, j.OutputSchema, 0o600); err != nil {
+			return nil, &failure{class: "internal", msg: err.Error()}, false
+		}
+	}
+	cmd, err := ad.Build(run)
+	if err != nil {
+		return nil, &failure{class: "build_failed", msg: err.Error()}, false
+	}
+	if err := adapter.CheckForbidden(cmd.Args); err != nil {
+		return nil, &failure{class: "forbidden_flag", msg: err.Error()}, false
+	}
+
+	runCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	timeoutCtx, cancelTimeout := context.WithTimeoutCause(runCtx, w.timeout(j.Agent), errTimeout)
+	defer cancelTimeout()
+
+	var hbWG sync.WaitGroup
+	hbCtx, stopHB := context.WithCancel(runCtx)
+	onStart := func() {
+		hbWG.Add(1)
+		go func() {
+			defer hbWG.Done()
+			w.heartbeatLoop(hbCtx, j, sessionID, func() { cancel(errLeaseLost) })
+		}()
+	}
+	env := append(os.Environ(),
+		"AJQ_JOB_ID="+j.ID, fmt.Sprintf("AJQ_ATTEMPT=%d", j.Attempt), "AJQ_ARTIFACT_DIR="+artDir)
+	pr := runProcess(timeoutCtx, cmd, env, logDir, onStart)
+	stopHB()
+	hbWG.Wait()
+
+	switch cause := context.Cause(timeoutCtx); {
+	case errors.Is(cause, errLeaseLost):
+		return nil, nil, true
+	case errors.Is(cause, errTimeout):
+		return nil, &failure{class: "timeout", msg: fmt.Sprintf("killed after %s", w.timeout(j.Agent)), session: sessionID}, false
+	case ctx.Err() != nil:
+		return nil, &failure{class: "worker_shutdown", msg: "worker stopped during the run"}, false
+	}
+	if pr.startErr != nil {
+		return nil, &failure{class: "spawn_failed", msg: pr.startErr.Error()}, false
+	}
+
+	outFile, _ := os.ReadFile(run.OutputFile)
+	res := ad.Parse(run, pr.exitCode, pr.stdout, pr.stderr, outFile)
+	if res.SessionID == "" {
+		res.SessionID = sessionID
+	}
+	result := map[string]any{"text": res.Text, "exit_code": pr.exitCode, "agent": res.Details,
+		"agent_session_id": res.SessionID, "log_dir": logDir}
+	if !res.OK {
+		return nil, &failure{class: res.ErrorClass, msg: res.Message, result: result, session: res.SessionID}, false
+	}
+
+	// Deliverables are checked by the worker, not taken on the agent's word.
+	arts, err := listArtifacts(artDir)
+	if err != nil {
+		return nil, &failure{class: "internal", msg: err.Error()}, false
+	}
+	for _, want := range j.ExpectedArtifacts {
+		if _, ok := arts[want]; !ok {
+			return nil, &failure{class: "artifact_missing", msg: "expected artifact not produced: " + want, result: result, session: res.SessionID}, false
+		}
+	}
+	if len(j.OutputSchema) > 0 {
+		out, err := adapter.ExtractJSON(res.Text)
+		if err == nil {
+			err = validateSchema(j.OutputSchema, out)
+		}
+		if err != nil {
+			return nil, &failure{class: "schema_invalid", msg: err.Error(), result: result, session: res.SessionID}, false
+		}
+		result["output"] = out
+	}
+	list := []map[string]any{}
+	for _, a := range sortedKeys(arts) {
+		list = append(list, arts[a])
+	}
+	result["artifacts"] = list
+	if artDir != "" {
+		result["artifact_dir"] = finalDir
+	}
+	return result, nil, false
+}
+
+func (w *Worker) timeout(agent string) time.Duration {
+	if d, ok := w.cfg.Timeouts[agent]; ok && d > 0 {
+		return d
+	}
+	return time.Hour
+}
+
+func (w *Worker) heartbeatLoop(ctx context.Context, j store.Job, session string, leaseLost func()) {
+	send := func(started bool) {
+		err := w.cfg.Client.Heartbeat(ctx, j.ID, j.Attempt, started, session)
+		if errors.Is(err, client.ErrConflict) {
+			leaseLost()
+		} else if err != nil && ctx.Err() == nil {
+			w.log.Warn("heartbeat failed", "job", j.ID, "err", err)
+		}
+	}
+	send(true)
+	t := time.NewTicker(w.cfg.HeartbeatInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			send(false)
+		}
+	}
+}
+
+func buildPrompt(j store.Job, artDir string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "[ajq job %s, %s, attempt %d]\n\n%s", j.ID, j.Kind, j.Attempt, j.Prompt)
+	if artDir != "" {
+		fmt.Fprintf(&b, "\n\nWrite this job's deliverable files into this directory: %s", artDir)
+		if len(j.ExpectedArtifacts) > 0 {
+			fmt.Fprintf(&b, "\nRequired files (relative to that directory): %s", strings.Join(j.ExpectedArtifacts, ", "))
+		}
+	}
+	return b.String()
+}
+
+// checkWorkdir requires workdir to exist and to be inside one of roots, after
+// resolving symlinks. The job text cannot widen this.
+func checkWorkdir(workdir string, roots []string) error {
+	if !filepath.IsAbs(workdir) {
+		return fmt.Errorf("workdir must be absolute: %q", workdir)
+	}
+	wd, err := filepath.EvalSymlinks(workdir)
+	if err != nil {
+		return fmt.Errorf("workdir: %w", err)
+	}
+	for _, r := range roots {
+		root, err := filepath.EvalSymlinks(r)
+		if err != nil {
+			continue
+		}
+		rel, err := filepath.Rel(root, wd)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+			return nil
+		}
+	}
+	return fmt.Errorf("workdir %q is outside allowed_workdirs", workdir)
+}
+
+func listArtifacts(dir string) (map[string]map[string]any, error) {
+	out := map[string]map[string]any{}
+	if dir == "" {
+		return out, nil
+	}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !d.Type().IsRegular() {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		f, err := os.Open(p)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		h := sha256.New()
+		n, err := io.Copy(h, f)
+		if err != nil {
+			return err
+		}
+		key := filepath.ToSlash(rel)
+		out[key] = map[string]any{"path": key, "bytes": n, "sha256": hex.EncodeToString(h.Sum(nil))}
+		return nil
+	})
+	return out, err
+}
+
+func validateSchema(schema, doc json.RawMessage) error {
+	sdoc, err := jsonschema.UnmarshalJSON(bytes.NewReader(schema))
+	if err != nil {
+		return fmt.Errorf("output_schema: %w", err)
+	}
+	c := jsonschema.NewCompiler()
+	if err := c.AddResource("output_schema.json", sdoc); err != nil {
+		return err
+	}
+	sch, err := c.Compile("output_schema.json")
+	if err != nil {
+		return fmt.Errorf("output_schema: %w", err)
+	}
+	inst, err := jsonschema.UnmarshalJSON(bytes.NewReader(doc))
+	if err != nil {
+		return err
+	}
+	if err := sch.Validate(inst); err != nil {
+		return fmt.Errorf("output does not match output_schema: %v", err)
+	}
+	return nil
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	ks := make([]string, 0, len(m))
+	for k := range m {
+		ks = append(ks, k)
+	}
+	for i := 1; i < len(ks); i++ {
+		for k := i; k > 0 && ks[k] < ks[k-1]; k-- {
+			ks[k], ks[k-1] = ks[k-1], ks[k]
+		}
+	}
+	return ks
+}
+
+func truncate(s string, n int) string {
+	if len(s) > n {
+		return s[:n] + "…"
+	}
+	return s
+}
+
+func mustJSON(v any) json.RawMessage {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}

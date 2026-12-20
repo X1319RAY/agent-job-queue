@@ -1,0 +1,277 @@
+// Command ajq is the agent-job-queue binary: API server, reaper, worker and a
+// small admin CLI in one executable.
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/X1319RAY/agent-job-queue/internal/api"
+	"github.com/X1319RAY/agent-job-queue/internal/auth"
+	"github.com/X1319RAY/agent-job-queue/internal/client"
+	"github.com/X1319RAY/agent-job-queue/internal/store"
+	"github.com/X1319RAY/agent-job-queue/internal/worker"
+)
+
+var version = "dev" // set with -ldflags "-X main.version=..."
+
+const usage = `ajq - a reliable job queue for CLI AI agents
+
+Usage:
+  ajq server  [--db PATH] [--listen ADDR] [--tokens FILE] [--lease DURATION]
+  ajq reap    [--db PATH]
+  ajq worker  --config FILE
+  ajq job     submit -f FILE [--require-approval] | list [--state S] [--root ID]
+              | get ID | events ID | approve ID | cancel ID
+  ajq token   new | hash      (hash reads the token from stdin)
+  ajq version
+
+Environment: AJQ_DB, AJQ_LISTEN, AJQ_TOKENS_FILE (server); AJQ_URL, AJQ_TOKEN (job, worker).
+`
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	var err error
+	switch os.Args[1] {
+	case "server":
+		err = cmdServer(os.Args[2:], logger)
+	case "reap":
+		err = cmdReap(os.Args[2:], logger)
+	case "worker":
+		err = cmdWorker(os.Args[2:], logger)
+	case "job":
+		err = cmdJob(os.Args[2:])
+	case "token":
+		err = cmdToken(os.Args[2:])
+	case "version":
+		fmt.Println(version)
+	case "-h", "--help", "help":
+		fmt.Print(usage)
+	default:
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ajq:", err)
+		os.Exit(1)
+	}
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func signalContext() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+}
+
+func cmdServer(args []string, logger *slog.Logger) error {
+	fs := flag.NewFlagSet("server", flag.ExitOnError)
+	db := fs.String("db", envOr("AJQ_DB", "ajq.db"), "SQLite database path")
+	listen := fs.String("listen", envOr("AJQ_LISTEN", "127.0.0.1:8080"), "listen address; use the Tailscale IP to expose it on the tailnet only")
+	tokens := fs.String("tokens", envOr("AJQ_TOKENS_FILE", "tokens.json"), "tokens file (hashes only)")
+	lease := fs.Duration("lease", 2*time.Minute, "lease length granted by claim and heartbeat")
+	fs.Parse(args)
+
+	ts, err := auth.LoadFile(*tokens)
+	if err != nil {
+		return err
+	}
+	st, err := store.Open(*db, store.Options{Lease: *lease})
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	srv := &http.Server{Addr: *listen, Handler: api.New(st, ts, logger), ReadHeaderTimeout: 10 * time.Second}
+	ctx, stop := signalContext()
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		srv.Shutdown(shutdown)
+	}()
+	logger.Info("listening", "addr", *listen, "db", *db)
+	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+func cmdReap(args []string, logger *slog.Logger) error {
+	fs := flag.NewFlagSet("reap", flag.ExitOnError)
+	db := fs.String("db", envOr("AJQ_DB", "ajq.db"), "SQLite database path")
+	fs.Parse(args)
+	st, err := store.Open(*db, store.Options{})
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	n, err := st.Reap(context.Background())
+	if err != nil {
+		return err
+	}
+	logger.Info("reaped expired leases", "jobs", n)
+	return nil
+}
+
+func cmdWorker(args []string, logger *slog.Logger) error {
+	fs := flag.NewFlagSet("worker", flag.ExitOnError)
+	cfgPath := fs.String("config", "", "worker config file (JSON)")
+	fs.Parse(args)
+	if *cfgPath == "" {
+		return fmt.Errorf("--config is required")
+	}
+	cfg, err := worker.LoadConfig(*cfgPath, logger)
+	if err != nil {
+		return err
+	}
+	w, err := worker.New(cfg)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signalContext()
+	defer stop()
+	logger.Info("worker started")
+	return w.Run(ctx)
+}
+
+func apiClient() (*client.Client, error) {
+	tok := os.Getenv("AJQ_TOKEN")
+	if tok == "" {
+		return nil, fmt.Errorf("AJQ_TOKEN is not set")
+	}
+	return client.New(envOr("AJQ_URL", "http://127.0.0.1:8080"), tok), nil
+}
+
+func cmdJob(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("job: missing subcommand")
+	}
+	c, err := apiClient()
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	var out json.RawMessage
+	needID := func() (string, error) {
+		if len(args) < 2 {
+			return "", fmt.Errorf("job %s: missing job id", args[0])
+		}
+		return url.PathEscape(args[1]), nil
+	}
+	switch args[0] {
+	case "submit":
+		fs := flag.NewFlagSet("submit", flag.ExitOnError)
+		file := fs.String("f", "", "job JSON file (- for stdin)")
+		approval := fs.Bool("require-approval", false, "create as awaiting_approval")
+		fs.Parse(args[1:])
+		var b []byte
+		if *file == "-" {
+			b, err = readAll(os.Stdin)
+		} else {
+			b, err = os.ReadFile(*file)
+		}
+		if err != nil {
+			return err
+		}
+		var body map[string]any
+		if err := json.Unmarshal(b, &body); err != nil {
+			return err
+		}
+		if *approval {
+			body["require_approval"] = true
+		}
+		_, err = c.Do(ctx, http.MethodPost, "/jobs", body, &out)
+	case "list":
+		fs := flag.NewFlagSet("list", flag.ExitOnError)
+		state := fs.String("state", "", "filter by state")
+		root := fs.String("root", "", "filter by root job id")
+		fs.Parse(args[1:])
+		q := url.Values{}
+		if *state != "" {
+			q.Set("state", *state)
+		}
+		if *root != "" {
+			q.Set("root_id", *root)
+		}
+		_, err = c.Do(ctx, http.MethodGet, "/jobs?"+q.Encode(), nil, &out)
+	case "get", "events", "approve", "cancel":
+		id, idErr := needID()
+		if idErr != nil {
+			return idErr
+		}
+		switch args[0] {
+		case "get":
+			_, err = c.Do(ctx, http.MethodGet, "/jobs/"+id, nil, &out)
+		case "events":
+			_, err = c.Do(ctx, http.MethodGet, "/jobs/"+id+"/events", nil, &out)
+		default:
+			_, err = c.Do(ctx, http.MethodPost, "/jobs/"+id+"/"+args[0], nil, &out)
+		}
+	default:
+		return fmt.Errorf("job: unknown subcommand %q", args[0])
+	}
+	if err != nil {
+		return err
+	}
+	var pretty any
+	json.Unmarshal(out, &pretty)
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(pretty)
+}
+
+func cmdToken(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("token: missing subcommand (new | hash)")
+	}
+	switch args[0] {
+	case "new":
+		tok, err := auth.NewToken()
+		if err != nil {
+			return err
+		}
+		fmt.Printf("token:  %s\nsha256: %s\n", tok, auth.HashToken(tok))
+		fmt.Fprintln(os.Stderr, "Give the token to its client; put only the sha256 into the tokens file.")
+	case "hash":
+		b, err := readAll(os.Stdin)
+		if err != nil {
+			return err
+		}
+		fmt.Println(auth.HashToken(strings.TrimSpace(string(b))))
+	default:
+		return fmt.Errorf("token: unknown subcommand %q", args[0])
+	}
+	return nil
+}
+
+func readAll(f *os.File) ([]byte, error) {
+	var sb strings.Builder
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1024*1024), 16*1024*1024)
+	for sc.Scan() {
+		sb.WriteString(sc.Text())
+		sb.WriteString("\n")
+	}
+	return []byte(sb.String()), sc.Err()
+}

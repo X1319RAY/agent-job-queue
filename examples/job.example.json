@@ -1,0 +1,12 @@
+{
+  "idempotency_key": "2026-12-20-haiku-1",
+  "kind": "produce",
+  "agent": "claude",
+  "mode": "new",
+  "permission": "workspace_write",
+  "workdir": "C:\\work\\demo",
+  "prompt": "Write a short report about the files in this directory.",
+  "expected_artifacts": ["report.md"],
+  "max_attempts": 3,
+  "max_review_rounds": 2
+}

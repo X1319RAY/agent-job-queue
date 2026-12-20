@@ -1,0 +1,36 @@
+# Example unit. Set the listen address with: systemctl edit ajq-server
+#   [Service]
+#   Environment=AJQ_LISTEN=100.x.y.z:8080
+[Unit]
+Description=agent-job-queue API server
+After=network-online.target tailscaled.service
+Wants=network-online.target tailscaled.service
+
+[Service]
+Type=simple
+User=ajq
+Group=ajq
+Environment=AJQ_DB=/var/lib/ajq/ajq.db
+Environment=AJQ_TOKENS_FILE=/etc/ajq/tokens.json
+Environment=AJQ_LISTEN=127.0.0.1:8080
+ExecStart=/usr/local/bin/ajq server
+Restart=on-failure
+RestartSec=5
+StateDirectory=ajq
+StateDirectoryMode=0750
+
+# Hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+ReadWritePaths=/var/lib/ajq
+
+[Install]
+WantedBy=multi-user.target

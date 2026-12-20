@@ -1,0 +1,166 @@
+package store
+
+import (
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+// Job kinds.
+const (
+	KindProduce = "produce"
+	KindReview  = "review"
+	KindFix     = "fix"
+)
+
+// Session modes.
+const (
+	ModeNew    = "new"
+	ModeResume = "resume"
+)
+
+// Permissions. The worker derives CLI flags from these alone.
+const (
+	PermReadOnly       = "read_only"
+	PermWorkspaceWrite = "workspace_write"
+)
+
+// Execution states of a single job. See docs/state-machine.md.
+const (
+	StateAwaitingApproval = "awaiting_approval"
+	StateQueued           = "queued"
+	StateRunning          = "running"
+	StateSucceeded        = "succeeded"
+	StateDead             = "dead"
+	StateCancelled        = "cancelled"
+)
+
+// Review status of a workflow, stored on its root (produce) job.
+const (
+	ReviewPending          = "pending"
+	ReviewChangesRequested = "changes_requested"
+	ReviewApproved         = "approved"
+	ReviewEscalated        = "escalated"
+)
+
+// Error classes with special handling. Others are free-form strings chosen by the worker.
+const (
+	// ErrClassRateLimited pauses the agent and requeues without consuming an attempt.
+	ErrClassRateLimited = "rate_limited"
+	// ErrClassSessionBusy requeues shortly without consuming an attempt.
+	ErrClassSessionBusy = "session_busy"
+	// ErrClassLeaseExpired is set by the reaper.
+	ErrClassLeaseExpired = "lease_expired"
+)
+
+var (
+	ErrNotFound      = errors.New("not found")
+	ErrValidation    = errors.New("validation error")
+	ErrInvalidState  = errors.New("invalid state for this operation")
+	ErrLeaseMismatch = errors.New("lease is not held by this attempt")
+)
+
+// Job is one unit of work. JSON tags define the HTTP representation.
+type Job struct {
+	ID                string          `json:"id"`
+	IdempotencyKey    string          `json:"idempotency_key"`
+	ParentID          string          `json:"parent_id,omitempty"`
+	RootID            string          `json:"root_id,omitempty"`
+	Kind              string          `json:"kind"`
+	Agent             string          `json:"agent"`
+	ReviewAgent       string          `json:"review_agent,omitempty"`
+	Mode              string          `json:"mode"`
+	Permission        string          `json:"permission"`
+	Workdir           string          `json:"workdir"`
+	Prompt            string          `json:"prompt"`
+	OutputSchema      json.RawMessage `json:"output_schema,omitempty"`
+	ExpectedArtifacts []string        `json:"expected_artifacts"`
+	State             string          `json:"state"`
+	Attempt           int             `json:"attempt"`
+	MaxAttempts       int             `json:"max_attempts"`
+	NotBefore         *time.Time      `json:"not_before,omitempty"`
+	LeaseOwner        string          `json:"lease_owner,omitempty"`
+	LeaseUntil        *time.Time      `json:"lease_until,omitempty"`
+	PinWorker         string          `json:"pin_worker,omitempty"`
+	AgentSessionID    string          `json:"agent_session_id,omitempty"`
+	Result            json.RawMessage `json:"result_json,omitempty"`
+	ErrorClass        string          `json:"error_class,omitempty"`
+	ErrorMessage      string          `json:"error_message,omitempty"`
+	AutoReview        bool            `json:"auto_review"`
+	ReviewRound       int             `json:"review_round"`
+	MaxReviewRounds   int             `json:"max_review_rounds"`
+	ReviewStatus      string          `json:"review_status,omitempty"`
+	CreatedBy         string          `json:"created_by"`
+	StartedAt         *time.Time      `json:"started_at,omitempty"`
+	FinishedAt        *time.Time      `json:"finished_at,omitempty"`
+	CreatedAt         time.Time       `json:"created_at"`
+	UpdatedAt         time.Time       `json:"updated_at"`
+}
+
+// NewJob is the input for CreateJob.
+type NewJob struct {
+	IdempotencyKey    string          `json:"idempotency_key"`
+	Kind              string          `json:"kind"`
+	Agent             string          `json:"agent"`
+	ReviewAgent       string          `json:"review_agent,omitempty"`
+	Mode              string          `json:"mode"`
+	Permission        string          `json:"permission"`
+	Workdir           string          `json:"workdir"`
+	Prompt            string          `json:"prompt"`
+	OutputSchema      json.RawMessage `json:"output_schema,omitempty"`
+	ExpectedArtifacts []string        `json:"expected_artifacts,omitempty"`
+	AgentSessionID    string          `json:"agent_session_id,omitempty"`
+	MaxAttempts       int             `json:"max_attempts,omitempty"`
+	AutoReview        *bool           `json:"auto_review,omitempty"`
+	MaxReviewRounds   int             `json:"max_review_rounds,omitempty"`
+}
+
+// Lease identifies the attempt that is allowed to report on a running job.
+type Lease struct {
+	Owner   string
+	Attempt int
+}
+
+type HeartbeatInput struct {
+	Started        bool
+	AgentSessionID string
+}
+
+type CompleteInput struct {
+	Result         json.RawMessage
+	AgentSessionID string
+}
+
+type FailInput struct {
+	ErrorClass     string
+	ErrorMessage   string
+	RetryAfter     time.Duration
+	Result         json.RawMessage
+	AgentSessionID string
+}
+
+type ListFilter struct {
+	State  string
+	RootID string
+	Limit  int
+}
+
+type Event struct {
+	ID        int64           `json:"id"`
+	JobID     string          `json:"job_id"`
+	At        time.Time       `json:"at"`
+	Type      string          `json:"type"`
+	FromState string          `json:"from_state,omitempty"`
+	ToState   string          `json:"to_state,omitempty"`
+	Attempt   int             `json:"attempt,omitempty"`
+	Actor     string          `json:"actor"`
+	Detail    json.RawMessage `json:"detail,omitempty"`
+}
+
+type AgentStatus struct {
+	Agent             string     `json:"agent"`
+	PausedUntil       *time.Time `json:"paused_until,omitempty"`
+	Reason            string     `json:"reason,omitempty"`
+	ConsecutiveLimits int        `json:"consecutive_limits"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+}

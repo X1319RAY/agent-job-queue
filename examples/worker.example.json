@@ -1,0 +1,25 @@
+{
+  "server_url": "http://100.64.0.1:8080",
+  "token_file": "C:\\ajq\\worker.token",
+  "data_dir": "C:\\ajq\\data",
+  "artifacts_dir": "C:\\ajq\\artifacts",
+  "allowed_workdirs": ["C:\\work"],
+  "agents": ["claude", "codex"],
+  "concurrency": 1,
+  "poll_interval_seconds": 10,
+  "heartbeat_seconds": 30,
+  "claude": {
+    "command": ["claude"],
+    "max_turns": 30,
+    "timeout_seconds": 3600,
+    "allowed_tools": {
+      "read_only": ["Read", "Grep", "Glob"],
+      "workspace_write": ["Read", "Grep", "Glob", "Edit", "Write", "MultiEdit"]
+    }
+  },
+  "codex": {
+    "command": ["codex"],
+    "timeout_seconds": 3600,
+    "skip_git_repo_check": false
+  }
+}

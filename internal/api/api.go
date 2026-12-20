@@ -1,0 +1,281 @@
+// Package api exposes the job store over HTTP (net/http only).
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/X1319RAY/agent-job-queue/internal/auth"
+	"github.com/X1319RAY/agent-job-queue/internal/store"
+)
+
+const maxBody = 8 << 20 // 8 MiB
+
+type server struct {
+	st     *store.Store
+	tokens *auth.TokenStore
+	log    *slog.Logger
+}
+
+// New returns the HTTP handler. logger may be nil.
+func New(st *store.Store, tokens *auth.TokenStore, logger *slog.Logger) http.Handler {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	s := &server{st: st, tokens: tokens, log: logger}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+	mux.HandleFunc("POST /jobs", s.authed(s.createJob, auth.ScopeCreate, auth.ScopePropose))
+	mux.HandleFunc("GET /jobs", s.authed(s.listJobs, auth.ScopeRead))
+	mux.HandleFunc("GET /jobs/{id}", s.authed(s.getJob, auth.ScopeRead))
+	mux.HandleFunc("GET /jobs/{id}/events", s.authed(s.getEvents, auth.ScopeRead))
+	mux.HandleFunc("POST /jobs/claim", s.authed(s.claim, auth.ScopeWorker))
+	mux.HandleFunc("POST /jobs/{id}/heartbeat", s.authed(s.heartbeat, auth.ScopeWorker))
+	mux.HandleFunc("POST /jobs/{id}/complete", s.authed(s.complete, auth.ScopeWorker))
+	mux.HandleFunc("POST /jobs/{id}/fail", s.authed(s.fail, auth.ScopeWorker))
+	mux.HandleFunc("POST /jobs/{id}/approve", s.authed(s.approve, auth.ScopeApprove))
+	mux.HandleFunc("POST /jobs/{id}/cancel", s.authed(s.cancel, auth.ScopeCancel))
+	mux.HandleFunc("GET /agents", s.authed(s.agents, auth.ScopeRead))
+	return mux
+}
+
+type handler func(w http.ResponseWriter, r *http.Request, p auth.Principal)
+
+// authed requires a valid bearer token holding at least one of scopes.
+func (s *server) authed(h handler, scopes ...string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		p, valid := s.tokens.Authenticate(strings.TrimSpace(tok))
+		if !ok || !valid {
+			writeErr(w, http.StatusUnauthorized, "unauthorized", "missing or invalid bearer token")
+			return
+		}
+		for _, sc := range scopes {
+			if p.Has(sc) {
+				r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+				h(w, r, p)
+				return
+			}
+		}
+		writeErr(w, http.StatusForbidden, "forbidden", "token lacks the required scope")
+	}
+}
+
+type createRequest struct {
+	store.NewJob
+	RequireApproval bool `json:"require_approval,omitempty"`
+}
+
+func (s *server) createJob(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	var req createRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	// A propose-only principal (e.g. Muse) can never enqueue directly.
+	requireApproval := req.RequireApproval || !p.Has(auth.ScopeCreate)
+	j, created, err := s.st.CreateJob(r.Context(), req.NewJob, p.Name, requireApproval)
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	code := http.StatusOK
+	if created {
+		code = http.StatusCreated
+	}
+	writeJSON(w, code, j)
+}
+
+func (s *server) listJobs(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	jobs, err := s.st.List(r.Context(), store.ListFilter{State: q.Get("state"), RootID: q.Get("root_id"), Limit: limit})
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"jobs": jobs})
+}
+
+func (s *server) getJob(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
+	j, err := s.st.Get(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, j)
+}
+
+func (s *server) getEvents(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
+	id := r.PathValue("id")
+	if _, err := s.st.Get(r.Context(), id); err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	evs, err := s.st.Events(r.Context(), id)
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"events": evs})
+}
+
+type claimRequest struct {
+	Agents []string `json:"agents"`
+}
+
+func (s *server) claim(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	var req claimRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	// The lease owner is the authenticated principal, so one worker cannot
+	// report on another worker's lease.
+	j, err := s.st.Claim(r.Context(), p.Name, req.Agents)
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	if j == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	s.log.Info("claimed", "job", j.ID, "kind", j.Kind, "agent", j.Agent, "attempt", j.Attempt, "worker", p.Name)
+	writeJSON(w, http.StatusOK, j)
+}
+
+type heartbeatRequest struct {
+	Attempt        int    `json:"attempt"`
+	Started        bool   `json:"started,omitempty"`
+	AgentSessionID string `json:"agent_session_id,omitempty"`
+}
+
+func (s *server) heartbeat(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	var req heartbeatRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	j, err := s.st.Heartbeat(r.Context(), r.PathValue("id"), store.Lease{Owner: p.Name, Attempt: req.Attempt},
+		store.HeartbeatInput{Started: req.Started, AgentSessionID: req.AgentSessionID})
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, j)
+}
+
+type completeRequest struct {
+	Attempt        int             `json:"attempt"`
+	Result         json.RawMessage `json:"result"`
+	AgentSessionID string          `json:"agent_session_id,omitempty"`
+}
+
+func (s *server) complete(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	var req completeRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	j, err := s.st.Complete(r.Context(), r.PathValue("id"), store.Lease{Owner: p.Name, Attempt: req.Attempt},
+		store.CompleteInput{Result: req.Result, AgentSessionID: req.AgentSessionID})
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	s.log.Info("completed", "job", j.ID, "attempt", req.Attempt, "worker", p.Name)
+	writeJSON(w, http.StatusOK, j)
+}
+
+type failRequest struct {
+	Attempt           int             `json:"attempt"`
+	ErrorClass        string          `json:"error_class"`
+	ErrorMessage      string          `json:"error_message,omitempty"`
+	RetryAfterSeconds int             `json:"retry_after_seconds,omitempty"`
+	Result            json.RawMessage `json:"result,omitempty"`
+	AgentSessionID    string          `json:"agent_session_id,omitempty"`
+}
+
+func (s *server) fail(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	var req failRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	j, err := s.st.Fail(r.Context(), r.PathValue("id"), store.Lease{Owner: p.Name, Attempt: req.Attempt},
+		store.FailInput{ErrorClass: req.ErrorClass, ErrorMessage: req.ErrorMessage,
+			RetryAfter: time.Duration(req.RetryAfterSeconds) * time.Second, Result: req.Result,
+			AgentSessionID: req.AgentSessionID})
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	s.log.Info("failed", "job", j.ID, "attempt", req.Attempt, "class", req.ErrorClass, "state", j.State, "worker", p.Name)
+	writeJSON(w, http.StatusOK, j)
+}
+
+func (s *server) approve(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	j, err := s.st.Approve(r.Context(), r.PathValue("id"), p.Name)
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, j)
+}
+
+func (s *server) cancel(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	j, err := s.st.Cancel(r.Context(), r.PathValue("id"), p.Name)
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, j)
+}
+
+func (s *server) agents(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
+	a, err := s.st.Agents(r.Context())
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"agents": a})
+}
+
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body: "+err.Error())
+		return false
+	}
+	return true
+}
+
+func (s *server) storeErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, http.StatusNotFound, "not_found", err.Error())
+	case errors.Is(err, store.ErrValidation):
+		writeErr(w, http.StatusBadRequest, "validation", err.Error())
+	case errors.Is(err, store.ErrLeaseMismatch):
+		writeErr(w, http.StatusConflict, "lease_mismatch", err.Error())
+	case errors.Is(err, store.ErrInvalidState):
+		writeErr(w, http.StatusConflict, "invalid_state", err.Error())
+	default:
+		s.log.Error("internal error", "err", err)
+		writeErr(w, http.StatusInternalServerError, "internal", "internal error")
+	}
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, code int, kind, msg string) {
+	writeJSON(w, code, map[string]string{"error": kind, "message": msg})
+}

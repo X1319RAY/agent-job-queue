@@ -1,0 +1,110 @@
+# 運用
+
+> AI にセットアップを任せる場合は、[setup/SETUP_PROMPT.md](../setup/SETUP_PROMPT.md) から始めてください。
+> このページは、その手順書が参照する詳細です。
+>
+> このページの systemd と Tailscale の設定は**例**です。実際の適用はリポジトリの持ち主が行います。
+> Windows 側の手順はフェーズ2で検証します(未検証)。
+
+## ビルド
+
+```bash
+go build -o ajq ./cmd/ajq                                   # このマシン用
+GOOS=windows GOARCH=amd64 go build -o ajq.exe ./cmd/ajq      # Windows ワーカー用
+```
+
+## トークン
+
+担当(人間、ワーカー、Muse)ごとに別のトークンを発行します。
+
+```bash
+ajq token new
+```
+
+`token:` の値は、その担当にだけ渡します(ワーカーなら `token_file` に保存)。`sha256:` の値だけを、サーバーの `tokens.json` に書きます。
+書式は `examples/tokens.example.json` を参照してください(スコープは [api.md](api.md#スコープ))。
+トークンファイルを変更したら、サーバーを再起動します。
+
+## サーバー(Ubuntu)
+
+### 手動で起動する
+
+```bash
+ajq server --db /var/lib/ajq/ajq.db --tokens /etc/ajq/tokens.json --listen 100.x.y.z:8080
+```
+
+- `--listen` の既定は `127.0.0.1:8080` です。Tailscale のIP(`tailscale ip -4`)を指定して、**tailnet の内側だけで**待ち受けます。`0.0.0.0` は使いません。
+- `--lease` の既定は 2 分です。ワーカーの `heartbeat_seconds` は、その 1/4 程度(30 秒)にします。
+- DB は WAL モードです。バックアップは `sqlite3 ajq.db ".backup backup.db"` で取ります(`-wal` ファイルを含めた整合が取れます)。
+
+### systemd
+
+例は `deploy/systemd/` にあります。
+
+```bash
+sudo useradd --system --home /var/lib/ajq --shell /usr/sbin/nologin ajq
+sudo install -m 0755 ajq /usr/local/bin/ajq
+sudo install -d -m 0750 -o root -g ajq /etc/ajq
+sudo install -m 0640 -o root -g ajq tokens.json /etc/ajq/tokens.json
+sudo cp deploy/systemd/ajq-server.service deploy/systemd/ajq-reap.service deploy/systemd/ajq-reap.timer /etc/systemd/system/
+sudo systemctl edit ajq-server   # Environment=AJQ_LISTEN=<Tailscale の IP>:8080 を設定する
+sudo systemctl daemon-reload
+sudo systemctl enable --now ajq-server ajq-reap.timer
+```
+
+- `ajq-server` は tailscaled の後に起動します。Tailscale のIPがまだ無いうちは待ち受けに失敗するので、`Restart=on-failure` で再試行します。
+- `ajq-reap.timer` は 1 分ごとに、期限切れリースを回収します(claim の中でも同じ回収を行うので、止まっていても正しさは保たれます。ワーカーが claim に来ないときに `dead` へ移すためと、状態を見えるようにするための処理です)。
+
+## Tailscale ACL(推奨)
+
+方針: サーバーの 8080 番に届くのは、ワーカーと管理者の端末だけにします。ワーカー側には何も開けません(pull 型)。
+
+```jsonc
+{
+  "tagOwners": {
+    "tag:ajq-server": ["autogroup:admin"],
+    "tag:ajq-worker": ["autogroup:admin"]
+  },
+  "grants": [
+    // ワーカー → API
+    {"src": ["tag:ajq-worker"], "dst": ["tag:ajq-server"], "ip": ["tcp:8080"]},
+    // 管理者の端末 → API(承認、取り消し、照会)
+    {"src": ["autogroup:admin"], "dst": ["tag:ajq-server"], "ip": ["tcp:8080"]}
+  ]
+}
+```
+
+- Ubuntu に `tag:ajq-server`、Windows PC に `tag:ajq-worker` を付けます。
+- 既存のポリシーに「全員から全員へ」のような広いルールがあると、上のルールで絞れません。そのルールの対象から `tag:ajq-server` の 8080 番を外してください。
+- tag:ajq-worker から他の宛先への通信は、このルールでは許可していません(ワーカーが必要とするのはサーバーへの送信だけです)。
+- Tailscale Funnel / Serve でインターネットに公開しないでください(このフェーズの条件)。
+- 追加の防御として、Ubuntu のファイアウォールで `tailscale0` 以外からの 8080 番を拒否してもかまいません(例: `ufw allow in on tailscale0 to any port 8080`)。
+
+## ワーカー(Windows、フェーズ2で検証)
+
+1. ワーカー専用のローカルユーザー(例: `ajq-worker`)を作り、そのユーザーで Claude Code CLI と Codex CLI にログインしておきます。
+2. `C:\ajq\` に `ajq.exe`、`worker.json`(`examples/worker.example.json` が元)、`worker.token` を置きます。`worker.token` は、そのユーザーだけが読めるようにします。
+3. `allowed_workdirs` に、エージェントに触らせてよい作業ディレクトリだけを書きます。
+4. タスクスケジューラーで、そのユーザーのログオン時に起動します(例。未検証):
+
+```bat
+schtasks /Create /TN "ajq-worker" /SC ONLOGON /RU ajq-worker /RL LIMITED ^
+  /TR "C:\ajq\ajq.exe worker --config C:\ajq\worker.json"
+```
+
+- `claude` が `.cmd` のシム(npm で入れた場合)だと、引数の扱いで問題が起きることがあります。ネイティブの `claude.exe` を `command` に絶対パスで指定することを勧めます([open-questions.md](open-questions.md) を参照)。
+- ログは `data_dir\logs\<job_id>\attempt-<n>\`、送信待ちは `data_dir\outbox\` にあります。
+
+## よく使う操作
+
+```bash
+export AJQ_URL=http://100.x.y.z:8080 AJQ_TOKEN=<人間用のトークン>
+ajq job submit -f job.json                 # 登録
+ajq job submit -f job.json --require-approval
+ajq job list --state awaiting_approval
+ajq job approve <id>
+ajq job get <id>
+ajq job events <id>
+ajq job list --root <produce のジョブID>     # レビューと修正の子ジョブ
+ajq job cancel <id>
+```

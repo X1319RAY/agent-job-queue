@@ -1,0 +1,42 @@
+# 手順書: 1台構成(server と worker を同じマシンに置く)
+
+`topology.kind: single_machine` の場合の手順です。お試しや、常時稼働のマシンが無い場合に使います。
+どの OS でも同じ流れです。`<...>` は `setup/environment.yaml` の値に読み替えてください。
+
+- server は `127.0.0.1:<port>` でだけ待ち受けます(Tailscale は不要)。
+- このマシンが起動していないと、ジョブは処理されません(常時稼働のマシンを用意したら server_plus_workers に移ります)。
+
+## M1. バイナリを用意する
+```bash
+go build -o ajq ./cmd/ajq        # Windows では ajq.exe
+```
+確認: `./ajq version`
+
+## M2. ディレクトリ
+`data_dir`、`artifacts_dir`、`allowed_workdirs` を作ります。db と tokens.json の置き場所(`server.db_path`、`server.tokens_file`)も決めます。
+確認: すべて存在し、このユーザーが書き込める。
+
+## M3. トークン
+1. 人が、人用と worker 用に `ajq token new` を2回実行する。
+2. worker のトークンは人が `<token_file>` に保存する(本人だけが読めるようにする)。
+3. AI が sha256 から tokens.json を作る(人: `jobs:read, jobs:create, jobs:approve, jobs:cancel`、worker: `worker`)。
+
+確認: tokens.json にトークンの値そのものが無い。
+
+## M4. server を起動する
+```bash
+./ajq server --db <server.db_path> --tokens <server.tokens_file> --listen 127.0.0.1:<port>
+```
+常駐させる場合は、OS に合わせて登録します(Linux: deploy/systemd の例で `AJQ_LISTEN=127.0.0.1:<port>`、Windows: タスクスケジューラー、macOS: launchd)。
+確認: `curl -s http://127.0.0.1:<port>/healthz` が `{"status":"ok"}`。
+
+## M5. worker を起動する
+AI が environment.yaml から worker.json を作ります(`server_url: http://127.0.0.1:<port>`。書式は examples/worker.example.json)。
+```bash
+./ajq worker --config <config_file>
+```
+確認: `worker started` が出る。
+
+## 動作確認
+setup/topology-linux-server-windows-worker.md の V1・V2 と同じです(`AJQ_URL=http://127.0.0.1:<port>`)。
+CLI が1種類しか無い場合、別ベンダーのレビュー(V2)はできません。`auto_review: false` で V1 だけ行います。

@@ -1,0 +1,193 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+)
+
+// completeCurrent claims the next job for worker w and completes it with result.
+func completeNext(t *testing.T, s *Store, w string, agents []string, result string, session string) Job {
+	t.Helper()
+	j := mustClaim(t, s, w, agents...)
+	done, err := s.Complete(context.Background(), j.ID, Lease{Owner: w, Attempt: j.Attempt},
+		CompleteInput{Result: json.RawMessage(result), AgentSessionID: session})
+	if err != nil {
+		t.Fatalf("complete %s (%s): %v", j.ID, j.Kind, err)
+	}
+	return done
+}
+
+func reviewResult(verdict string, issueIDs ...string) string {
+	issues := []map[string]string{}
+	for _, id := range issueIDs {
+		issues = append(issues, map[string]string{"id": id, "title": "issue " + id, "detail": ""})
+	}
+	b, _ := json.Marshal(map[string]any{
+		"text":   "review",
+		"output": map[string]any{"verdict": verdict, "severity": "minor", "issues": issues},
+	})
+	return string(b)
+}
+
+func TestProduceSuccessCreatesCrossVendorReadOnlyReview(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	root := mustCreate(t, s, produceJob("k"))
+	completeNext(t, s, "win", []string{"claude"}, `{"text":"done"}`, "sess-A")
+
+	got, _ := s.Get(ctx, root.ID)
+	if got.ReviewStatus != ReviewPending {
+		t.Fatalf("root review_status = %q", got.ReviewStatus)
+	}
+	rv := mustClaim(t, s, "win", "codex")
+	if rv.Kind != KindReview || rv.Agent != "codex" || rv.Permission != PermReadOnly {
+		t.Fatalf("review job = kind %s agent %s perm %s", rv.Kind, rv.Agent, rv.Permission)
+	}
+	if rv.RootID != root.ID || rv.ParentID != root.ID || rv.ReviewRound != 1 {
+		t.Fatalf("review linkage: root=%s parent=%s round=%d", rv.RootID, rv.ParentID, rv.ReviewRound)
+	}
+	if len(rv.OutputSchema) == 0 {
+		t.Fatalf("review job must carry the review output schema")
+	}
+	if rv.PinWorker != "win" {
+		t.Fatalf("review must be pinned to the producing worker, got %q", rv.PinWorker)
+	}
+}
+
+func TestReviewApproved(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	root := mustCreate(t, s, produceJob("k"))
+	completeNext(t, s, "win", []string{"claude"}, `{"text":"done"}`, "sess-A")
+	completeNext(t, s, "win", []string{"codex"}, reviewResult("approved"), "")
+	got, _ := s.Get(context.Background(), root.ID)
+	if got.ReviewStatus != ReviewApproved {
+		t.Fatalf("review_status = %q", got.ReviewStatus)
+	}
+}
+
+func TestReviewLoopEscalatesAtRoundLimit(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	root := mustCreate(t, s, produceJob("k")) // max_review_rounds defaults to 2
+
+	completeNext(t, s, "win", []string{"claude"}, `{"text":"v1"}`, "sess-A")
+	completeNext(t, s, "win", []string{"codex"}, reviewResult("changes_requested", "a"), "")
+
+	fix := mustClaim(t, s, "win", "claude")
+	if fix.Kind != KindFix || fix.Mode != ModeResume || fix.AgentSessionID != "sess-A" {
+		t.Fatalf("fix job: kind=%s mode=%s session=%q", fix.Kind, fix.Mode, fix.AgentSessionID)
+	}
+	if fix.Permission != PermWorkspaceWrite {
+		t.Fatalf("fix permission = %s", fix.Permission)
+	}
+	if _, err := s.Complete(ctx, fix.ID, Lease{Owner: "win", Attempt: fix.Attempt},
+		CompleteInput{Result: json.RawMessage(`{"text":"v2"}`), AgentSessionID: "sess-A"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get(ctx, root.ID); got.ReviewStatus != ReviewPending {
+		t.Fatalf("after fix review_status = %q", got.ReviewStatus)
+	}
+
+	r2 := completeNext(t, s, "win", []string{"codex"}, reviewResult("changes_requested", "b"), "")
+	if r2.ReviewRound != 2 {
+		t.Fatalf("second review round = %d", r2.ReviewRound)
+	}
+	got, _ := s.Get(ctx, root.ID)
+	if got.ReviewStatus != ReviewEscalated {
+		t.Fatalf("review_status = %q, want escalated", got.ReviewStatus)
+	}
+	if j, _ := s.Claim(ctx, "win", []string{"claude", "codex"}); j != nil {
+		t.Fatalf("no further jobs expected after escalation, got %s %s", j.Kind, j.ID)
+	}
+}
+
+func TestReviewRepeatedIssuesEscalate(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	nj := produceJob("k")
+	nj.MaxReviewRounds = 5
+	root := mustCreate(t, s, nj)
+	completeNext(t, s, "win", []string{"claude"}, `{"text":"v1"}`, "sess-A")
+	completeNext(t, s, "win", []string{"codex"}, reviewResult("changes_requested", "a", "b"), "")
+	completeNext(t, s, "win", []string{"claude"}, `{"text":"v2"}`, "sess-A")
+	completeNext(t, s, "win", []string{"codex"}, reviewResult("changes_requested", "b", "a"), "")
+	got, _ := s.Get(context.Background(), root.ID)
+	if got.ReviewStatus != ReviewEscalated {
+		t.Fatalf("review_status = %q, want escalated on repeated issues", got.ReviewStatus)
+	}
+}
+
+func TestReviewBlockedEscalates(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	root := mustCreate(t, s, produceJob("k"))
+	completeNext(t, s, "win", []string{"claude"}, `{"text":"v1"}`, "sess-A")
+	completeNext(t, s, "win", []string{"codex"}, reviewResult("blocked", "x"), "")
+	got, _ := s.Get(context.Background(), root.ID)
+	if got.ReviewStatus != ReviewEscalated {
+		t.Fatalf("review_status = %q", got.ReviewStatus)
+	}
+}
+
+func TestDeadChildEscalatesRoot(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	root := mustCreate(t, s, produceJob("k"))
+	completeNext(t, s, "win", []string{"claude"}, `{"text":"v1"}`, "sess-A")
+	s.opts.RetryBase = time.Nanosecond // make retries immediately claimable
+	for i := 0; i < 3; i++ {           // review job inherits max_attempts=3
+		rv := mustClaim(t, s, "win", "codex")
+		if _, err := s.Fail(ctx, rv.ID, Lease{Owner: "win", Attempt: rv.Attempt}, FailInput{ErrorClass: "nonzero_exit"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, _ := s.Get(ctx, root.ID)
+	if got.ReviewStatus != ReviewEscalated {
+		t.Fatalf("review_status = %q", got.ReviewStatus)
+	}
+}
+
+func TestAutoReviewDisabled(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	nj := produceJob("k")
+	nj.AutoReview = boolPtr(false)
+	root := mustCreate(t, s, nj)
+	completeNext(t, s, "win", []string{"claude"}, `{"text":"v1"}`, "sess-A")
+	if j, _ := s.Claim(context.Background(), "win", []string{"claude", "codex"}); j != nil {
+		t.Fatalf("no review expected")
+	}
+	got, _ := s.Get(context.Background(), root.ID)
+	if got.ReviewStatus != "" {
+		t.Fatalf("review_status = %q", got.ReviewStatus)
+	}
+}
+
+func TestWorkflowChildrenAreIdempotent(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	root := mustCreate(t, s, produceJob("k"))
+	completeNext(t, s, "win", []string{"claude"}, `{"text":"v1"}`, "sess-A")
+	jobs, _ := s.List(ctx, ListFilter{RootID: root.ID})
+	if len(jobs) != 1 {
+		t.Fatalf("expected 1 child, got %d", len(jobs))
+	}
+	if jobs[0].IdempotencyKey != fmt.Sprintf("%s:review:1", root.ID) {
+		t.Fatalf("child key = %s", jobs[0].IdempotencyKey)
+	}
+}
+
+func TestResumeJobNotClaimedWhileSessionRunning(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	a := produceJob("a")
+	a.Mode, a.AgentSessionID = ModeResume, "sess-X"
+	b := produceJob("b")
+	b.Mode, b.AgentSessionID = ModeResume, "sess-X"
+	mustCreate(t, s, a)
+	mustCreate(t, s, b)
+	mustClaim(t, s, "w1")
+	if j, _ := s.Claim(ctx, "w2", []string{"claude"}); j != nil {
+		t.Fatalf("second resume of the same session must wait")
+	}
+}
