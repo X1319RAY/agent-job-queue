@@ -1,0 +1,150 @@
+# 手順書: 常時稼働の Linux サーバー + Windows の作業マシン
+
+`topology.kind: server_plus_workers` で、server が Linux、worker が Windows の場合の手順です。
+`<...>` は `setup/environment.yaml` の値に読み替えてください。各手順の ID を progress に記録します。
+
+> Windows 側の手順は、フェーズ2で検証中です(docs/open-questions.md)。うまくいかない点があれば notes に残してください。
+
+```text
+[Linux server]  ajq server(<server.tailscale_ip>:<port>)+ ajq-reap.timer
+       ▲  HTTP(Tailscale の内側だけ)
+[Windows worker] ajq.exe worker → claude.exe / codex.exe
+```
+
+## Linux サーバー(S1〜S6)
+
+### S1. バイナリを用意する
+まだリリースの配布物が無いので、ソースからビルドします(Go 1.26 以上)。
+```bash
+go build -o ajq ./cmd/ajq
+GOOS=windows GOARCH=amd64 go build -o ajq.exe ./cmd/ajq   # W3 で Windows に渡す
+sudo install -m 0755 ajq <server.install_path>             # sudo: 要許可
+```
+確認: `<server.install_path> version`
+
+### S2. サービス用のユーザーとディレクトリ(sudo: 要許可)
+```bash
+sudo useradd --system --home /var/lib/ajq --shell /usr/sbin/nologin <server.service_user>
+sudo install -d -m 0750 -o root -g <server.service_user> /etc/ajq
+```
+確認: `id <server.service_user>`
+
+### S3. トークンファイル
+1. 人が、clients と workers の各 name について `ajq token new` を実行する。
+   `token:` の値はその担当にだけ渡し(worker なら W4 で使う)、`sha256:` の値を AI に伝える。
+2. AI が、name・sha256・scopes から tokens.json を作る(worker は `["worker"]`、clients は environment.yaml の scopes)。
+3. 配置する(sudo: 要許可)。
+```bash
+sudo install -m 0640 -o root -g <server.service_user> tokens.json <server.tokens_file>
+```
+確認: `sudo -u <server.service_user> cat <server.tokens_file> > /dev/null` が成功し、ファイルに `sha256` 以外の秘密が無いこと。
+
+### S4. systemd に登録する(sudo: 要許可)
+```bash
+sudo cp deploy/systemd/ajq-server.service deploy/systemd/ajq-reap.service deploy/systemd/ajq-reap.timer /etc/systemd/system/
+sudo systemctl edit ajq-server
+#   [Service]
+#   Environment=AJQ_LISTEN=<server.tailscale_ip>:<server.port>
+#   Environment=AJQ_DB=<server.db_path>
+#   Environment=AJQ_TOKENS_FILE=<server.tokens_file>
+sudo systemctl daemon-reload
+sudo systemctl enable --now ajq-server ajq-reap.timer
+```
+`ajq-reap.service` の `AJQ_DB` も、`db_path` が既定と違えば同様に上書きします。
+確認: `systemctl is-active ajq-server` が `active`、`systemctl list-timers ajq-reap.timer` に次回の実行時刻が出る。
+
+### S5. 待ち受けの確認
+```bash
+curl -s http://<server.tailscale_ip>:<server.port>/healthz    # {"status":"ok"}
+ss -ltn | grep :<server.port>                                 # <server.tailscale_ip>:<port> だけ。0.0.0.0 ではないこと
+```
+
+### S6. Tailscale ACL(人が適用する)
+docs/operations.md の「Tailscale ACL(推奨)」を、environment.yaml のマシンに合わせて示す。
+AI は ACL を変更しない(`ai_operator.may_edit_firewall_or_acl` が true でも、内容を人に確認してから)。
+確認: 人が「適用した」と答えたら記録する。
+
+## Windows ワーカー(W1〜W7)
+
+コマンドは PowerShell で実行します。
+
+### W1. Tailscale とサーバーへの到達
+Windows に Tailscale を入れ、同じ tailnet に参加します。
+```powershell
+tailscale ip -4
+curl.exe -s http://<server.tailscale_ip>:<server.port>/healthz
+```
+確認: `{"status":"ok"}` が返る。
+
+### W2. 実行ユーザーと CLI
+1. `run_as_user` が専用ユーザーなら作成し、そのユーザーでサインインする(人の操作)。
+2. そのユーザーで Claude Code と Codex にログインする(人の操作)。
+3. 場所を調べ、environment.yaml の `agents.*.path` に `.exe` の絶対パスを書く。
+```powershell
+where.exe claude
+where.exe codex
+claude --version
+codex --version
+```
+確認: どちらも `.exe` が見つかり、バージョンが表示される。`.cmd` しか無い場合は止まって報告する(open-questions U12)。
+
+### W3. ajq.exe を置く
+S1 で作った `ajq.exe` を `<install_dir>` にコピーします(Tailscale 経由の scp、共有フォルダなど)。
+Windows に Go がある場合は、その場で `go build -o ajq.exe ./cmd/ajq` でもかまいません。
+確認: `<install_dir>\ajq.exe version`
+
+### W4. ディレクトリとトークンファイル
+```powershell
+New-Item -ItemType Directory -Force <data_dir>, <artifacts_dir>
+foreach ($d in <allowed_workdirs>) { New-Item -ItemType Directory -Force $d }
+```
+トークンファイルは**人が**作ります(S3 で控えた worker のトークンを、`<token_file>` に1行で保存)。その後、本人だけが読めるようにします。
+```powershell
+icacls <token_file> /inheritance:r /grant:r "$($env:USERNAME):R"
+```
+確認: `icacls <token_file>` に本人以外が出ない。
+
+### W5. worker.json を作る
+AI が environment.yaml の値から `<config_file>` を作ります(書式は examples/worker.example.json)。
+- `server_url`: `http://<server.tailscale_ip>:<server.port>`
+- `agents`: enabled の CLI だけ。`command` には W2 で調べた `.exe` の絶対パス
+- `allowed_workdirs`、`data_dir`、`artifacts_dir`、`token_file`、`concurrency`、`timeout_seconds`、`codex.skip_git_repo_check`
+
+確認: `extra_args` に危険なフラグが無いこと。W6 の起動でエラーが出ないこと。
+
+### W6. 手で起動する
+```powershell
+<install_dir>\ajq.exe worker --config <config_file>
+```
+確認: `worker started` が出て、エラーが続かない(サーバー側で `ajq job list` が使えること)。下の「動作確認」V1 をこの状態で行う。
+
+### W7. タスクスケジューラーに登録する(V1 が通ってから)
+```bat
+schtasks /Create /TN "ajq-worker" /SC ONLOGON /RU <run_as_user> /RL LIMITED ^
+  /TR "<install_dir>\ajq.exe worker --config <config_file>"
+```
+確認: サインインし直した後、タスクが「実行中」になり、V1 のジョブがもう一度処理できる(open-questions U9)。
+
+## 動作確認(V1〜V2)
+
+サーバー側で、人のトークンを使って行います(`export AJQ_URL=http://<server.tailscale_ip>:<port> AJQ_TOKEN=<人のトークン>`)。
+作業ディレクトリに `notes.txt` を置いておきます。
+
+### V1. 1件を実行する(レビューなし)
+```json
+{"idempotency_key": "setup-v1", "agent": "codex", "permission": "workspace_write",
+ "workdir": "<allowed_workdirs[0]>", "prompt": "Summarise notes.txt in three lines as report.md.",
+ "expected_artifacts": ["report.md"], "auto_review": false, "max_attempts": 2}
+```
+```bash
+ajq job submit -f v1.json && ajq job events <id>
+```
+確認: `created → claimed → started → completed`、`state=succeeded`、worker 側の `<artifacts_dir>\<id>\final\report.md`。
+
+### V2. レビューまで回す
+`agent: claude`、`idempotency_key: setup-v2`、`auto_review` は省略(true)で登録します。
+```bash
+ajq job list --root <id>
+ajq job get <id>
+```
+確認: codex の review ジョブができて `succeeded` になり、ルートの `review_status` が `approved` か `escalated` になる。

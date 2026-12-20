@@ -64,12 +64,15 @@ Go は `go.mod` の `toolchain` 行の版を使います(`GOTOOLCHAIN=auto` で�
 | `docs/open-questions.md` | 未決定事項、未検証事実、次フェーズの検証項目 |
 | `docs/adr/` | 設計判断の記録(`NNNN-title.md`) |
 | `docs/reports/` | タスクレポート |
+| `setup/` | セットアップの質問票(`environment.template.yaml`)、AI 向けプロンプト、構成ごとの手順書 |
 
-実装を変えたら、食い違う文書を同じ作業の中で直します。
+実装を変えたら、食い違う文書を同じ作業の中で直します。設定項目や起動方法を変えたときは、`setup/` の質問票と手順書も見直します。
+
+セットアップを頼まれたときは、[setup/SETUP_PROMPT.md](setup/SETUP_PROMPT.md) の手順に従います。
 
 ## 禁止事項
 
-- 秘密情報(トークン、`auth.json`、`.env`)をコミットしたり出力したりしない。サンプルにはダミー値を使う。
+- 秘密情報(トークン、`auth.json`、`.env`)と `setup/environment.yaml` をコミットしたり出力したりしない。サンプルにはダミー値を使う。
 - 実在のトークンを作ったり、ファイルに書いたりしない。
 - 取り消しにくい操作(`git push`、外部への送信や公開、システム設定の変更)は、実行前に人間に確認する。
 - ワーカーに危険なフラグ(`--dangerously-skip-permissions`、`bypassPermissions`、`--dangerously-bypass-approvals-and-sandbox`、`--full-auto`)を使わせない。

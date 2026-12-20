@@ -1,0 +1,123 @@
+# agent-job-queue セットアップの質問票 兼 環境記録のひな形
+#
+# 使い方:
+#   1. このファイルを setup/environment.yaml にコピーする(environment.yaml は git の管理対象外)。
+#   2. 各項目のコメント(質問)に答えて値を書く。AI にセットアップさせる場合は、
+#      AI が setup/SETUP_PROMPT.md に従って質問し、回答をここに書き込む。
+#   3. セットアップ中の進み具合は、末尾の progress に記録する。
+#
+# 書かないもの: トークンの値、パスワード、API キー。トークンは「ファイルの場所」だけを書く。
+# 分からない項目は null のままにして、notes に理由を書く。
+
+schema_version: 1
+
+# ---------------------------------------------------------------------------
+# 1. 構成
+# ---------------------------------------------------------------------------
+topology:
+  # Q1. どの構成で使いますか?
+  #   single_machine         : 1台に server と worker を両方置く(お試し、常時稼働機が無い場合)
+  #   server_plus_workers    : 常時稼働の server 機があり、作業用の worker 機は別(推奨)
+  kind: null
+
+  # Q2. 端末間の通信に Tailscale を使いますか?(server_plus_workers では強く推奨)
+  #   true / false。false の場合、server は 127.0.0.1 でだけ待ち受ける(single_machine 用)。
+  tailscale: null
+
+# ---------------------------------------------------------------------------
+# 2. メッセージセンター(server)となるマシン
+# ---------------------------------------------------------------------------
+server:
+  # Q3. server を置くマシンの名前(hostname)と OS は?
+  hostname: null          # 例: dynabook-white
+  os: null                # linux | windows | macos
+  always_on: null         # Q4. 常時稼働していますか? true / false
+
+  # Q5. Tailscale の IPv4 アドレス(`tailscale ip -4`)。Tailscale を使わないなら null。
+  tailscale_ip: null      # 例: 100.82.244.33
+  port: 8080
+
+  # Q6. ajq をどこに置き、どう起動しますか?
+  install_path: null      # 例: /usr/local/bin/ajq
+  service_manager: null   # systemd | manual | launchd | task_scheduler
+  service_user: null      # 例: ajq(専用のシステムユーザーを推奨)
+  db_path: null           # 例: /var/lib/ajq/ajq.db
+  tokens_file: null       # 例: /etc/ajq/tokens.json(中身は SHA-256 ハッシュだけ)
+
+# ---------------------------------------------------------------------------
+# 3. 作業マシン(worker)。複数あれば並べる
+# ---------------------------------------------------------------------------
+workers:
+  - # Q7. worker の名前(トークン名と lease_owner になる)と、マシンの hostname・OS は?
+    name: null            # 例: win-worker
+    hostname: null        # 例: DESKTOP-XXXX
+    os: null              # windows | linux | macos
+    tailscale_ip: null
+
+    # Q8. このマシンで使う CLI と、その場所は?(ログイン済みであること)
+    #   path は絶対パスを推奨。Windows では .cmd ではなく .exe を指定する(docs/open-questions.md U12)。
+    agents:
+      claude: { enabled: null, path: null, logged_in: null }
+      codex:  { enabled: null, path: null, logged_in: null }
+
+    # Q9. worker をどのユーザーで、どう起動しますか?
+    run_as_user: null     # 例: ajq-worker(専用ユーザーを推奨。CLI はこのユーザーでログインする)
+    start_method: null    # manual | task_scheduler | systemd | launchd
+
+    # Q10. ファイルの置き場所は?
+    install_dir: null     # 例: C:\ajq
+    config_file: null     # 例: C:\ajq\worker.json
+    token_file: null      # 例: C:\ajq\win-worker.token(このユーザーだけが読めるようにする)
+    data_dir: null        # 例: C:\ajq\data(outbox、ログ、ロック)
+    artifacts_dir: null   # 例: C:\ajq\artifacts
+
+    # Q11. AI に触らせてよい作業ディレクトリは?(この外のジョブは拒否される)
+    allowed_workdirs: []  # 例: [C:\work]
+
+    concurrency: 1        # 同時に実行するジョブ数
+    timeout_seconds: 3600 # 1 試行の上限
+    codex_skip_git_repo_check: false  # git 管理外のディレクトリでも Codex を動かすなら true
+
+# ---------------------------------------------------------------------------
+# 4. ジョブを投げる人・システム(トークンの発行先)
+# ---------------------------------------------------------------------------
+clients:
+  # Q12. 誰がジョブを登録・承認・取り消しますか? Muse のような「提案だけする」担当はいますか?
+  #   scopes は docs/api.md の「スコープ」を参照。
+  - { name: null, role: human,    scopes: [jobs:read, jobs:create, jobs:approve, jobs:cancel] }
+  # - { name: muse, role: proposer, scopes: [jobs:read, jobs:propose] }
+
+# ---------------------------------------------------------------------------
+# 5. 運用の既定値
+# ---------------------------------------------------------------------------
+# ajq のサーバー設定ではなく、ジョブ JSON を作るときに使う既定値です。
+policy:
+  auto_review: true       # Q13. produce の後に、別ベンダーのレビューを自動で行いますか?
+  max_review_rounds: 2    # Q14. レビューの往復の上限
+  max_attempts: 3         # Q15. 1 ジョブの試行回数の上限
+  # 作成担当 → レビュー担当。現在のサーバーは claude⇔codex で固定。
+  # 違う組み合わせにしたいときは、ジョブの review_agent で指定する。
+  review_agent_for:
+    claude: codex
+    codex: claude
+
+# ---------------------------------------------------------------------------
+# 6. セットアップを担当する AI への許可
+# ---------------------------------------------------------------------------
+ai_operator:
+  # Q16. AI が確認なしで行ってよい操作は?(既定はすべて「確認してから」)
+  #   いずれの場合も、AI はトークンを作らず、表示もしない。トークンは人が `ajq token new` で作る。
+  may_run_sudo: false             # sudo、apt、サービスの登録などのシステム変更
+  may_edit_firewall_or_acl: false # ファイアウォール、Tailscale ACL
+  may_git_push: false
+
+# ---------------------------------------------------------------------------
+# 7. 進み具合(AI と人が更新する)
+# ---------------------------------------------------------------------------
+progress:
+  # 終わった手順の ID を、日付とマシン名を付けて追記する。ID は setup/topology-*.md を参照。
+  # 例: - { step: S3, machine: dynabook-white, date: 2026-12-20, by: claude, note: "healthz OK" }
+  done: []
+  next: null              # 次にやること(別セッションへの引き継ぎ用)
+
+notes: null               # 分からなかった項目、例外、判断の理由など

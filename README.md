@@ -40,6 +40,19 @@
 1つのバイナリ `ajq` が、サーバー・ワーカー・回収処理・管理コマンドを兼ねます。
 1台に server と worker を両方置く構成も、別々のマシンに分ける構成も取れます。
 
+## セットアップ(AI に任せる場合)
+
+1. `setup/environment.template.yaml` を `setup/environment.yaml` にコピーする(git の管理対象外)。
+2. 各マシンで、AI エージェントに [setup/SETUP_PROMPT.md](setup/SETUP_PROMPT.md) のプロンプトを渡す。
+   AI が質問票(Q1〜Q16)で構成を聞き取って `environment.yaml` に記入し、構成ごとの手順書に従ってセットアップする。
+
+| 構成 | 手順書 |
+| --- | --- |
+| 1台に server と worker | [setup/topology-single-machine.md](setup/topology-single-machine.md) |
+| 常時稼働の Linux サーバー + Windows の作業マシン | [setup/topology-linux-server-windows-worker.md](setup/topology-linux-server-windows-worker.md) |
+
+人が自分でセットアップする場合も、同じ質問票と手順書を使えます。
+
 ## クイックスタート(1台で試す)
 
 ```bash
@@ -75,6 +88,7 @@ agent-job-queue/
 ├── docs/                 # 要件、設計、状態遷移、API、運用、未決定事項、ADR、レポート
 ├── deploy/systemd/       # systemd ユニットの例
 ├── examples/             # 設定とジョブのサンプル(ダミー値)
+├── setup/                # セットアップの質問票(環境記録のひな形)、AI 向けプロンプト、構成ごとの手順書
 ├── AGENTS.md             # AI エージェント向けの作業ルール
 └── CLAUDE.md             # Claude Code 用(AGENTS.md を読み込むだけ)
 ```

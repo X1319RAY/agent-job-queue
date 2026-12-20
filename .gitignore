@@ -4,6 +4,7 @@
 *.token
 tokens.json
 auth.json
+/setup/environment.yaml
 !examples/*.example.json
 
 # Runtime data

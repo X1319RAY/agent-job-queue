@@ -9,7 +9,7 @@
 | U1 | Claude の `-p` での Stop フックの挙動 | 使っていない。完了は終了コードと `is_error` だけで判定 | — |
 | U2 | 利用上限に達したときの、Claude と Codex の正確なエラー文言 | 正規表現(`usage limit`、`rate limit`、`429`、`quota exceeded`)で検知。設定の `rate_limit_patterns` で差し替え可能 | `internal/adapter/adapter.go` |
 | U3 | Codex の `turn.failed` / `error` イベントのフィールド構成(公式に記載なし) | `error.message`、`message` の順に探し、無ければイベント全体を文字列にする | `internal/adapter/codex.go` |
-| U4 | Codex の `thread.started` イベントと `thread_id` フィールド | ここからセッションIDを読む。読めなければ fix は `mode=new`(元の依頼を添える)になる | `internal/adapter/codex.go`、`internal/store/workflow.go` |
+| U4 | ~~Codex の `thread.started` イベントと `thread_id` フィールド~~ → **確認済み**(下記 C1) | ここからセッションIDを読む。読めなければ fix は `mode=new`(元の依頼を添える)になる | `internal/adapter/codex.go`、`internal/store/workflow.go` |
 | U5 | `codex exec resume` で `-c sandbox_mode=...` と `-c sandbox_workspace_write.writable_roots=[...]` が効くか | resume には `--sandbox`、`-C`、`--add-dir` が無いので `-c` で渡している(codex-cli 0.166 の `--help` で確認したのはフラグが無いことだけ) | `internal/adapter/codex.go` |
 | U6 | Claude の `--resume` で再開したとき、出力の `session_id` が元と同じか | 出力の `session_id` を毎回記録し、次の fix は最新の値を再開する | `internal/worker/worker.go` |
 | U7 | Claude の `-p` で、許可リストに無いツールが自動で拒否されるか | read_only では `--disallowedTools` でも編集系を明示的に拒否している | `internal/adapter/claude.go` |
@@ -18,6 +18,16 @@
 | U10 | Windows で `taskkill /T /F` がプロセスツリー全体を終了できるか | 親が先に終了した孫プロセスは残る可能性がある | `internal/worker/proc_windows.go` |
 | U11 | Windows のコマンドライン長の上限(約 32,767 文字)と、Claude のプロンプトを引数で渡すこと | Codex は標準入力で渡すので影響なし。Claude は引数で渡している | `internal/adapter/claude.go` |
 | U12 | `claude` が `.cmd` シムの場合の引数のクォート | ネイティブの `claude.exe` を絶対パスで指定することを推奨 | `docs/operations.md` |
+
+## 試運転で確認できた事実
+
+| # | 事実 | 確認した環境 |
+| --- | --- | --- |
+| C1 | `codex exec --json` の new 実行は `thread.started`(`thread_id` あり)→ `turn.started` → `item.started` / `item.completed`(`item.type` は `agent_message`、`command_execution` など)→ `turn.completed`(`usage` あり)の順にイベントを出す。`thread_id` は UUID | 2026-12-20、Ubuntu 24.04、codex-cli 0.166、段階1の試運転 |
+| C2 | `--sandbox workspace-write --add-dir <成果物ディレクトリ>` で、Codex が作業ディレクトリの外の成果物ディレクトリに書き込める | 同上 |
+| C3 | Linux 上で、claim → started → completed → 成果物の確定(`attempt-1` → `final`)まで、実際の CLI で一通り動く(約 21 秒) | 同上 |
+
+Windows 版の CLI でも同じかは、フェーズ2で確かめます。
 
 ## 未決定事項
 
@@ -41,7 +51,7 @@
 1. `ajq.exe worker` をタスクスケジューラーで専用ユーザーのログオン時に起動し、`claude` と `codex` がログイン済みの状態で動くこと(U9)。
 2. Claude: new(`--session-id`)と resume(`--resume`)で、`is_error`、`session_id` が期待どおり出ること(U6)。
 3. Claude: read_only のジョブで、ファイルの編集が実際に拒否されること(U7)。
-4. Codex: new と resume で、`thread.started`、`turn.completed`、`-o` のファイル、`--output-schema` が期待どおり動くこと(U4、U5)。
+4. Codex: resume と `--output-schema` が期待どおり動くこと、Windows 版でも C1・C2 が成り立つこと(U5)。
 5. Codex: 失敗させたときの `turn.failed` / `error` の実際の形(U3)。
 6. 利用上限に達したときの、両 CLI の実際のエラー文言(U2)。`rate_limit_patterns` を見直す。
 7. タイムアウトで、CLI とその子プロセス(MCP サーバーなど)がすべて終了すること(U10)。
