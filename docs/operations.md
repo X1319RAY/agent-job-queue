@@ -106,12 +106,19 @@ tailnet が自分の端末だけなら、絞らなくてかまいません(tailn
 1. ワーカーは普段使いのユーザーで動かします(専用ユーザーは作りません。[ADR-0005](adr/0005-worker-runs-as-everyday-user.md))。そのユーザーで Claude Code CLI と Codex CLI にログインしておきます。
 2. `C:\ajq\` に `ajq.exe`、`worker.json`(`examples/worker.example.json` が元)、`worker.token` を置きます。`worker.token` は、そのユーザーだけが読めるようにします。
 3. `allowed_workdirs` に、エージェントに触らせてよい作業ディレクトリだけを書きます。
-4. タスクスケジューラーで、そのユーザーのサインイン時に起動します(例。未検証):
+4. そのユーザーのスタートアップフォルダーにショートカットを置き、サインイン時に起動します(管理者権限は不要。2026-12-21 に確認):
 
-```bat
-schtasks /Create /TN "ajq-worker" /SC ONLOGON /RU %USERNAME% /RL LIMITED ^
-  /TR "C:\ajq\ajq.exe worker --config C:\ajq\worker.json"
+```powershell
+$lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'ajq-worker.lnk'))
+$lnk.TargetPath = 'C:\ajq\ajq.exe'
+$lnk.Arguments = 'worker --config C:\ajq\worker.json'
+$lnk.WorkingDirectory = 'C:\ajq'
+$lnk.WindowStyle = 7   # 最小化で起動する
+$lnk.Save()
 ```
+
+- タスクスケジューラーの `schtasks /Create /SC ONLOGON` は、管理者でない PowerShell では `Access is denied` になります。
+- 起動はサインインから 1〜2 分遅れます。コンソールのウィンドウが最小化で開いたままになり、ワーカーのログはそこに出ます(閉じるとワーカーが止まります)。
 
 - `claude` が `.cmd` のシム(npm で入れた場合)だと、引数の扱いで問題が起きることがあります。ネイティブの `claude.exe` を `command` に絶対パスで指定することを勧めます([open-questions.md](open-questions.md) を参照)。
 - ログは `data_dir\logs\<job_id>\attempt-<n>\`、送信待ちは `data_dir\outbox\` にあります。

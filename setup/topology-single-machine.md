@@ -31,7 +31,7 @@ ajq token new --out <token_file>                        # worker 用
 ```bash
 ./ajq server --db <server.db_path> --tokens <server.tokens_file> --listen 127.0.0.1:<port>
 ```
-常駐させる場合は、OS に合わせて登録します(Linux: deploy/systemd の例で `AJQ_LISTEN=127.0.0.1:<port>`、Windows: タスクスケジューラー、macOS: launchd)。
+常駐させる場合は、OS に合わせて登録します(Linux: deploy/systemd の例で `AJQ_LISTEN=127.0.0.1:<port>`、Windows: スタートアップフォルダーのショートカット(docs/operations.md)、macOS: launchd)。
 確認: `curl -s http://127.0.0.1:<port>/healthz` が `{"status":"ok"}`。
 
 ## M5. worker を起動する

@@ -15,7 +15,7 @@
 | U7 | Claude の `-p` で、許可リストに無いツールが自動で拒否されるか | read_only では `--disallowedTools` でも編集系を明示的に拒否している。編集系が使えないことは C6 で確認したが、許可リストに無いツールを呼んだときの拒否そのものは未確認 | `internal/adapter/claude.go` |
 | U13 | read_only の Claude から、サブエージェント(Agent / Task ツール)を通じて編集できるか | C6 で Claude は「サブエージェントに渡せば制限を回避できるが、渡さなかった」と答えた。read_only では Agent と Task も `--disallowedTools` に入れ、許可リストからも外す。外した状態で実際に使えなくなるかは未確認 | `internal/adapter/claude.go` |
 | U8 | Claude Code にネイティブの JSON スキーマ指定フラグがあるか | 使っていない。スキーマをプロンプトで指示し、ワーカーが検証する | `internal/adapter/claude.go` |
-| U9 | タスクスケジューラーから起動した CLI が、ログイン情報を正しく読めるか | — | フェーズ2 |
+| U9 | ~~サインイン時に自動起動した CLI が、ログイン情報を正しく読めるか~~ → **確認済み**(下記 C7) | スタートアップフォルダーのショートカットで起動する | `docs/operations.md` |
 | U10 | Windows で `taskkill /T /F` がプロセスツリー全体を終了できるか | 親が先に終了した孫プロセスは残る可能性がある | `internal/worker/proc_windows.go` |
 | U11 | Windows のコマンドライン長の上限(約 32,767 文字)と、Claude のプロンプトを引数で渡すこと | Codex は標準入力で渡すので影響なし。Claude は引数で渡している | `internal/adapter/claude.go` |
 | U12 | `claude` が `.cmd` シムの場合の引数のクォート | ネイティブの `claude.exe` を絶対パスで指定することを推奨 | `docs/operations.md` |
@@ -31,7 +31,9 @@
 | C5 | 同じ Windows のワーカーで、claude の produce → codex の review(`approved`)まで自動で進む。`claude` はネイティブの `claude.exe` を絶対パスで指定した(U12 の `.cmd` 問題は起きない構成) | 2026-12-21、Windows 11、Claude Code 2.1.347、codex-cli 0.172.0、V2 |
 | C6 | read_only の claude のジョブ(job 01a29427-ef6b-7d3e-9dce-5df72c09801b)で、ファイルへの追記を頼むと、Claude は「編集・書き込み・シェルのツールが無い」と答え、ツールを呼ばずに終わった(1 ターン)。`--disallowedTools` で編集系が外れていることを確認 | 2026-12-20、Windows 11、Claude Code 2.1.347、systemd 化したサーバー |
 
-Windows 版の CLI での基本の流れは C4・C5 で確かめた。タスクスケジューラーからの起動(U9)と、read_only の拒否(U7)などは、引き続きフェーズ2で確かめます。
+| C7 | スタートアップフォルダーのショートカットで、サインイン時に `ajq.exe worker` が起動し(サインインの約 80 秒後、親は explorer.exe)、codex の produce(job 01a29446-6881-72cd-94c4-4e848a76e271)と、claude の produce → codex の review → claude の fix → codex の review まで処理できた。起動直後に Tailscale が上がる前の `poll failed` が 1 回出たが、自動で復旧した。`schtasks /Create /SC ONLOGON` は管理者でない PowerShell では `Access is denied` | 2026-12-21、Windows 11、Claude Code 2.1.347、codex-cli 0.172.0、W7 |
+
+Windows 版の CLI での基本の流れは C4・C5、サインイン時の自動起動は C7 で確かめた。read_only の拒否(U7)などは、引き続きフェーズ2で確かめます。
 
 ## 未決定事項
 
@@ -52,7 +54,7 @@ Windows 版の CLI での基本の流れは C4・C5 で確かめた。タスク�
 
 ## フェーズ2の検証項目(Windows 実機)
 
-1. `ajq.exe worker` をタスクスケジューラーで普段のユーザーのサインイン時に起動し、`claude` と `codex` がログイン済みの状態で動くこと(U9)。
+1. ~~`ajq.exe worker` を普段のユーザーのサインイン時に起動し、`claude` と `codex` がログイン済みの状態で動くこと(U9)~~ → C7 で確認済み。
 2. Claude: new(`--session-id`)と resume(`--resume`)で、`is_error`、`session_id` が期待どおり出ること(U6)。
 3. Claude: read_only のジョブで、ファイルの編集が実際に拒否されること(U7)。
 4. Codex: resume と `--output-schema` が期待どおり動くこと、Windows 版でも C1・C2 が成り立つこと(U5)。

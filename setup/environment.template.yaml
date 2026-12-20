@@ -62,7 +62,7 @@ workers:
 
     # Q9. worker をどのユーザーで、どう起動しますか?
     run_as_user: null     # 例: X1319(普段使いのユーザー。CLI はこのユーザーでログイン済みであること。ADR-0005)
-    start_method: null    # manual | task_scheduler | systemd | launchd
+    start_method: null    # manual | startup_folder | task_scheduler | systemd | launchd(Windows は startup_folder を推奨。task_scheduler は管理者権限が要る)
 
     # Q10. ファイルの置き場所は?
     install_dir: null     # 例: C:\ajq

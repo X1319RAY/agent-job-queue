@@ -136,14 +136,24 @@ AI が environment.yaml の値から `<config_file>` を作ります(書式は e
 ```
 確認: `worker started` が出て、エラーが続かない(サーバー側で `ajq job list` が使えること)。下の「動作確認」V1 をこの状態で行う。
 
-### W7. タスクスケジューラーに登録する(V1 が通ってから)
-普段のユーザー(`<run_as_user>`)のサインイン時に起動します。
-```bat
-schtasks /Create /TN "ajq-worker" /SC ONLOGON /RU <run_as_user> /RL LIMITED ^
-  /TR "<install_dir>\ajq.exe worker --config <config_file>"
+### W7. サインイン時に起動する(V1 が通ってから)
+普段のユーザー(`<run_as_user>`)のスタートアップフォルダーにショートカットを置きます。管理者権限は要りません。
+W6 で手動起動したワーカーは、先に止めておきます。
+```powershell
+$lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'ajq-worker.lnk'))
+$lnk.TargetPath = '<install_dir>\ajq.exe'
+$lnk.Arguments = 'worker --config <config_file>'
+$lnk.WorkingDirectory = '<install_dir>'
+$lnk.WindowStyle = 7   # 最小化で起動する
+$lnk.Save()
 ```
-確認: サインインし直した後、タスクが「実行中」になり、V1 のジョブがもう一度処理できる(open-questions U9)。
-起動時にコンソールのウィンドウが開いたままになる場合は、notes に書いて報告する(未検証)。
+- 実行する前に、ショートカットの作成先(スタートアップフォルダー)を人に確認する(サインイン時の動作を変える設定のため)。
+- AI のアプリから %APPDATA% に直接書くと、アプリ専用の場所に置かれて Windows から見えないことがある。人のターミナル(アプリの外の PowerShell)で実行する。
+- タスクスケジューラー(`schtasks /Create /SC ONLOGON`)は、管理者でない PowerShell では `Access is denied` になる(2026-12-21 に確認)。管理者で登録できる場合は、それでもよい。
+
+確認: サインインし直した後、`ajq.exe worker` のプロセスがあり(親は explorer.exe)、V1 と同じジョブをもう一度処理できる(open-questions U9 → C7)。
+- 起動はサインインから 1〜2 分遅れる(Windows がスタートアップのアプリを遅らせるため)。起動直後は Tailscale が上がっておらず `poll failed` が出ることがあるが、ワーカーは再試行して復旧する。
+- 「ajq-worker」という題のコンソールのウィンドウが、最小化で開いたままになる。閉じるとワーカーが止まる。ワーカーのログはこのウィンドウにだけ出る(ジョブごとのログは `<data_dir>\logs\` にある)。
 
 ## 動作確認(V1〜V2)
 
