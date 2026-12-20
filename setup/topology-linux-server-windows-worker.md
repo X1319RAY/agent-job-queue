@@ -18,16 +18,14 @@
 ```bash
 go build -o ajq ./cmd/ajq
 GOOS=windows GOARCH=amd64 go build -o ajq.exe ./cmd/ajq   # W3 で Windows に渡す
-sudo install -m 0755 ajq <server.install_path>             # sudo: 要許可
+install -D -m 0755 ajq <server.install_path>
 ```
 確認: `<server.install_path> version`
 
-### S2. サービス用のユーザーとディレクトリ(sudo: 要許可)
-```bash
-sudo useradd --system --home /var/lib/ajq --shell /usr/sbin/nologin <server.service_user>
-sudo install -d -m 0750 -o root -g <server.service_user> /etc/ajq
-```
-確認: `id <server.service_user>`
+### S2. ディレクトリ
+サーバーは普段使いのユーザーで動かします(専用ユーザーは作りません。[ADR-0005](../docs/adr/0005-worker-runs-as-everyday-user.md))。
+`db_path` と `tokens_file` を置くディレクトリを作ります。
+確認: 両方のディレクトリが存在し、このユーザーが書き込める。
 
 ### S3. トークンファイル
 トークンは、それを使うマシンの上で作ります。トークンの値はファイルにだけ書かれ、マシンの外に出しません。
@@ -41,25 +39,34 @@ sudo install -d -m 0750 -o root -g <server.service_user> /etc/ajq
 2. worker のトークンは、W4 で worker のマシンの上で作り、sha256 だけをここに持ってくる。
 3. AI が、name・sha256・scopes から tokens.json を作る(worker は `["worker"]`、clients は environment.yaml の scopes)。
    worker の sha256 が後から届いたら、追記してサーバーを再起動する。
-4. 配置する(sudo: 要許可)。
-```bash
-sudo install -m 0640 -o root -g <server.service_user> tokens.json <server.tokens_file>
-```
-確認: `sudo -u <server.service_user> cat <server.tokens_file> > /dev/null` が成功し、ファイルに `sha256` 以外の秘密が無いこと。
+4. `<server.tokens_file>` に置き、本人だけが読めるようにする(`chmod 600`)。
+確認: ファイルに `sha256` 以外の秘密が無いこと。
 
-### S4. systemd に登録する(sudo: 要許可)
+### S4. systemd のユーザーサービスに登録する
+sudo は要りません。
 ```bash
-sudo cp deploy/systemd/ajq-server.service deploy/systemd/ajq-reap.service deploy/systemd/ajq-reap.timer /etc/systemd/system/
-sudo systemctl edit ajq-server
-#   [Service]
-#   Environment=AJQ_LISTEN=<server.tailscale_ip>:<server.port>
-#   Environment=AJQ_DB=<server.db_path>
-#   Environment=AJQ_TOKENS_FILE=<server.tokens_file>
-sudo systemctl daemon-reload
-sudo systemctl enable --now ajq-server ajq-reap.timer
+mkdir -p ~/.config/systemd/user
+cp deploy/systemd/ajq-server.service deploy/systemd/ajq-reap.service deploy/systemd/ajq-reap.timer ~/.config/systemd/user/
+mkdir -p ~/.config/systemd/user/ajq-server.service.d ~/.config/systemd/user/ajq-reap.service.d
+cat > ~/.config/systemd/user/ajq-server.service.d/override.conf <<'CONF'
+[Service]
+Environment=AJQ_LISTEN=<server.tailscale_ip>:<server.port>
+Environment=AJQ_DB=<server.db_path>
+Environment=AJQ_TOKENS_FILE=<server.tokens_file>
+ExecStart=
+ExecStart=<server.install_path> server
+CONF
+cat > ~/.config/systemd/user/ajq-reap.service.d/override.conf <<'CONF'
+[Service]
+Environment=AJQ_DB=<server.db_path>
+ExecStart=
+ExecStart=<server.install_path> reap
+CONF
+systemctl --user daemon-reload
+systemctl --user enable --now ajq-server ajq-reap.timer
+loginctl show-user "$USER" -p Linger     # Linger=no なら、人が `sudo loginctl enable-linger "$USER"` を実行する(sudo: 要許可)
 ```
-`ajq-reap.service` の `AJQ_DB` も、`db_path` が既定と違えば同様に上書きします。
-確認: `systemctl is-active ajq-server` が `active`、`systemctl list-timers ajq-reap.timer` に次回の実行時刻が出る。
+確認: `systemctl --user is-active ajq-server` が `active`、`systemctl --user list-timers ajq-reap.timer` に次回の実行時刻が出る、`Linger=yes`。
 
 ### S5. 待ち受けの確認
 ```bash
@@ -67,10 +74,11 @@ curl -s http://<server.tailscale_ip>:<server.port>/healthz    # {"status":"ok"}
 ss -ltn | grep :<server.port>                                 # <server.tailscale_ip>:<port> だけ。0.0.0.0 ではないこと
 ```
 
-### S6. Tailscale ACL(人が適用する)
-docs/operations.md の「Tailscale ACL(推奨)」を、environment.yaml のマシンに合わせて示す。
+### S6. Tailscale ACL(任意)
+tailnet が自分の端末だけなら、ACL で絞らなくてかまいません(docs/operations.md の「Tailscale ACL」)。
+絞る場合は、docs/operations.md の例を environment.yaml のマシンに合わせて示し、人が適用します。
 AI は ACL を変更しない(`ai_operator.may_edit_firewall_or_acl` が true でも、内容を人に確認してから)。
-確認: 人が「適用した」と答えたら記録する。
+確認: 「絞らない」か「適用した」かを、人の答えのとおりに記録する。
 
 ## Windows ワーカー(W1〜W7)
 

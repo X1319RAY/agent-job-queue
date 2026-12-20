@@ -43,23 +43,27 @@ ajq server --db /var/lib/ajq/ajq.db --tokens /etc/ajq/tokens.json --listen 100.x
 
 ### systemd
 
-例は `deploy/systemd/` にあります。
+普段使いのユーザーの、systemd ユーザーサービスとして動かします。sudo も専用ユーザーも要りません([ADR-0005](adr/0005-worker-runs-as-everyday-user.md))。
+ユニットの例は `deploy/systemd/` にあります(既定のパスは `~/.local/bin/ajq`、`~/.local/share/ajq/ajq.db`、`~/.config/ajq/tokens.json`)。
 
 ```bash
-sudo useradd --system --home /var/lib/ajq --shell /usr/sbin/nologin ajq
-sudo install -m 0755 ajq /usr/local/bin/ajq
-sudo install -d -m 0750 -o root -g ajq /etc/ajq
-sudo install -m 0640 -o root -g ajq tokens.json /etc/ajq/tokens.json
-sudo cp deploy/systemd/ajq-server.service deploy/systemd/ajq-reap.service deploy/systemd/ajq-reap.timer /etc/systemd/system/
-sudo systemctl edit ajq-server   # Environment=AJQ_LISTEN=<Tailscale の IP>:8080 を設定する
-sudo systemctl daemon-reload
-sudo systemctl enable --now ajq-server ajq-reap.timer
+install -D -m 0755 ajq ~/.local/bin/ajq
+install -D -m 0600 tokens.json ~/.config/ajq/tokens.json
+mkdir -p ~/.local/share/ajq ~/.config/systemd/user
+cp deploy/systemd/ajq-server.service deploy/systemd/ajq-reap.service deploy/systemd/ajq-reap.timer ~/.config/systemd/user/
+systemctl --user edit ajq-server   # [Service] Environment=AJQ_LISTEN=<Tailscale の IP>:8080
+systemctl --user daemon-reload
+systemctl --user enable --now ajq-server ajq-reap.timer
+sudo loginctl enable-linger "$USER"   # ログアウト中や再起動後も動かすため(1回だけ。Linger=yes なら不要)
 ```
 
-- `ajq-server` は tailscaled の後に起動します。Tailscale のIPがまだ無いうちは待ち受けに失敗するので、`Restart=on-failure` で再試行します。
+- 状態とログ: `systemctl --user status ajq-server`、`journalctl --user -u ajq-server`。
+- Tailscale のIPがまだ無いうちは待ち受けに失敗します。`Restart=on-failure` で 10 秒ごとに再試行します。
 - `ajq-reap.timer` は 1 分ごとに、期限切れリースを回収します(claim の中でも同じ回収を行うので、止まっていても正しさは保たれます。ワーカーが claim に来ないときに `dead` へ移すためと、状態を見えるようにするための処理です)。
 
-## Tailscale ACL(推奨)
+## Tailscale ACL(任意)
+
+tailnet が自分の端末だけなら、絞らなくてかまいません(tailnet の外からは届かないため)。他の人の端末や共有ノードがあるときは、次のように絞ります。
 
 方針: サーバーの 8080 番に届くのは、ワーカーと管理者の端末だけにします。ワーカー側には何も開けません(pull 型)。
 
