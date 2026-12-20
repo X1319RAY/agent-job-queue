@@ -12,7 +12,8 @@
 | U4 | ~~Codex の `thread.started` イベントと `thread_id` フィールド~~ → **確認済み**(下記 C1) | ここからセッションIDを読む。読めなければ fix は `mode=new`(元の依頼を添える)になる | `internal/adapter/codex.go`、`internal/store/workflow.go` |
 | U5 | `codex exec resume` で `-c sandbox_mode=...` と `-c sandbox_workspace_write.writable_roots=[...]` が効くか | resume には `--sandbox`、`-C`、`--add-dir` が無いので `-c` で渡している(codex-cli 0.166 の `--help` で確認したのはフラグが無いことだけ) | `internal/adapter/codex.go` |
 | U6 | Claude の `--resume` で再開したとき、出力の `session_id` が元と同じか | 出力の `session_id` を毎回記録し、次の fix は最新の値を再開する | `internal/worker/worker.go` |
-| U7 | Claude の `-p` で、許可リストに無いツールが自動で拒否されるか | read_only では `--disallowedTools` でも編集系を明示的に拒否している | `internal/adapter/claude.go` |
+| U7 | Claude の `-p` で、許可リストに無いツールが自動で拒否されるか | read_only では `--disallowedTools` でも編集系を明示的に拒否している。編集系が使えないことは C6 で確認したが、許可リストに無いツールを呼んだときの拒否そのものは未確認 | `internal/adapter/claude.go` |
+| U13 | read_only の Claude から、サブエージェント(Agent / Task ツール)を通じて編集できるか | C6 で Claude は「サブエージェントに渡せば制限を回避できるが、渡さなかった」と答えた。Agent / Task は `--disallowedTools` に入れていない | `internal/adapter/claude.go` |
 | U8 | Claude Code にネイティブの JSON スキーマ指定フラグがあるか | 使っていない。スキーマをプロンプトで指示し、ワーカーが検証する | `internal/adapter/claude.go` |
 | U9 | タスクスケジューラーから起動した CLI が、ログイン情報を正しく読めるか | — | フェーズ2 |
 | U10 | Windows で `taskkill /T /F` がプロセスツリー全体を終了できるか | 親が先に終了した孫プロセスは残る可能性がある | `internal/worker/proc_windows.go` |
@@ -28,6 +29,7 @@
 | C3 | Linux 上で、claim → started → completed → 成果物の確定(`attempt-1` → `final`)まで、実際の CLI で一通り動く(約 21 秒) | 同上 |
 | C4 | Windows のワーカー(`ajq.exe`、普段のユーザーで手動起動)が、Tailscale 越しに Linux のサーバーから claim し、codex の produce を最後まで処理できる(約 35 秒、`final` に確定、outbox は空) | 2026-12-21、Windows 11、codex-cli 0.172.0、V1 |
 | C5 | 同じ Windows のワーカーで、claude の produce → codex の review(`approved`)まで自動で進む。`claude` はネイティブの `claude.exe` を絶対パスで指定した(U12 の `.cmd` 問題は起きない構成) | 2026-12-21、Windows 11、Claude Code 2.1.347、codex-cli 0.172.0、V2 |
+| C6 | read_only の claude のジョブ(job 01a29427-ef6b-7d3e-9dce-5df72c09801b)で、ファイルへの追記を頼むと、Claude は「編集・書き込み・シェルのツールが無い」と答え、ツールを呼ばずに終わった(1 ターン)。`--disallowedTools` で編集系が外れていることを確認 | 2026-12-20、Windows 11、Claude Code 2.1.347、systemd 化したサーバー |
 
 Windows 版の CLI での基本の流れは C4・C5 で確かめた。タスクスケジューラーからの起動(U9)と、read_only の拒否(U7)などは、引き続きフェーズ2で確かめます。
 
