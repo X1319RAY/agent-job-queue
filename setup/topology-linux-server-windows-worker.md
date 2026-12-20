@@ -138,22 +138,25 @@ AI が environment.yaml の値から `<config_file>` を作ります(書式は e
 
 ### W7. サインイン時に起動する(V1 が通ってから)
 普段のユーザー(`<run_as_user>`)のスタートアップフォルダーにショートカットを置きます。管理者権限は要りません。
+ショートカットは PowerShell の `Start-Process` で `ajq.exe` をウィンドウ無しで起動し、ワーカーのログ(標準エラー)を `<data_dir>\worker-<起動日時>.log` に書きます。
 W6 で手動起動したワーカーは、先に止めておきます。
 ```powershell
 $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'ajq-worker.lnk'))
-$lnk.TargetPath = '<install_dir>\ajq.exe'
-$lnk.Arguments = 'worker --config <config_file>'
+$lnk.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+$lnk.Arguments = '-NoProfile -WindowStyle Hidden -Command "Start-Process -FilePath ''<install_dir>\ajq.exe'' -ArgumentList ''worker'',''--config'',''<config_file>'' -WorkingDirectory ''<install_dir>'' -WindowStyle Hidden -RedirectStandardError (''<data_dir>\worker-'' + (Get-Date -Format ''yyyyMMdd-HHmmss'') + ''.log'') -RedirectStandardOutput ''<data_dir>\worker-stdout.log''"'
 $lnk.WorkingDirectory = '<install_dir>'
-$lnk.WindowStyle = 7   # 最小化で起動する
+$lnk.WindowStyle = 7   # 起動用の PowerShell を最小化で開く(すぐ終わる)
 $lnk.Save()
 ```
 - 実行する前に、ショートカットの作成先(スタートアップフォルダー)を人に確認する(サインイン時の動作を変える設定のため)。
 - AI のアプリから %APPDATA% に直接書くと、アプリ専用の場所に置かれて Windows から見えないことがある。人のターミナル(アプリの外の PowerShell)で実行する。
 - タスクスケジューラー(`schtasks /Create /SC ONLOGON`)は、管理者でない PowerShell では `Access is denied` になる(2026-12-21 に確認)。管理者で登録できる場合は、それでもよい。
 
-確認: サインインし直した後、`ajq.exe worker` のプロセスがあり(親は explorer.exe)、V1 と同じジョブをもう一度処理できる(open-questions U9 → C7)。
+確認: サインインし直した後、`ajq.exe worker` のプロセスがあり、ログファイルに `worker started` が出て、V1 と同じジョブをもう一度処理できる(open-questions U9 → C7)。
 - 起動はサインインから 1〜2 分遅れる(Windows がスタートアップのアプリを遅らせるため)。起動直後は Tailscale が上がっておらず `poll failed` が出ることがあるが、ワーカーは再試行して復旧する。
-- 「ajq-worker」という題のコンソールのウィンドウが、最小化で開いたままになる。閉じるとワーカーが止まる。ワーカーのログはこのウィンドウにだけ出る(ジョブごとのログは `<data_dir>\logs\` にある)。
+- ワーカーのウィンドウは出ない(サインイン時に PowerShell が一瞬だけ最小化で開いて閉じる)。ログは `<data_dir>\worker-<起動日時>.log` に出る。起動のたびに新しいファイルができるので、古いものは手で消す。
+- 止めるときは、ジョブを処理中でないことを確かめてから `Stop-Process -Name ajq` で止める。手で起動し直すときは、ショートカットを開く(`Start-Process <スタートアップフォルダー>\ajq-worker.lnk`)。
+- コンソールのウィンドウを出して起動した場合、ウィンドウの中をクリックすると選択モード(題に「選択」と付く)になり、ログを書く時点でワーカーが止まる。Esc で解除する。
 
 ## 動作確認(V1〜V2)
 

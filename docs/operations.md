@@ -110,18 +110,19 @@ tailnet が自分の端末だけなら、絞らなくてかまいません(tailn
 
 ```powershell
 $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'ajq-worker.lnk'))
-$lnk.TargetPath = 'C:\ajq\ajq.exe'
-$lnk.Arguments = 'worker --config C:\ajq\worker.json'
+$lnk.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+$lnk.Arguments = '-NoProfile -WindowStyle Hidden -Command "Start-Process -FilePath ''C:\ajq\ajq.exe'' -ArgumentList ''worker'',''--config'',''C:\ajq\worker.json'' -WorkingDirectory ''C:\ajq'' -WindowStyle Hidden -RedirectStandardError (''C:\ajq\data\worker-'' + (Get-Date -Format ''yyyyMMdd-HHmmss'') + ''.log'') -RedirectStandardOutput ''C:\ajq\data\worker-stdout.log''"'
 $lnk.WorkingDirectory = 'C:\ajq'
-$lnk.WindowStyle = 7   # 最小化で起動する
+$lnk.WindowStyle = 7   # 起動用の PowerShell を最小化で開く(すぐ終わる)
 $lnk.Save()
 ```
 
 - タスクスケジューラーの `schtasks /Create /SC ONLOGON` は、管理者でない PowerShell では `Access is denied` になります。
-- 起動はサインインから 1〜2 分遅れます。コンソールのウィンドウが最小化で開いたままになり、ワーカーのログはそこに出ます(閉じるとワーカーが止まります)。
+- 起動はサインインから 1〜2 分遅れます。ワーカーのウィンドウは出ず、ログは `C:\ajq\data\worker-<起動日時>.log` に出ます(起動のたびに新しいファイルができます)。止めるときは `Stop-Process -Name ajq` を使います。
+- `ajq.exe worker` をコンソールで直接動かしている場合、ウィンドウの中をクリックすると選択モードになり、ログを書く時点でワーカーが止まります。Esc で解除します。
 
 - `claude` が `.cmd` のシム(npm で入れた場合)だと、引数の扱いで問題が起きることがあります。ネイティブの `claude.exe` を `command` に絶対パスで指定することを勧めます([open-questions.md](open-questions.md) を参照)。
-- ログは `data_dir\logs\<job_id>\attempt-<n>\`、送信待ちは `data_dir\outbox\` にあります。
+- ジョブごとのログは `data_dir\logs\<job_id>\attempt-<n>\`、送信待ちは `data_dir\outbox\` にあります。
 
 ## よく使う操作
 

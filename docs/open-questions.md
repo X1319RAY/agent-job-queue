@@ -31,7 +31,7 @@
 | C5 | 同じ Windows のワーカーで、claude の produce → codex の review(`approved`)まで自動で進む。`claude` はネイティブの `claude.exe` を絶対パスで指定した(U12 の `.cmd` 問題は起きない構成) | 2026-12-21、Windows 11、Claude Code 2.1.347、codex-cli 0.172.0、V2 |
 | C6 | read_only の claude のジョブ(job 01a29427-ef6b-7d3e-9dce-5df72c09801b)で、ファイルへの追記を頼むと、Claude は「編集・書き込み・シェルのツールが無い」と答え、ツールを呼ばずに終わった(1 ターン)。`--disallowedTools` で編集系が外れていることを確認 | 2026-12-20、Windows 11、Claude Code 2.1.347、systemd 化したサーバー |
 
-| C7 | スタートアップフォルダーのショートカットで、サインイン時に `ajq.exe worker` が起動し(サインインの約 80 秒後、親は explorer.exe)、codex の produce(job 01a29446-6881-72cd-94c4-4e848a76e271)と、claude の produce → codex の review → claude の fix → codex の review まで処理できた。起動直後に Tailscale が上がる前の `poll failed` が 1 回出たが、自動で復旧した。`schtasks /Create /SC ONLOGON` は管理者でない PowerShell では `Access is denied` | 2026-12-21、Windows 11、Claude Code 2.1.347、codex-cli 0.172.0、W7 |
+| C7 | スタートアップフォルダーのショートカットで、サインイン時に `ajq.exe worker` が起動し(サインインの約 80 秒後、親は explorer.exe)、codex の produce(job 01a29446-6881-72cd-94c4-4e848a76e271)と、claude の produce → codex の review → claude の fix → codex の review まで処理できた。起動直後に Tailscale が上がる前の `poll failed` が 1 回出たが、自動で復旧した。`schtasks /Create /SC ONLOGON` は管理者でない PowerShell では `Access is denied`。その後、ショートカットを `Start-Process -WindowStyle Hidden -RedirectStandardError` で起動する形に変え、ウィンドウ無しで起動してログがファイルに出ることを確かめた(ショートカットを開いて確認。再サインインでの確認はまだ) | 2026-12-21、Windows 11、Claude Code 2.1.347、codex-cli 0.172.0、W7 |
 
 Windows 版の CLI での基本の流れは C4・C5、サインイン時の自動起動は C7 で確かめた。read_only の拒否(U7)などは、引き続きフェーズ2で確かめます。
 
