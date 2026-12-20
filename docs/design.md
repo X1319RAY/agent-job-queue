@@ -111,7 +111,7 @@ ajq worker ── adapter ── claude / codex(子プロセス)
 権限はジョブの `permission` と `mode` だけから決める。プロンプトは先頭にワーカーの見出し行を付けるので、`-` で始まってフラグと誤解されることはない。
 
 - Claude: `claude -p <prompt> --output-format json (--session-id <uuid> | --resume <id>) --permission-mode acceptEdits --allowedTools <list> --max-turns <n>`
-  - read_only: 編集系ツール(Edit, Write, MultiEdit, NotebookEdit, Bash)を許可リストから外し、`--disallowedTools` にも渡す。
+  - read_only: 編集系ツール(Edit, Write, MultiEdit, NotebookEdit, Bash)と、代わりに編集しうるサブエージェントのツール(Agent, Task)を許可リストから外し、`--disallowedTools` にも渡す。
   - workspace_write: `--add-dir <成果物ディレクトリ>`。
   - 出力スキーマはプロンプトで指示し、ワーカーが検証する。
 - Codex(プロンプトは標準入力):

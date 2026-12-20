@@ -13,7 +13,7 @@
 | U5 | `codex exec resume` で `-c sandbox_mode=...` と `-c sandbox_workspace_write.writable_roots=[...]` が効くか | resume には `--sandbox`、`-C`、`--add-dir` が無いので `-c` で渡している(codex-cli 0.166 の `--help` で確認したのはフラグが無いことだけ) | `internal/adapter/codex.go` |
 | U6 | Claude の `--resume` で再開したとき、出力の `session_id` が元と同じか | 出力の `session_id` を毎回記録し、次の fix は最新の値を再開する | `internal/worker/worker.go` |
 | U7 | Claude の `-p` で、許可リストに無いツールが自動で拒否されるか | read_only では `--disallowedTools` でも編集系を明示的に拒否している。編集系が使えないことは C6 で確認したが、許可リストに無いツールを呼んだときの拒否そのものは未確認 | `internal/adapter/claude.go` |
-| U13 | read_only の Claude から、サブエージェント(Agent / Task ツール)を通じて編集できるか | C6 で Claude は「サブエージェントに渡せば制限を回避できるが、渡さなかった」と答えた。Agent / Task は `--disallowedTools` に入れていない | `internal/adapter/claude.go` |
+| U13 | read_only の Claude から、サブエージェント(Agent / Task ツール)を通じて編集できるか | C6 で Claude は「サブエージェントに渡せば制限を回避できるが、渡さなかった」と答えた。read_only では Agent と Task も `--disallowedTools` に入れ、許可リストからも外す。外した状態で実際に使えなくなるかは未確認 | `internal/adapter/claude.go` |
 | U8 | Claude Code にネイティブの JSON スキーマ指定フラグがあるか | 使っていない。スキーマをプロンプトで指示し、ワーカーが検証する | `internal/adapter/claude.go` |
 | U9 | タスクスケジューラーから起動した CLI が、ログイン情報を正しく読めるか | — | フェーズ2 |
 | U10 | Windows で `taskkill /T /F` がプロセスツリー全体を終了できるか | 親が先に終了した孫プロセスは残る可能性がある | `internal/worker/proc_windows.go` |

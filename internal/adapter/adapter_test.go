@@ -78,6 +78,27 @@ func TestClaudeReadOnlyStripsEditTools(t *testing.T) {
 	}
 }
 
+// A subagent could edit on behalf of a read-only job (open-questions U13), so
+// the subagent tools are stripped and disallowed like the edit tools.
+func TestClaudeReadOnlyStripsSubagentTools(t *testing.T) {
+	c := NewClaude(ClaudeConfig{Tools: map[string][]string{
+		store.PermReadOnly: {"Read", "Agent", "Task", "Grep"}, // misconfigured on purpose
+	}})
+	cmd, err := c.Build(Run{Job: job(store.PermReadOnly, store.ModeNew), Prompt: "P", SessionID: "u"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if allowed, _ := argAfter(cmd.Args, "--allowedTools"); allowed != "Read,Grep" {
+		t.Fatalf("allowedTools = %q", allowed)
+	}
+	v, _ := argAfter(cmd.Args, "--disallowedTools")
+	for _, tool := range []string{"Agent", "Task"} {
+		if !slices.Contains(strings.Split(v, ","), tool) {
+			t.Fatalf("disallowedTools = %q, want %s", v, tool)
+		}
+	}
+}
+
 func TestClaudeResume(t *testing.T) {
 	c := NewClaude(ClaudeConfig{})
 	cmd, _ := c.Build(Run{Job: job(store.PermWorkspaceWrite, store.ModeResume), Prompt: "P", SessionID: "sess-1"})

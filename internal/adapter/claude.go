@@ -11,8 +11,9 @@ import (
 )
 
 // editTools are removed from read-only jobs even if configured, and passed as
-// --disallowedTools. Bash is included because it can modify files.
-var editTools = []string{"Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"}
+// --disallowedTools. Bash is included because it can modify files; Agent and
+// Task because a subagent could edit on the job's behalf (open-questions U13).
+var editTools = []string{"Edit", "Write", "MultiEdit", "NotebookEdit", "Bash", "Agent", "Task"}
 
 var defaultClaudeTools = map[string][]string{
 	store.PermReadOnly:       {"Read", "Grep", "Glob"},
