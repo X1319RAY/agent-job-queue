@@ -26,8 +26,10 @@
 | C1 | `codex exec --json` の new 実行は `thread.started`(`thread_id` あり)→ `turn.started` → `item.started` / `item.completed`(`item.type` は `agent_message`、`command_execution` など)→ `turn.completed`(`usage` あり)の順にイベントを出す。`thread_id` は UUID | 2026-12-20、Ubuntu 24.04、codex-cli 0.166、段階1の試運転 |
 | C2 | `--sandbox workspace-write --add-dir <成果物ディレクトリ>` で、Codex が作業ディレクトリの外の成果物ディレクトリに書き込める | 同上 |
 | C3 | Linux 上で、claim → started → completed → 成果物の確定(`attempt-1` → `final`)まで、実際の CLI で一通り動く(約 21 秒) | 同上 |
+| C4 | Windows のワーカー(`ajq.exe`、普段のユーザーで手動起動)が、Tailscale 越しに Linux のサーバーから claim し、codex の produce を最後まで処理できる(約 35 秒、`final` に確定、outbox は空) | 2026-12-21、Windows 11、codex-cli 0.172.0、V1 |
+| C5 | 同じ Windows のワーカーで、claude の produce → codex の review(`approved`)まで自動で進む。`claude` はネイティブの `claude.exe` を絶対パスで指定した(U12 の `.cmd` 問題は起きない構成) | 2026-12-21、Windows 11、Claude Code 2.1.347、codex-cli 0.172.0、V2 |
 
-Windows 版の CLI でも同じかは、フェーズ2で確かめます。
+Windows 版の CLI での基本の流れは C4・C5 で確かめた。タスクスケジューラーからの起動(U9)と、read_only の拒否(U7)などは、引き続きフェーズ2で確かめます。
 
 ## 未決定事項
 
