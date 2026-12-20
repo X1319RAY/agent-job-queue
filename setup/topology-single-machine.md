@@ -7,9 +7,10 @@
 - このマシンが起動していないと、ジョブは処理されません(常時稼働のマシンを用意したら server_plus_workers に移ります)。
 
 ## M1. バイナリを用意する
-```bash
-go build -o ajq ./cmd/ajq        # Windows では ajq.exe
-```
+GitHub の Releases から、OS に合うファイル(`ajq_<版>_<os>_<arch>`、Windows は `.exe`)を取ります。
+リポジトリが非公開の間は、ブラウザで GitHub にログインしてダウンロードするか、`gh release download --repo X1319RAY/agent-job-queue --pattern '*<os>_<arch>*'` を使います。
+`SHA256SUMS` と照らして、ファイルが壊れていないことを確かめます。Go 1.26 以上があれば、`go build -o ajq ./cmd/ajq` でソースからも作れます。
+取ったファイルを `ajq`(Windows では `ajq.exe`)という名前で置きます。
 確認: `./ajq version`
 
 ## M2. ディレクトリ

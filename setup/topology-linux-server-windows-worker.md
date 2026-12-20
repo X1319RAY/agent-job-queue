@@ -14,11 +14,11 @@
 ## Linux サーバー(S1〜S6)
 
 ### S1. バイナリを用意する
-まだリリースの配布物が無いので、ソースからビルドします(Go 1.26 以上)。
+GitHub の Releases から、OS に合うファイル(`ajq_<版>_<os>_<arch>`、Windows は `.exe`)を取ります。
+リポジトリが非公開の間は、ブラウザで GitHub にログインしてダウンロードするか、`gh release download --repo X1319RAY/agent-job-queue --pattern '*<os>_<arch>*'` を使います。
+`SHA256SUMS` と照らして、ファイルが壊れていないことを確かめます。Go 1.26 以上があれば、`go build -o ajq ./cmd/ajq` でソースからも作れます。
 ```bash
-go build -o ajq ./cmd/ajq
-GOOS=windows GOARCH=amd64 go build -o ajq.exe ./cmd/ajq   # W3 で Windows に渡す
-install -D -m 0755 ajq <server.install_path>
+install -D -m 0755 ajq_<版>_linux_amd64 <server.install_path>
 ```
 確認: `<server.install_path> version`
 
@@ -105,8 +105,8 @@ codex --version
 確認: どちらも `.exe` が見つかり、バージョンが表示される。`.cmd` しか無い場合は止まって報告する(open-questions U12)。
 
 ### W3. ajq.exe を置く
-S1 で作った `ajq.exe` を `<install_dir>` にコピーします(Tailscale 経由の scp、共有フォルダなど)。
-Windows に Go がある場合は、その場で `go build -o ajq.exe ./cmd/ajq` でもかまいません。
+GitHub の Releases から `ajq_<版>_windows_amd64.exe` を取り、`<install_dir>\ajq.exe` として置きます(取り方は S1 と同じ)。
+更新するときは、ワーカーを止めてから置き換えます。
 確認: `<install_dir>\ajq.exe version`
 
 ### W4. ディレクトリとトークンファイル

@@ -61,6 +61,19 @@ sudo loginctl enable-linger "$USER"   # ログアウト中や再起動後も動�
 - Tailscale のIPがまだ無いうちは待ち受けに失敗します。`Restart=on-failure` で 10 秒ごとに再試行します。
 - `ajq-reap.timer` は 1 分ごとに、期限切れリースを回収します(claim の中でも同じ回収を行うので、止まっていても正しさは保たれます。ワーカーが claim に来ないときに `dead` へ移すためと、状態を見えるようにするための処理です)。
 
+## リリース
+
+ビルド済みの `ajq` を GitHub の Releases に置きます(Linux amd64/arm64、Windows amd64、macOS arm64)。
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+scripts/build-release.sh v0.1.0                 # dist/release/v0.1.0/ に作る(SHA256SUMS 付き)
+gh release create v0.1.0 dist/release/v0.1.0/* --title v0.1.0 --notes "..."
+```
+
+- 版は `ajq version` に出ます。
+- 更新するときは、ワーカーとサーバーを止めてから置き換えます。サーバーは `systemctl --user restart ajq-server`。
+
 ## Tailscale ACL(任意)
 
 tailnet が自分の端末だけなら、絞らなくてかまいません(tailnet の外からは届かないため)。他の人の端末や共有ノードがあるときは、次のように絞ります。

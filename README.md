@@ -55,8 +55,9 @@
 
 ## クイックスタート(1台で試す)
 
+`ajq` は GitHub の Releases から取るか(`ajq_<版>_<os>_<arch>`)、`go build -o ajq ./cmd/ajq` で作ります。
+
 ```bash
-go build -o ajq ./cmd/ajq
 mkdir -p ~/.config/ajq
 ./ajq token new --out ~/.config/ajq/me.token   # 表示される sha256 を tokens.json に書く
 cp examples/tokens.example.json tokens.json    # sha256 を書き換える
@@ -88,6 +89,7 @@ agent-job-queue/
 │   └── worker/           # ワーカー本体、プロセス管理、outbox、偽の CLI テスト
 ├── docs/                 # 要件、設計、状態遷移、API、運用、未決定事項、ADR(reports/ は手元だけ)
 ├── deploy/systemd/       # systemd ユニットの例
+├── scripts/              # リリース用のビルド
 ├── examples/             # 設定とジョブのサンプル(ダミー値)
 ├── setup/                # セットアップの質問票(環境記録のひな形)、AI 向けプロンプト、構成ごとの手順書
 ├── AGENTS.md             # AI エージェント向けの作業ルール
@@ -102,6 +104,7 @@ agent-job-queue/
 | 静的検査 | `go vet ./...`、`gofmt -l .` |
 | Windows 向けの確認 | `GOOS=windows go vet ./...` |
 | ビルド | `go build -o ajq ./cmd/ajq` |
+| リリース | `scripts/build-release.sh v0.1.0` の後に `gh release create`([docs/operations.md](docs/operations.md)) |
 
 Go 1.26 以上が必要です(`go.mod` の `toolchain` 行の版が自動で使われます)。
 
