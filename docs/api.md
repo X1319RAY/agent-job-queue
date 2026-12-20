@@ -7,8 +7,8 @@
 | スコープ | 許可される操作 | 想定する担当 |
 | --- | --- | --- |
 | `jobs:read` | `GET /jobs`、`GET /jobs/{id}`、`GET /jobs/{id}/events`、`GET /agents` | 人間、Muse |
-| `jobs:create` | `POST /jobs`(`queued`。`require_approval` で承認待ちにもできる) | 人間 |
-| `jobs:propose` | `POST /jobs`(常に `awaiting_approval`) | Muse |
+| `jobs:create` | `POST /jobs`(`queued`。`require_approval` で承認待ちにもできる) | 人間、自分の AI(Muse など) |
+| `jobs:propose` | `POST /jobs`(常に `awaiting_approval`) | 承認を挟みたい依頼主 |
 | `jobs:approve` | `POST /jobs/{id}/approve` | 人間 |
 | `jobs:cancel` | `POST /jobs/{id}/cancel` | 人間 |
 | `worker` | claim、heartbeat、complete、fail | ワーカー |

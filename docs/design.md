@@ -136,4 +136,4 @@ ajq worker ── adapter ── claude / codex(子プロセス)
 
 ## 会話層を後から足すとき
 
-会話層(メッセージング OSS や Muse との連携)は、このキューの「依頼する側」として、`POST /jobs`(`jobs:propose` なら承認待ち)と `GET /jobs/{id}` だけを使えば足りる形にしてある。完了の判定はキュー側に残す。
+会話層(メッセージング OSS や Muse との連携)は、このキューの「依頼する側」として、`POST /jobs`(`jobs:create` ならすぐに実行、`jobs:propose` だけなら承認待ち)と `GET /jobs/{id}` だけを使えば足りる形にしてある。完了の判定はキュー側に残す。
