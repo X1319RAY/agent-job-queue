@@ -206,7 +206,8 @@ func (s *Store) createFix(ctx context.Context, tx *sql.Tx, now int64, root, revi
 	}
 	mode := ModeResume
 	prompt := fmt.Sprintf(`A reviewer requested changes to your previous work (review round %d, severity %s).
-Address every issue below in the working directory, then summarise what you changed.
+Address every issue below, then reply with the complete corrected result in the format the original task asks for.
+Do not add a summary of your changes unless the original task asks for one: the reviewer checks your reply against the original task.
 
 ## Issues (JSON)
 %s`, review.ReviewRound, out.Severity, issues)

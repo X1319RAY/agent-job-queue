@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -189,5 +190,25 @@ func TestResumeJobNotClaimedWhileSessionRunning(t *testing.T) {
 	mustClaim(t, s, "w1")
 	if j, _ := s.Claim(ctx, "w2", []string{"claude"}); j != nil {
 		t.Fatalf("second resume of the same session must wait")
+	}
+}
+
+// The reviewer judges the fix's reply against the original task, so the fix
+// prompt must ask for the corrected result in the task's own format, not for a
+// summary of changes (which broke "reply with names only" tasks).
+func TestFixPromptAsksForResultInOriginalFormat(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	mustCreate(t, s, produceJob("k"))
+	completeNext(t, s, "win", []string{"claude"}, `{"text":"v1"}`, "sess-A")
+	completeNext(t, s, "win", []string{"codex"}, reviewResult("changes_requested", "a"), "")
+
+	fix := mustClaim(t, s, "win", "claude")
+	if strings.Contains(strings.ToLower(fix.Prompt), "summarise what you changed") {
+		t.Fatalf("fix prompt still asks for a change summary:\n%s", fix.Prompt)
+	}
+	for _, want := range []string{"format the original task asks for", "Do not add a summary of your changes"} {
+		if !strings.Contains(fix.Prompt, want) {
+			t.Fatalf("fix prompt lacks %q:\n%s", want, fix.Prompt)
+		}
 	}
 }
