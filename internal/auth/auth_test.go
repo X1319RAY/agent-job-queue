@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"os"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -54,5 +56,32 @@ func TestNewToken(t *testing.T) {
 func TestExampleTokensFileParses(t *testing.T) {
 	if _, err := LoadFile("../../examples/tokens.example.json"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWriteNewToken(t *testing.T) {
+	dir := t.TempDir()
+	p := dir + "/w.token"
+	hash, err := WriteNewToken(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := strings.TrimSpace(string(b))
+	if !strings.HasPrefix(tok, "ajq_") || HashToken(tok) != hash {
+		t.Fatalf("file holds %q, hash %s", tok, hash)
+	}
+	if runtime.GOOS != "windows" {
+		st, _ := os.Stat(p)
+		if st.Mode().Perm() != 0o600 {
+			t.Fatalf("mode = %v, want 0600", st.Mode().Perm())
+		}
+	}
+	// Never overwrite an existing token file.
+	if _, err := WriteNewToken(p); err == nil {
+		t.Fatalf("existing token file was overwritten")
 	}
 }

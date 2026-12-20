@@ -35,10 +35,11 @@ Usage:
   ajq worker  --config FILE
   ajq job     submit -f FILE [--require-approval] | list [--state S] [--root ID]
               | get ID | events ID | approve ID | cancel ID
-  ajq token   new | hash      (hash reads the token from stdin)
+  ajq token   new [--out FILE] | hash   (hash reads the token from stdin)
   ajq version
 
-Environment: AJQ_DB, AJQ_LISTEN, AJQ_TOKENS_FILE (server); AJQ_URL, AJQ_TOKEN (job, worker).
+Environment: AJQ_DB, AJQ_LISTEN, AJQ_TOKENS_FILE (server); AJQ_URL, AJQ_TOKEN or AJQ_TOKEN_FILE (job);
+             AJQ_TOKEN (worker, overrides token_file).
 `
 
 func main() {
@@ -158,7 +159,16 @@ func cmdWorker(args []string, logger *slog.Logger) error {
 func apiClient() (*client.Client, error) {
 	tok := os.Getenv("AJQ_TOKEN")
 	if tok == "" {
-		return nil, fmt.Errorf("AJQ_TOKEN is not set")
+		if f := os.Getenv("AJQ_TOKEN_FILE"); f != "" {
+			b, err := os.ReadFile(f)
+			if err != nil {
+				return nil, fmt.Errorf("AJQ_TOKEN_FILE: %w", err)
+			}
+			tok = strings.TrimSpace(string(b))
+		}
+	}
+	if tok == "" {
+		return nil, fmt.Errorf("set AJQ_TOKEN or AJQ_TOKEN_FILE")
 	}
 	return client.New(envOr("AJQ_URL", "http://127.0.0.1:8080"), tok), nil
 }
@@ -247,6 +257,18 @@ func cmdToken(args []string) error {
 	}
 	switch args[0] {
 	case "new":
+		fs := flag.NewFlagSet("token new", flag.ExitOnError)
+		out := fs.String("out", "", "write the token to this file (0600, never overwritten) and print only its sha256")
+		fs.Parse(args[1:])
+		if *out != "" {
+			hash, err := auth.WriteNewToken(*out)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("sha256: %s\n", hash)
+			fmt.Fprintf(os.Stderr, "Token written to %s. Put only the sha256 into the tokens file.\n", *out)
+			return nil
+		}
 		tok, err := auth.NewToken()
 		if err != nil {
 			return err

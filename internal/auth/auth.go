@@ -126,3 +126,27 @@ func NewToken() (string, error) {
 	}
 	return "ajq_" + base64.RawURLEncoding.EncodeToString(b), nil
 }
+
+// WriteNewToken creates a new token, writes it to path (mode 0600, never
+// overwriting an existing file) and returns only its SHA-256 hash, so the
+// token value need not be shown to anyone, including an AI doing the setup.
+func WriteNewToken(path string) (string, error) {
+	tok, err := NewToken()
+	if err != nil {
+		return "", err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "", err
+	}
+	if _, err := f.WriteString(tok + "\n"); err != nil {
+		f.Close()
+		os.Remove(path)
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(path)
+		return "", err
+	}
+	return HashToken(tok), nil
+}

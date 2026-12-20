@@ -37,8 +37,11 @@
 5. 最後に、手順書の「動作確認」を実行し、結果と progress.next を報告する。
 
 守ること:
-- トークンを作らない、表示しない、ファイルに書かない。必要になったら、私に
-  `ajq token new` を実行してもらい、sha256 だけを受け取る(トークンの値は私が自分でファイルに置く)。
+- トークンの値を、画面・会話・ログに一度も出さない。
+  * ai_operator.may_handle_tokens が true なら、トークンを使うマシンの上で
+    `ajq token new --out <token_file>` を実行する(値はファイルにだけ書かれ、sha256 だけが表示される)。
+    sha256 をサーバーの tokens.json に書く。トークンファイルは別のマシンに運ばない(運ぶのは sha256 だけ)。
+  * false なら、私に `ajq token new --out <token_file>` を実行してもらい、sha256 だけを受け取る。
 - environment.yaml とトークンファイルを git にコミットしない。
 - ai_operator で false になっている操作(sudo、ファイアウォール・ACL、git push)は、
   実行するコマンドを示して、私の許可を得てから行う。

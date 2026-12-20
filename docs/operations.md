@@ -17,11 +17,15 @@ GOOS=windows GOARCH=amd64 go build -o ajq.exe ./cmd/ajq      # Windows ワーカ
 
 担当(人間、ワーカー、Muse)ごとに別のトークンを発行します。
 
+トークンは、それを使うマシンの上で作り、ファイルに直接書きます。値は表示されません。
+
 ```bash
-ajq token new
+ajq token new --out ~/.config/ajq/reed.token          # 人用。ajq job は AJQ_TOKEN_FILE で使う
+ajq.exe token new --out C:\ajq\win-worker.token       # ワーカー用(そのワーカーのマシンで)
 ```
 
-`token:` の値は、その担当にだけ渡します(ワーカーなら `token_file` に保存)。`sha256:` の値だけを、サーバーの `tokens.json` に書きます。
+表示された `sha256:` の値だけを、サーバーの `tokens.json` に書きます。sha256 は秘密ではないので、マシン間で運んでかまいません。トークンファイルそのものは運びません。
+`--out` を付けない `ajq token new` は、トークンの値を画面に表示します(手で配る場合用)。
 書式は `examples/tokens.example.json` を参照してください(スコープは [api.md](api.md#スコープ))。
 トークンファイルを変更したら、サーバーを再起動します。
 
@@ -98,7 +102,7 @@ schtasks /Create /TN "ajq-worker" /SC ONLOGON /RU %USERNAME% /RL LIMITED ^
 ## よく使う操作
 
 ```bash
-export AJQ_URL=http://100.x.y.z:8080 AJQ_TOKEN=<人間用のトークン>
+export AJQ_URL=http://100.x.y.z:8080 AJQ_TOKEN_FILE=~/.config/ajq/reed.token
 ajq job submit -f job.json                 # 登録
 ajq job submit -f job.json --require-approval
 ajq job list --state awaiting_approval

@@ -17,11 +17,14 @@ go build -o ajq ./cmd/ajq        # Windows では ajq.exe
 確認: すべて存在し、このユーザーが書き込める。
 
 ## M3. トークン
-1. 人が、人用と worker 用に `ajq token new` を2回実行する。
-2. worker のトークンは人が `<token_file>` に保存する(本人だけが読めるようにする)。
-3. AI が sha256 から tokens.json を作る(人: `jobs:read, jobs:create, jobs:approve, jobs:cancel`、worker: `worker`)。
+`ai_operator.may_handle_tokens` が true なら AI、false なら人が実行します。トークンの値は表示されません。
+```bash
+ajq token new --out ~/.config/ajq/<client name>.token   # 人用。ajq job は AJQ_TOKEN_FILE で使う
+ajq token new --out <token_file>                        # worker 用
+```
+表示された2つの sha256 から、AI が tokens.json を作ります(人: `jobs:read, jobs:create, jobs:approve, jobs:cancel`、worker: `worker`)。
 
-確認: tokens.json にトークンの値そのものが無い。
+確認: tokens.json にトークンの値そのものが無い。2つのトークンファイルが本人だけ読める(Linux / macOS は 0600)。
 
 ## M4. server を起動する
 ```bash
@@ -38,5 +41,5 @@ AI が environment.yaml から worker.json を作ります(`server_url: http://1
 確認: `worker started` が出る。
 
 ## 動作確認
-setup/topology-linux-server-windows-worker.md の V1・V2 と同じです(`AJQ_URL=http://127.0.0.1:<port>`)。
+setup/topology-linux-server-windows-worker.md の V1・V2 と同じです(`AJQ_URL=http://127.0.0.1:<port>`、`AJQ_TOKEN_FILE=~/.config/ajq/<client name>.token`)。
 CLI が1種類しか無い場合、別ベンダーのレビュー(V2)はできません。`auto_review: false` で V1 だけ行います。

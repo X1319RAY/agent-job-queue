@@ -106,7 +106,9 @@ policy:
 # ---------------------------------------------------------------------------
 ai_operator:
   # Q16. AI が確認なしで行ってよい操作は?(既定はすべて「確認してから」)
-  #   いずれの場合も、AI はトークンを作らず、表示もしない。トークンは人が `ajq token new` で作る。
+  may_handle_tokens: false        # true: AI が `ajq token new --out <file>` でトークンを作ってファイルに書き、
+                                  #       sha256 を tokens.json に書く。false: 人が作る。
+                                  #       どちらの場合も、トークンの値は画面・会話・ログに出さない。
   may_run_sudo: false             # sudo、apt、サービスの登録などのシステム変更
   may_edit_firewall_or_acl: false # ファイアウォール、Tailscale ACL
   may_git_push: false

@@ -57,15 +57,16 @@
 
 ```bash
 go build -o ajq ./cmd/ajq
-./ajq token new                      # 表示されたトークンを控え、sha256 を tokens.json に書く
-cp examples/tokens.example.json tokens.json   # sha256 を書き換える
+mkdir -p ~/.config/ajq
+./ajq token new --out ~/.config/ajq/me.token   # 表示される sha256 を tokens.json に書く
+cp examples/tokens.example.json tokens.json    # sha256 を書き換える
 ./ajq server --db ajq.db --tokens tokens.json  # 既定は 127.0.0.1:8080
 ```
 
 別の端末から:
 
 ```bash
-export AJQ_URL=http://127.0.0.1:8080 AJQ_TOKEN=<控えたトークン>
+export AJQ_URL=http://127.0.0.1:8080 AJQ_TOKEN_FILE=~/.config/ajq/me.token
 ./ajq job submit -f examples/job.example.json
 ./ajq job list
 ```

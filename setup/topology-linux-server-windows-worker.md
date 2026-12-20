@@ -30,10 +30,18 @@ sudo install -d -m 0750 -o root -g <server.service_user> /etc/ajq
 確認: `id <server.service_user>`
 
 ### S3. トークンファイル
-1. 人が、clients と workers の各 name について `ajq token new` を実行する。
-   `token:` の値はその担当にだけ渡し(worker なら W4 で使う)、`sha256:` の値を AI に伝える。
-2. AI が、name・sha256・scopes から tokens.json を作る(worker は `["worker"]`、clients は environment.yaml の scopes)。
-3. 配置する(sudo: 要許可)。
+トークンは、それを使うマシンの上で作ります。トークンの値はファイルにだけ書かれ、マシンの外に出しません。
+運ぶのは sha256 だけです(秘密ではありません)。作るのは、`ai_operator.may_handle_tokens` が true なら AI、false なら人です。
+
+1. 人(clients)のトークンを、人が `ajq job` を使うマシンで作る。
+   ```bash
+   ajq token new --out ~/.config/ajq/<client name>.token   # sha256 だけが表示される
+   ```
+   以後、`ajq job` は `AJQ_TOKEN_FILE=~/.config/ajq/<client name>.token` で使う。
+2. worker のトークンは、W4 で worker のマシンの上で作り、sha256 だけをここに持ってくる。
+3. AI が、name・sha256・scopes から tokens.json を作る(worker は `["worker"]`、clients は environment.yaml の scopes)。
+   worker の sha256 が後から届いたら、追記してサーバーを再起動する。
+4. 配置する(sudo: 要許可)。
 ```bash
 sudo install -m 0640 -o root -g <server.service_user> tokens.json <server.tokens_file>
 ```
@@ -98,11 +106,13 @@ Windows に Go がある場合は、その場で `go build -o ajq.exe ./cmd/ajq`
 New-Item -ItemType Directory -Force <data_dir>, <artifacts_dir>
 foreach ($d in <allowed_workdirs>) { New-Item -ItemType Directory -Force $d }
 ```
-トークンファイルは**人が**作ります(S3 で控えた worker のトークンを、`<token_file>` に1行で保存)。その後、本人だけが読めるようにします。
+トークンは、この Windows の上で作ります(`may_handle_tokens` が true なら AI、false なら人)。
 ```powershell
+<install_dir>\ajq.exe token new --out <token_file>     # sha256 だけが表示される
 icacls <token_file> /inheritance:r /grant:r "$($env:USERNAME):R"
 ```
-確認: `icacls <token_file>` に本人以外が出ない。
+表示された sha256 を、サーバー側の S3 の手順で tokens.json に加え、サーバーを再起動します(sha256 は秘密ではないので、チャットなどで運んでかまいません)。
+確認: `icacls <token_file>` に本人以外が出ない。サーバーの再起動後、W6 で claim できる。
 
 ### W5. worker.json を作る
 AI が environment.yaml の値から `<config_file>` を作ります(書式は examples/worker.example.json)。
@@ -129,7 +139,7 @@ schtasks /Create /TN "ajq-worker" /SC ONLOGON /RU <run_as_user> /RL LIMITED ^
 
 ## 動作確認(V1〜V2)
 
-サーバー側で、人のトークンを使って行います(`export AJQ_URL=http://<server.tailscale_ip>:<port> AJQ_TOKEN=<人のトークン>`)。
+サーバー側で、人のトークンを使って行います(`export AJQ_URL=http://<server.tailscale_ip>:<port> AJQ_TOKEN_FILE=~/.config/ajq/<client name>.token`)。
 作業ディレクトリに `notes.txt` を置いておきます。
 
 ### V1. 1件を実行する(レビューなし)
