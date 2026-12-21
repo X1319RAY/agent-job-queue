@@ -131,6 +131,7 @@ agent-job-queue/
 | Windows 向けの確認 | `GOOS=windows go vet ./...` |
 | ビルド | `go build -o ajq ./cmd/ajq` |
 | サーバーを作り直して再起動 | `scripts/redeploy-server.sh`(systemd ユーザーサービス。[docs/operations.md](docs/operations.md)) |
+| Windows のワーカーを更新 | `scripts/update-worker.ps1 -Dir <インストール先>`(Git Bash は `update-worker.sh --dir`。[docs/operations.md](docs/operations.md#ワーカーwindows)) |
 | リリース | `scripts/build-release.sh v0.1.0` の後に `gh release create`([docs/operations.md](docs/operations.md)) |
 
 Go 1.26 以上が必要です(`go.mod` の `toolchain` 行の版が自動で使われます)。

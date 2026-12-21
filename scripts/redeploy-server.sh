@@ -1,21 +1,25 @@
 #!/bin/sh
-# Build ajq from this checkout, replace the binary the systemd user service
-# runs, restart the service, and check /healthz.
+# Build ajq from this checkout, replace the binary the server's systemd user
+# service runs, restart it, and check /healthz.
 # Usage: scripts/redeploy-server.sh
 #
-# The binary path and listen address are read from ajq-server.service itself
-# (ExecStart and AJQ_LISTEN), so overrides in ajq-server.service.d/ are honoured.
+# Nothing about your machine is built in. The binary path and listen address
+# are read from the unit itself (ExecStart and AJQ_LISTEN, drop-ins included);
+# the unit names come from these environment variables:
+#   AJQ_SERVER_UNIT  server unit (default ajq-server.service)
+#   AJQ_WORKER_UNIT  a worker on this machine that runs the same binary
+#                    (default ajq-worker.service; skipped if it is not running)
+#   AJQ_WORKER_WAIT  seconds to wait for that worker's running job (default 1800)
+#
 # The previous binary is kept as <binary>.old; if the new one fails its health
 # check, it is put back and the service restarted again.
 # Running jobs are not lost: their state is in SQLite, and workers retry while
-# the server is down for the few seconds of the restart.
-# If the Linux worker runs as ajq-worker.service from the same binary, it is
-# restarted too, once it has no job running (wait limit: AJQ_WORKER_WAIT
-# seconds, default 1800). Windows workers are updated with
-# scripts/update-worker.ps1 on that machine.
+# the server is down for the few seconds of the restart. The worker is
+# restarted only once it has no job running. Windows workers are updated on
+# their own machine with scripts/update-worker.ps1 (or update-worker.sh).
 set -eu
 
-unit=ajq-server.service
+unit=${AJQ_SERVER_UNIT:-ajq-server.service}
 cd "$(dirname "$0")/.."
 
 bin=$(systemctl --user show -p ExecStart --value "$unit" | sed -n 's/^{ path=\([^ ;]*\).*/\1/p')
