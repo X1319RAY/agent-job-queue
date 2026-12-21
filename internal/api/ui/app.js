@@ -265,7 +265,11 @@ function renderModels(models) {
   }
   const status = el("p", { role: "status" });
   form.replaceChildren(fields, status);
-  if (!editable) return;
+  if (!editable) {
+    form.onsubmit = null;
+    status.textContent = "編集には models:write 権限が必要です（現在のトークンにはありません）";
+    return;
+  }
   const save = el("button", { type: "submit", class: "btn filled" }, "対応表を保存");
   form.append(save);
   form.onsubmit = async (event) => {
@@ -472,6 +476,7 @@ async function refresh() {
       $("whoami").textContent = view.me.name;
       $("whoami").hidden = false;
       $("new-job").hidden = !canSubmit();
+      $("approval-note").hidden = can("jobs:create");
     }
     const q = new URLSearchParams({ limit: "200" });
     if (view.state) q.set("state", view.state);

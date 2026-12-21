@@ -95,6 +95,7 @@
       <label class="field wide">プロンプト <textarea name="prompt" rows="10" required></textarea></label>
       <label class="check wide"><input name="auto_review" type="checkbox"> 自動レビュー(別ベンダーの CLI がレビューし、必要なら修正させる)</label>
       <label class="check wide"><input name="require_approval" type="checkbox"> 承認待ちで登録する(承認するまで動きません)</label>
+      <p class="note wide" id="approval-note" hidden>承認待ちを解除するには jobs:create 権限が必要です（現在のトークンにはありません）</p>
     </div>
     <details>
       <summary>詳細設定</summary>

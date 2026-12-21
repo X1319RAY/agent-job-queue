@@ -69,3 +69,37 @@ test("tier and direct model inputs share agent suggestions and allow custom name
     for (const tier of ["light", "standard", "deep"]) assert.equal(inputs[agent + "/" + tier].list, model.list);
   }
 });
+
+test("model form explains read-only access only without models:write", () => {
+  const form = {
+    replaceChildren(...nodes) { this.nodes = nodes; },
+    append(node) { this.nodes.push(node); },
+  };
+  const document = { addEventListener() {}, getElementById: () => form };
+  const context = vm.createContext({ document });
+  vm.runInContext(read("app.js").toString(), context);
+  context.el = (tag, attrs, ...children) => ({ tag, attrs, children, append(node) { children.push(node); } });
+  for (const editable of [false, true, false]) {
+    context.can = scope => editable && scope === "models:write";
+    context.renderModels({});
+    assert.equal(JSON.stringify(form.nodes).includes("編集には models:write 権限が必要です（現在のトークンにはありません）"), !editable);
+    assert.equal(form.nodes.some(node => node.tag === "button"), editable);
+    for (const label of form.nodes[0].children) assert.equal(label.children[1].attrs.readonly, !editable);
+  }
+});
+
+test("propose-only users see why approval is mandatory", async () => {
+  assert.match(read("index.html").toString(), /id="approval-note" hidden>承認待ちを解除するには jobs:create 権限が必要です/);
+  const note = {};
+  const document = { scrollingElement: {}, addEventListener() {}, getElementById: id => id === "approval-note" ? note : {} };
+  const context = vm.createContext({ document, URLSearchParams });
+  vm.runInContext(read("app.js").toString(), context);
+  vm.runInContext("renderWorkers = renderWorkerFilter = renderAgents = renderPending = renderJobs = setStatus = scheduleTimer = () => {}", context);
+  context.handleError = err => { throw err; };
+  for (const scope of ["jobs:propose", "jobs:create"]) {
+    vm.runInContext("view.me = null", context);
+    context.api = async path => path === "/whoami" ? { scopes: [scope] } : {};
+    await context.refresh();
+    assert.equal(note.hidden, scope === "jobs:create");
+  }
+});
