@@ -255,6 +255,7 @@ func (s *server) cancel(w http.ResponseWriter, r *http.Request, p auth.Principal
 
 // whoami tells the browser UI which actions to offer. The server still checks
 // the scope of every request, so this only hides buttons that would fail.
+// colors are the badge colours set in the tokens file.
 func (s *server) whoami(w http.ResponseWriter, _ *http.Request, p auth.Principal) {
 	scopes := make([]string, 0, len(p.Scopes))
 	for sc, ok := range p.Scopes {
@@ -263,7 +264,7 @@ func (s *server) whoami(w http.ResponseWriter, _ *http.Request, p auth.Principal
 		}
 	}
 	sort.Strings(scopes)
-	writeJSON(w, http.StatusOK, map[string]any{"name": p.Name, "scopes": scopes})
+	writeJSON(w, http.StatusOK, map[string]any{"name": p.Name, "scopes": scopes, "colors": s.tokens.Colors()})
 }
 
 // workers lists the workers a job can be aimed at (target_worker), with the

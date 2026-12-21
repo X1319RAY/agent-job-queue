@@ -164,3 +164,29 @@ func TestWithdrawnSettings(t *testing.T) {
 		t.Fatalf("Route = %q, %v", got, err)
 	}
 }
+
+// Badge colours can be set per name (requester, agent or worker token) in the
+// tokens file's "colors"; anything unset keeps the UI's automatic colour.
+func TestColors(t *testing.T) {
+	tok := `"tokens":[{"name":"r","sha256":"` + HashToken("a") + `","scopes":["jobs:read"]}]`
+	ts, err := Parse([]byte(`{` + tok + `,"colors":{"r":"#3F6FD8","claude":" #d4702a "}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"r": "#3f6fd8", "claude": "#d4702a"}
+	if got := ts.Colors(); !reflect.DeepEqual(got, want) {
+		t.Errorf("Colors = %v, want %v", got, want)
+	}
+	plain, err := Parse([]byte(`{` + tok + `}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := plain.Colors(); len(got) != 0 {
+		t.Errorf("no colors: %v", got)
+	}
+	for _, bad := range []string{`{"r":"red"}`, `{"r":"#12345"}`, `{"r":"#1234567"}`, `{"r":"#12345g"}`, `{"":"#123456"}`, `{"r":"url(x)"}`} {
+		if _, err := Parse([]byte(`{` + tok + `,"colors":` + bad + `}`)); err == nil {
+			t.Errorf("colors %s accepted", bad)
+		}
+	}
+}

@@ -26,5 +26,9 @@
         "jobs:propose"
       ]
     }
-  ]
+  ],
+  "colors": {
+    "muse": "#8e44ad",
+    "win-worker": "#0369a1"
+  }
 }

@@ -52,7 +52,10 @@ type Worker struct {
 	DisplayName string `json:"display_name"`
 }
 
-type TokenStore struct{ entries []entry }
+type TokenStore struct {
+	entries []entry
+	colors  map[string]string
+}
 
 type fileFormat struct {
 	Tokens []struct {
@@ -61,7 +64,12 @@ type fileFormat struct {
 		SHA256      string   `json:"sha256"`
 		Scopes      []string `json:"scopes"`
 	} `json:"tokens"`
+	// Colors sets badge colours by name (a requester or worker token, or an
+	// agent such as claude). The UI picks a colour for any name not here.
+	Colors map[string]string `json:"colors"`
 }
+
+var colorRE = regexp.MustCompile(`^#[0-9a-f]{6}$`)
 
 func LoadFile(path string) (*TokenStore, error) {
 	b, err := os.ReadFile(path)
@@ -107,6 +115,14 @@ func Parse(b []byte) (*TokenStore, error) {
 			return nil, fmt.Errorf("tokens file: %s: display_name must be one line of at most 32 characters", t.Name)
 		}
 		ts.entries = append(ts.entries, entry{principal: p, displayName: strings.TrimSpace(t.DisplayName), hash: h})
+	}
+	ts.colors = map[string]string{}
+	for name, c := range f.Colors {
+		c = strings.ToLower(strings.TrimSpace(c))
+		if strings.TrimSpace(name) == "" || !colorRE.MatchString(c) {
+			return nil, fmt.Errorf("tokens file: colors: %q: %q must be #rrggbb", name, c)
+		}
+		ts.colors[strings.TrimSpace(name)] = c
 	}
 	return ts, nil
 }
@@ -219,4 +235,13 @@ func (ts *TokenStore) Route(target string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("target_worker is required when several workers are registered: %s", strings.Join(names, ", "))
+}
+
+// Colors returns the badge colours set in the tokens file (name -> #rrggbb).
+func (ts *TokenStore) Colors() map[string]string {
+	out := make(map[string]string, len(ts.colors))
+	for k, v := range ts.colors {
+		out[k] = v
+	}
+	return out
 }

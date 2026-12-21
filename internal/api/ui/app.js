@@ -231,13 +231,20 @@ function envTag(j) {
 
 // --- who asks whom: a coloured icon for the requester and for the agent ---
 
-// Fixed colours for the names seen every day; any other name gets one from
-// the palette by a hash, so it keeps the same colour on every screen.
-const KNOWN_COLORS = { reed: "#3f6fd8", muse: "#8e44ad", system: "#6b6b75", claude: "#d4702a", codex: "#178a73" };
+// A colour set in the tokens file ("colors", sent by /whoami) wins. Then the
+// built-in agents and ajq itself; any other name gets one from the palette by
+// a hash, so it keeps the same colour on every screen.
+const KNOWN_COLORS = { system: "#6b6b75", claude: "#d4702a", codex: "#178a73" };
+
+function setColor(name) {
+  const c = view.me && view.me.colors;
+  return c && Object.hasOwn(c, name) ? c[name] : "";
+}
 const PALETTE = ["#c2417a", "#5b6ee1", "#2f8f9e", "#9a7b16", "#7a52c7", "#3d8b3d", "#c4542d", "#4f6b8a"];
 
 function colorFor(name) {
-  if (KNOWN_COLORS[name]) return KNOWN_COLORS[name];
+  if (setColor(name)) return setColor(name);
+  if (Object.hasOwn(KNOWN_COLORS, name)) return KNOWN_COLORS[name];
   let h = 0;
   for (const ch of name || "") h = (h * 31 + ch.codePointAt(0)) >>> 0;
   return PALETTE[h % PALETTE.length];
@@ -256,6 +263,7 @@ function initials(name, isAgent) {
 const MACHINE_PALETTE = ["#0f766e", "#7c5a12", "#a21caf", "#4338ca", "#be123c", "#15803d", "#c2410c", "#0369a1"];
 
 function machineColor(name) {
+  if (setColor(name)) return setColor(name);
   let h = 0;
   for (const ch of name || "") h = (h * 31 + ch.codePointAt(0)) >>> 0;
   return MACHINE_PALETTE[h % MACHINE_PALETTE.length];

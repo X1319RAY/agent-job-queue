@@ -98,6 +98,10 @@ func TestWhoAmIReturnsNameAndScopes(t *testing.T) {
 		t.Errorf("scopes = %s, want %s (sorted)", got, want)
 	}
 
+	if _, ok := body["colors"]; !ok {
+		t.Errorf("whoami has no colors: %v", body)
+	}
+
 	if code, _ := call(t, srv, "", "GET", "/whoami", nil); code != 401 {
 		t.Errorf("GET /whoami without token = %d, want 401", code)
 	}

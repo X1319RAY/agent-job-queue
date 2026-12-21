@@ -15,6 +15,7 @@
 
 トークンファイルには、名前・SHA-256 ハッシュ・スコープ(ワーカーには表示名も)だけを書く(`examples/tokens.example.json`)。
 知らないスコープ(以前の `admin` など)があると、サーバーは起動しない。
+一番上に `colors`(画面のバッジの色。名前 → `#rrggbb`)を書ける。
 ワーカーの `lease_owner` はトークンの名前になる。ワーカーごとに別のトークンを発行する。
 
 ## エラー
@@ -146,7 +147,8 @@ worker スコープを持つトークンの一覧(名前順)。`display_name` �
 `{"agents": [{"agent","paused_until","reason","consecutive_limits","updated_at"}]}`
 
 ### `GET /whoami`
-`{"name": "reed", "scopes": ["jobs:approve", "jobs:cancel", "jobs:create", "jobs:read"]}`(スコープは名前順)。
+`{"name": "reed", "scopes": ["jobs:approve", "jobs:cancel", "jobs:create", "jobs:read"], "colors": {"reed": "#3f6fd8"}}`(スコープは名前順)。
+`colors` は tokens.json の `colors`(バッジの色。名前 → `#rrggbb`。無ければ `{}`)。
 ブラウザ画面が、出すボタンを決めるために使う。権限の判定は、各操作のときにサーバーが行う。
 
 ## Job の表現
