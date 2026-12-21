@@ -64,6 +64,7 @@ var (
 type Job struct {
 	ID                string          `json:"id"`
 	IdempotencyKey    string          `json:"idempotency_key"`
+	Title             string          `json:"title,omitempty"`
 	ParentID          string          `json:"parent_id,omitempty"`
 	RootID            string          `json:"root_id,omitempty"`
 	Kind              string          `json:"kind"`
@@ -100,6 +101,7 @@ type Job struct {
 // NewJob is the input for CreateJob.
 type NewJob struct {
 	IdempotencyKey    string          `json:"idempotency_key"`
+	Title             string          `json:"title,omitempty"`
 	Kind              string          `json:"kind"`
 	Agent             string          `json:"agent"`
 	ReviewAgent       string          `json:"review_agent,omitempty"`

@@ -83,6 +83,8 @@ ajq worker ── adapter ── claude / codex(子プロセス)
 3. fix: 作成担当、`mode=resume`、最新の produce / fix の `agent_session_id` を再開する。セッションIDが無ければ、元の依頼を添えた `mode=new` にする。指示文は「指摘に対応し、元の依頼が求める形式で、完成した結果だけを答える(依頼に無ければ変更点の要約は付けない)」。レビューは fix の回答を元の依頼と照らすため。成功したら次の round の review を作る。
 4. ワークフローの子ジョブが `dead` か `cancelled` になったら escalated。
 
+review と fix のジョブは、ルートの `title`(一覧に出る1行の説明。任意)を引き継ぐ。
+
 ## ワーカー
 
 1 回の試行の流れ(`internal/worker/worker.go`):

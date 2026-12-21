@@ -5,9 +5,20 @@
 
 const TOKEN_KEY = "ajq.token";
 const $ = (id) => document.getElementById(id);
-const view = { state: "", root: "", search: "", selected: "", timer: null, busy: false, me: null, jobs: [], agents: [], pending: 0 };
+const view = { state: "", root: "", search: "", selected: "", timer: null, busy: false, me: null,
+  jobs: [], byId: new Map(), agents: [], pending: 0 };
 const TERMINAL = new Set(["succeeded", "dead", "cancelled"]);
 const KNOWN_AGENTS = ["claude", "codex"];
+const STATE = {
+  awaiting_approval: { label: "承認待ち", icon: "!" },
+  queued: { label: "実行待ち", icon: "…" },
+  running: { label: "実行中", icon: "▶" },
+  succeeded: { label: "成功", icon: "✓" },
+  dead: { label: "失敗", icon: "✕" },
+  cancelled: { label: "取り消し", icon: "–" },
+};
+const KIND = { produce: "作業", review: "レビュー", fix: "修正" };
+const REVIEW = { pending: "レビュー中", changes_requested: "修正依頼", approved: "レビュー OK", escalated: "要判断" };
 
 function el(tag, attrs, ...children) {
   const e = document.createElement(tag);
@@ -56,12 +67,23 @@ async function api(path, method, body) {
 
 // --- formatting ------------------------------------------------------------
 
+const pad = (n) => String(n).padStart(2, "0");
+
 function fmtTime(s) {
   if (!s) return "";
   const d = new Date(s);
   if (isNaN(d)) return s;
-  const pad = (n) => String(n).padStart(2, "0");
   return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function fmtAgo(s) {
+  const d = new Date(s);
+  if (!s || isNaN(d)) return "";
+  const m = Math.floor((Date.now() - d) / 60000);
+  if (m < 1) return "たった今";
+  if (m < 60) return `${m}分前`;
+  if (m < 24 * 60) return `${Math.floor(m / 60)}時間前`;
+  return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 function fmtDur(ms) {
@@ -69,8 +91,8 @@ function fmtDur(ms) {
   const s = Math.round(ms / 1000);
   if (s < 60) return `${s}秒`;
   const m = Math.floor(s / 60);
-  if (m < 60) return `${m}分${String(s % 60).padStart(2, "0")}秒`;
-  return `${Math.floor(m / 60)}時間${String(m % 60).padStart(2, "0")}分`;
+  if (m < 60) return `${m}分${pad(s % 60)}秒`;
+  return `${Math.floor(m / 60)}時間${pad(m % 60)}分`;
 }
 
 // How long the job ran, or has been running so far.
@@ -81,12 +103,74 @@ function duration(j) {
 }
 
 // IDs start with a timestamp, so the tail is what tells them apart.
-function shortID(id) { return id.length > 8 ? "…" + id.slice(-8) : id; }
+function shortID(id) { return id && id.length > 8 ? "…" + id.slice(-8) : id || ""; }
 
 function firstLine(s) { return (s || "").trim().split(/\r?\n/, 1)[0]; }
 
-function badge(value, prefix) {
-  return value ? el("span", { class: `badge ${prefix}-${value}` }, value) : "";
+// The last part of the working directory usually names the project.
+function project(workdir) { return (workdir || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop(); }
+
+// guessTitle makes a one-line title from a prompt for jobs submitted without
+// one: a leading 【…】 label, or the first sentence without asides in
+// parentheses, plus the second sentence when the first says too little.
+function guessTitle(prompt) {
+  const text = (prompt || "").trim();
+  const label = text.match(/^【([^】]{1,80})】/);
+  if (label) return label[1];
+  const line = firstLine(text).replace(/^#+\s*/, "").replace(/（[^）]*）|\([^)]*\)/g, "").trim();
+  const sentences = line.split(/(?<=[。．！？])|(?<=[.!?])\s+/).map((x) => x.trim()).filter(Boolean);
+  let t = sentences[0] || "";
+  if (t.length < 24 && sentences[1]) t = t.replace(/[。．.]$/, "") + " — " + sentences[1].replace(/^あなたの役割は/, "");
+  t = t.replace(/[。．]$/, "");
+  return t.length > 90 ? t.slice(0, 89) + "…" : t;
+}
+
+// jobTitle says what a job is for: its own title, the title of the workflow
+// it belongs to, or a guess from the prompt.
+function jobTitle(j) {
+  if (j.title) return j.title;
+  if (j.kind !== "produce") {
+    const root = view.byId.get(j.root_id);
+    if (root) return jobTitle(root);
+    const m = (j.prompt || "").match(/## Original task\n([\s\S]*?)(?:\n## |$)/);
+    if (m) return guessTitle(m[1]);
+    return `ジョブ ${shortID(j.root_id)} の${KIND[j.kind] || j.kind}`;
+  }
+  return guessTitle(j.prompt) || "(本文なし)";
+}
+
+function kindLabel(j) {
+  if (j.kind === "produce") return "";
+  return `${KIND[j.kind] || j.kind}${j.review_round ? " " + j.review_round + "回目" : ""}`;
+}
+
+function statePill(state) {
+  const s = STATE[state] || { label: state };
+  return el("span", { class: `pill st-${state}` }, s.label);
+}
+
+function reviewPill(status) {
+  return status ? el("span", { class: `pill rv-${status}` }, REVIEW[status] || status) : "";
+}
+
+function permTag(p) {
+  return p === "workspace_write" ? el("span", { class: "tag write", title: "workspace_write" }, "書き込みあり")
+    : el("span", { class: "tag read", title: "read_only" }, "読むだけ");
+}
+
+function avatar(state) {
+  const s = STATE[state] || { icon: "?", label: state };
+  return el("span", { class: `avatar st-${state}`, title: s.label, "aria-label": s.label }, s.icon);
+}
+
+let snackTimer = null;
+function toast(text, isError) {
+  const s = $("snackbar");
+  s.textContent = text;
+  s.classList.toggle("error", !!isError);
+  s.hidden = false;
+  clearTimeout(snackTimer);
+  snackTimer = setTimeout(() => { s.hidden = true; }, isError ? 6000 : 3000);
 }
 
 function setStatus(text, isError) {
@@ -109,14 +193,14 @@ async function copyText(text) {
       ta.remove();
       if (!ok) throw new Error("copy refused");
     }
-    setStatus("コピーしました");
+    toast("コピーしました");
   } catch (_) {
-    setStatus("コピーできませんでした", true);
+    toast("コピーできませんでした", true);
   }
 }
 
 function copyButton(text, label) {
-  return el("button", { type: "button", class: "small", title: "クリップボードにコピー", onclick: () => copyText(text) }, label || "コピー");
+  return el("button", { type: "button", class: "icon-btn", title: "クリップボードにコピー", onclick: () => copyText(text) }, label || "コピー");
 }
 
 // --- login -----------------------------------------------------------------
@@ -125,7 +209,7 @@ function showLogin(message) {
   stopTimer();
   $("app").hidden = true;
   $("logout").hidden = true;
-  $("whoami").textContent = "";
+  $("whoami").hidden = true;
   $("login").hidden = false;
   $("login-error").textContent = message || "";
   document.title = "ajq キュー";
@@ -140,6 +224,7 @@ function showApp() {
   $("login").hidden = true;
   $("app").hidden = false;
   $("logout").hidden = false;
+  renderFilters();
   refresh();
 }
 
@@ -161,6 +246,7 @@ async function refresh() {
     if (!view.me) {
       view.me = await api("/whoami");
       $("whoami").textContent = view.me.name;
+      $("whoami").hidden = false;
       $("new-job").hidden = !canSubmit();
     }
     const q = new URLSearchParams({ limit: "200" });
@@ -169,12 +255,13 @@ async function refresh() {
     const [jobs, agents, pending] = await Promise.all([
       api("/jobs?" + q), api("/agents"), api("/jobs?state=awaiting_approval&limit=1000")]);
     view.jobs = jobs.jobs || [];
+    view.byId = new Map(view.jobs.map((j) => [j.id, j]));
     view.agents = agents.agents || [];
     renderAgents(view.agents);
     renderPending((pending.jobs || []).length);
     renderJobs();
     if (view.selected) await renderDetail(view.selected);
-    setStatus("最終更新 " + fmtTime(new Date().toISOString()));
+    setStatus("最終更新 " + fmtTime(new Date().toISOString()).slice(6));
   } catch (err) {
     handleError(err);
   } finally {
@@ -198,49 +285,88 @@ function renderAgents(agents) {
 // can be seen from another tab.
 function renderPending(n) {
   view.pending = n;
-  const b = $("pending");
-  b.textContent = `承認待ち ${n}`;
-  b.classList.toggle("attention", n > 0);
-  b.setAttribute("aria-pressed", view.state === "awaiting_approval" ? "true" : "false");
+  $("pending").querySelector(".count").textContent = n;
+  $("pending").classList.toggle("attention", n > 0);
   document.title = (n > 0 ? `(${n}) ` : "") + "ajq キュー";
+}
+
+function renderFilters() {
+  for (const c of $("filters").querySelectorAll(".chip")) {
+    const on = c.dataset.state === view.state;
+    c.classList.toggle("active", on);
+    c.setAttribute("aria-pressed", on ? "true" : "false");
+  }
 }
 
 function matches(j, words) {
   if (!words.length) return true;
-  const hay = [j.id, j.prompt, j.idempotency_key, j.workdir, j.created_by, j.agent, j.kind, j.lease_owner].join("\n").toLowerCase();
+  const hay = [jobTitle(j), j.id, j.prompt, j.idempotency_key, j.workdir, j.created_by, j.agent, j.kind, j.lease_owner]
+    .join("\n").toLowerCase();
   return words.every((w) => hay.includes(w));
+}
+
+// Review and fix jobs are listed right under the job they belong to, oldest
+// first, so a workflow reads top to bottom.
+function ordered(jobs) {
+  const shown = new Set(jobs.map((j) => j.id));
+  const children = new Map();
+  for (const j of jobs) {
+    if (j.root_id && shown.has(j.root_id)) {
+      if (!children.has(j.root_id)) children.set(j.root_id, []);
+      children.get(j.root_id).push(j);
+    }
+  }
+  const out = [];
+  for (const j of jobs) {
+    if (j.root_id && shown.has(j.root_id)) continue;
+    out.push([j, false]);
+    for (const c of (children.get(j.id) || []).reverse()) out.push([c, true]);
+  }
+  return out;
 }
 
 function visibleJobs() {
   const words = view.search.toLowerCase().split(/\s+/).filter(Boolean);
-  return view.jobs.filter((j) => matches(j, words));
+  return ordered(view.jobs.filter((j) => matches(j, words)));
+}
+
+function jobRow(j, child) {
+  const kind = kindLabel(j);
+  const meta = el("div", { class: "meta" },
+    statePill(j.state),
+    reviewPill(j.kind === "produce" ? j.review_status : ""),
+    el("span", { class: "tag", title: "担当" }, j.agent),
+    permTag(j.permission),
+    el("span", { class: "tag mono", title: "作業ディレクトリ: " + j.workdir }, project(j.workdir)),
+    j.mode === "resume" && j.kind === "produce" ? el("span", { class: "tag" }, "続き") : "",
+    j.attempt > 1 || j.state === "dead" ? el("span", { class: "tag" }, `試行 ${j.attempt}/${j.max_attempts}`) : "",
+    j.created_by !== "system" ? el("span", {}, `${j.created_by} から`) : "");
+  const side = el("div", { class: "side" },
+    el("span", { title: "作成 " + fmtTime(j.created_at) }, fmtAgo(j.created_at)),
+    duration(j) ? el("span", {}, "所要 " + duration(j)) : "",
+    j.lease_owner ? el("span", { title: "ワーカー" }, j.lease_owner) : "");
+  if (j.state === "awaiting_approval" && can("jobs:approve")) {
+    side.append(el("button", { type: "button", class: "btn approve small",
+      onclick: (e) => { e.stopPropagation(); act(j, "approve"); } }, "承認"));
+  }
+  const li = el("li", { class: "job" + (child ? " child" : "") + (j.id === view.selected ? " selected" : ""),
+    tabindex: "0", "data-id": j.id, title: (j.prompt || "").slice(0, 400) },
+    avatar(j.state),
+    el("div", { class: "job-main" },
+      el("div", { class: "title" }, kind ? el("span", { class: "kind" }, kind + " ·") : "", jobTitle(j)),
+      meta),
+    side);
+  li.addEventListener("click", () => select(j.id));
+  li.addEventListener("keydown", (e) => { if (e.key === "Enter") select(j.id); });
+  return li;
 }
 
 function renderJobs() {
-  const body = $("jobs");
-  body.replaceChildren();
-  const jobs = visibleJobs();
-  $("empty").hidden = jobs.length > 0;
+  const list = $("jobs");
+  const rows = visibleJobs();
+  list.replaceChildren(...rows.map(([j, child]) => jobRow(j, child)));
+  $("empty").hidden = rows.length > 0;
   $("empty").textContent = view.jobs.length ? "検索に一致するジョブはありません。" : "ジョブはありません。";
-  for (const j of jobs) {
-    const cls = [j.id === view.selected ? "selected" : "", j.state === "awaiting_approval" ? "needs-approval" : ""].join(" ").trim();
-    const summary = firstLine(j.prompt);
-    const tr = el("tr", { class: cls, tabindex: "0", "data-id": j.id },
-      el("td", {}, fmtTime(j.created_at)),
-      el("td", { class: "mono", title: j.id }, shortID(j.id)),
-      el("td", {}, j.kind, j.review_round ? ` #${j.review_round}` : ""),
-      el("td", {}, j.agent),
-      el("td", {}, badge(j.state, "state")),
-      el("td", {}, badge(j.review_status, "review")),
-      el("td", {}, `${j.attempt}/${j.max_attempts}`),
-      el("td", {}, j.lease_owner || ""),
-      el("td", {}, duration(j)),
-      el("td", {}, j.created_by),
-      el("td", { class: "summary", title: (j.prompt || "").slice(0, 500) }, summary));
-    tr.addEventListener("click", () => select(j.id));
-    tr.addEventListener("keydown", (e) => { if (e.key === "Enter") select(j.id); });
-    body.append(tr);
-  }
 }
 
 // --- detail ----------------------------------------------------------------
@@ -248,9 +374,9 @@ function renderJobs() {
 function select(id) {
   view.selected = id;
   history.replaceState(null, "", id ? "#job=" + encodeURIComponent(id) : "#");
-  for (const tr of $("jobs").children) tr.classList.toggle("selected", tr.dataset.id === id);
+  for (const li of $("jobs").children) li.classList.toggle("selected", li.dataset.id === id);
   if (!id) { $("detail").hidden = true; return; }
-  const row = $("jobs").querySelector(`tr[data-id="${CSS.escape(id)}"]`);
+  const row = $("jobs").querySelector(`li[data-id="${CSS.escape(id)}"]`);
   if (row) row.scrollIntoView({ block: "nearest" });
   renderDetail(id).catch(handleError);
 }
@@ -259,7 +385,7 @@ function select(id) {
 function step(delta) {
   const rows = [...$("jobs").children];
   if (!rows.length) return;
-  const i = rows.findIndex((tr) => tr.dataset.id === view.selected);
+  const i = rows.findIndex((li) => li.dataset.id === view.selected);
   const next = i < 0 ? (delta > 0 ? 0 : rows.length - 1) : Math.min(rows.length - 1, Math.max(0, i + delta));
   select(rows[next].dataset.id);
 }
@@ -273,7 +399,7 @@ function setRoot(root) {
 
 function setState(state) {
   view.state = state;
-  $("state").value = state;
+  renderFilters();
   refresh();
 }
 
@@ -296,13 +422,14 @@ async function renderDetail(id) {
   const box = $("detail");
   const keepScroll = box.dataset.id === id ? box.scrollTop : 0;
   const openDetails = new Set([...box.querySelectorAll("details[open]")].map((d) => d.dataset.key));
+  const root = j.root_id || j.id;
+  const kind = kindLabel(j);
 
   const rows = [
     ["ID", el("span", {}, el("span", { class: "mono" }, j.id), " ", copyButton(j.id))],
-    ["状態", badge(j.state, "state")],
-    ["レビュー", j.review_status ? el("span", {}, badge(j.review_status, "review"), ` round ${j.review_round}/${j.max_review_rounds}`) : ""],
     ["種類", `${j.kind} / ${j.mode} / ${j.permission}` + (j.kind === "produce" ? (j.auto_review ? "(自動レビューあり)" : "(自動レビューなし)") : "")],
     ["担当", j.agent + (j.review_agent ? ` (レビュー: ${j.review_agent})` : "")],
+    ["レビュー", j.review_status ? `${REVIEW[j.review_status] || j.review_status}(${j.review_round}/${j.max_review_rounds} 回)` : ""],
     ["試行", `${j.attempt}/${j.max_attempts}`],
     ["ワーカー", j.lease_owner ? j.lease_owner + (j.state === "running" && j.lease_until ? `(リース〜${fmtTime(j.lease_until)})` : "") : (j.pin_worker ? `固定: ${j.pin_worker}` : "")],
     ["作業ディレクトリ", el("span", { class: "mono" }, j.workdir)],
@@ -314,36 +441,44 @@ async function renderDetail(id) {
     ["所要時間", duration(j)],
     ["次の実行", fmtTime(j.not_before)],
   ];
-  const root = j.root_id || j.id;
   const dl = el("dl");
   for (const [k, v] of rows) if (v) dl.append(el("dt", {}, k), el("dd", {}, v));
 
   const actions = el("div", { class: "actions" },
     j.state === "awaiting_approval" && can("jobs:approve")
-      ? el("button", { type: "button", class: "primary", title: "a キー", onclick: () => act(j, "approve") }, "承認") : "",
+      ? el("button", { type: "button", class: "btn approve", title: "a キー", onclick: () => act(j, "approve") }, "✓ 承認して実行") : "",
     !TERMINAL.has(j.state) && can("jobs:cancel")
-      ? el("button", { type: "button", class: "danger", onclick: () => act(j, "cancel") }, "取り消し") : "",
-    j.kind === "produce" && canSubmit()
-      ? el("button", { type: "button", onclick: () => openNewJob(j, false) }, "複製して新規") : "",
+      ? el("button", { type: "button", class: "btn danger", onclick: () => act(j, "cancel") }, "取り消し") : "",
     j.agent_session_id && TERMINAL.has(j.state) && canSubmit()
-      ? el("button", { type: "button", title: "同じセッションを再開して、続きの指示を出します", onclick: () => openNewJob(j, true) }, "続きを依頼") : "");
+      ? el("button", { type: "button", class: "btn tonal", title: "同じセッションを再開して、続きの指示を出します", onclick: () => openNewJob(j, true) }, "続きを依頼") : "",
+    j.kind === "produce" && canSubmit()
+      ? el("button", { type: "button", class: "btn outlined", onclick: () => openNewJob(j, false) }, "複製して新規") : "");
 
   const parts = [
     el("div", { class: "detail-head" },
-      el("h2", {}, "ジョブ詳細"),
-      el("button", { type: "button", onclick: () => setRoot(root) }, "このワークフローだけ表示"),
-      j.parent_id ? el("button", { type: "button", onclick: () => select(j.parent_id) }, "親ジョブ") : "",
-      el("button", { type: "button", title: "Esc キー", onclick: () => select("") }, "閉じる")),
-    dl,
+      avatar(j.state),
+      el("h2", {}, kind ? kind + " · " : "", jobTitle(j)),
+      el("button", { type: "button", class: "icon-btn", title: "閉じる(Esc)", "aria-label": "閉じる", onclick: () => select("") }, "✕")),
+    el("div", { class: "detail-sub" },
+      statePill(j.state), reviewPill(j.review_status),
+      el("span", { class: "tag" }, j.agent), permTag(j.permission),
+      el("span", { class: "tag mono", title: "作業ディレクトリ: " + j.workdir }, project(j.workdir)),
+      el("span", { class: "muted small" }, `${j.created_by} が ${fmtAgo(j.created_at)}に登録`)),
+    el("div", { class: "detail-nav" },
+      el("button", { type: "button", class: "btn text small", onclick: () => setRoot(root) }, "このワークフローだけ表示"),
+      j.parent_id ? el("button", { type: "button", class: "btn text small", onclick: () => select(j.parent_id) }, "親ジョブへ") : ""),
   ];
   if (actions.childElementCount) parts.push(actions);
+  if (j.state === "awaiting_approval") {
+    parts.push(el("p", { class: "note" }, "承認すると、このプロンプトでエージェントが動き出します。下のプロンプトと権限を確かめてください。"));
+  }
   if (j.error_class || j.error_message) {
     parts.push(el("h3", {}, "エラー"), el("pre", { class: "error" }, [j.error_class, j.error_message].filter(Boolean).join(": ")));
   }
   const result = parseResult(j.result_json);
   const answer = result && typeof result === "object" ? result.text : "";
   if (answer) {
-    parts.push(el("h3", {}, "回答 ", copyButton(answer)), el("pre", { class: "answer" }, answer));
+    parts.push(el("h3", {}, "回答", copyButton(answer)), el("pre", { class: "answer" }, answer));
   }
   if (result && typeof result === "object" && Array.isArray(result.artifacts) && result.artifacts.length) {
     const list = el("ul", { class: "artifacts" });
@@ -351,13 +486,14 @@ async function renderDetail(id) {
     parts.push(el("h3", {}, "成果物"), list);
     if (result.artifact_dir) parts.push(el("p", { class: "muted mono" }, result.artifact_dir));
   }
-  parts.push(el("h3", {}, "プロンプト ", copyButton(j.prompt)), el("pre", {}, j.prompt));
+  parts.push(el("h3", {}, "プロンプト", copyButton(j.prompt)), el("pre", {}, j.prompt));
   if (j.expected_artifacts && j.expected_artifacts.length) {
     parts.push(el("h3", {}, "期待する成果物"), el("pre", {}, j.expected_artifacts.join("\n")));
   }
+  parts.push(el("h3", {}, "詳細"), dl);
   if (j.result_json) {
     parts.push(el("details", { "data-key": "result", open: openDetails.has("result") },
-      el("summary", {}, "結果(JSON 全体)"), el("pre", {}, pretty(j.result_json))));
+      el("summary", {}, "結果の JSON 全体"), el("pre", {}, pretty(j.result_json))));
   }
 
   const evList = el("ol", { class: "events" });
@@ -382,19 +518,19 @@ async function renderDetail(id) {
 
 // The confirmation repeats what will run, because approving starts an agent.
 async function act(j, action) {
-  const what = `${j.agent} / ${j.kind} / ${j.mode} / ${j.permission}\n作業ディレクトリ: ${j.workdir}\nID: ${j.id}`;
+  const what = `「${jobTitle(j)}」\n\n${j.agent} / ${j.kind} / ${j.mode} / ${j.permission}\n作業ディレクトリ: ${j.workdir}\nID: ${j.id}`;
   const question = action === "approve"
-    ? `このジョブを承認して実行待ちにしますか?\n\n${what}\n\n内容: ${firstLine(j.prompt).slice(0, 200)}\n\nプロンプト全体は詳細欄で確認してください。`
+    ? `このジョブを承認して実行待ちにしますか?\n\n${what}\n\nプロンプトの先頭: ${firstLine(j.prompt).slice(0, 200)}\n\nプロンプト全体は詳細欄で確認できます。`
     : `このジョブを取り消しますか? 元に戻せません。\n\n${what}` +
       (j.root_id ? "\n\nワークフローの途中のジョブなので、ワークフローはエスカレーションになります。"
                  : "\n\n終わっていないレビューや修正のジョブも一緒に取り消されます。");
   if (!confirm(question)) return;
   try {
     await api("/jobs/" + encodeURIComponent(j.id) + "/" + action, "POST");
-    setStatus((action === "approve" ? "承認しました: " : "取り消しました: ") + shortID(j.id));
+    toast((action === "approve" ? "承認しました: " : "取り消しました: ") + jobTitle(j));
   } catch (err) {
     if (err instanceof Unauthorized) return handleError(err);
-    setStatus((action === "approve" ? "承認" : "取り消し") + "に失敗しました: " + err.message, true);
+    toast((action === "approve" ? "承認" : "取り消し") + "に失敗しました: " + err.message, true);
     return;
   }
   refresh();
@@ -405,7 +541,6 @@ async function act(j, action) {
 // A fresh key per opened form, so pressing submit twice registers one job.
 function newKey() {
   const d = new Date();
-  const pad = (n) => String(n).padStart(2, "0");
   return `ui-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}-` +
     Math.random().toString(36).slice(2, 8);
 }
@@ -427,6 +562,7 @@ function openNewJob(src, resume) {
   f.permission.value = base.permission || "read_only";
   f.workdir.value = base.workdir || "";
   $("workdirs").replaceChildren(...[...new Set(view.jobs.map((j) => j.workdir))].map((w) => el("option", { value: w })));
+  f.elements.title.value = src ? (resume ? "続き: " + jobTitle(src) : jobTitle(src)).slice(0, 200) : "";
   f.prompt.value = src && !resume ? src.prompt : "";
   f.auto_review.checked = src ? !!src.auto_review : true;
   f.require_approval.checked = true;
@@ -443,7 +579,7 @@ function openNewJob(src, resume) {
   $("resume-session").textContent = resume ? src.agent_session_id : "";
   $("job-form-error").textContent = "";
   $("job-dialog").showModal();
-  f.prompt.focus();
+  (src ? f.prompt : f.elements.title).focus();
 }
 
 function readJobForm() {
@@ -461,6 +597,7 @@ function readJobForm() {
     max_review_rounds: Number(f.max_review_rounds.value) || 0,
     require_approval: f.require_approval.checked || f.require_approval.disabled,
   };
+  if (f.elements.title.value.trim()) job.title = f.elements.title.value.trim();
   if (f.dataset.session) job.agent_session_id = f.dataset.session;
   if (f.review_agent.value.trim()) job.review_agent = f.review_agent.value.trim();
   const arts = f.expected_artifacts.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
@@ -477,13 +614,13 @@ async function submitJob(e) {
   let job;
   try { job = readJobForm(); } catch (err) { $("job-form-error").textContent = err.message; return; }
   const what = `${job.agent} / ${job.mode} / ${job.permission}\n作業ディレクトリ: ${job.workdir}\n` +
-    (job.require_approval ? "承認待ちで登録します(承認するまで動きません)。" : "すぐに実行待ちになります(承認なし)。");
+    "承認なしで、すぐに実行待ちになります。";
   if (!job.require_approval && !confirm("このジョブを登録しますか?\n\n" + what)) return;
   f.submit_btn.disabled = true;
   try {
     const j = await api("/jobs", "POST", job);
     $("job-dialog").close();
-    setStatus(`登録しました: ${shortID(j.id)}(${j.state})`);
+    toast(`登録しました(${(STATE[j.state] || {}).label || j.state}): ${jobTitle(j)}`);
     view.selected = j.id;
     history.replaceState(null, "", "#job=" + encodeURIComponent(j.id));
     refresh();
@@ -511,7 +648,7 @@ function onKey(e) {
     "/": () => $("search").focus(),
     r: () => refresh(),
     n: () => { if (canSubmit()) openNewJob(null, false); },
-    a: () => { const b = $("detail").querySelector("button.primary"); if (b && !$("detail").hidden) b.click(); },
+    a: () => { const b = $("detail").querySelector("button.approve"); if (b && !$("detail").hidden) b.click(); },
     "?": () => $("help").toggleAttribute("hidden"),
   };
   const f = keys[e.key];
@@ -539,11 +676,13 @@ document.addEventListener("DOMContentLoaded", () => {
     showApp();
   });
   $("logout").addEventListener("click", () => { clearToken(); showLogin(""); });
-  $("state").addEventListener("change", (e) => setState(e.target.value));
-  $("pending").addEventListener("click", () => setState(view.state === "awaiting_approval" ? "" : "awaiting_approval"));
+  for (const c of $("filters").querySelectorAll(".chip")) {
+    c.addEventListener("click", () => setState(c.dataset.state === view.state && c.dataset.state ? "" : c.dataset.state));
+  }
   $("search").addEventListener("input", (e) => { view.search = e.target.value; renderJobs(); });
   $("root-clear").addEventListener("click", () => setRoot(""));
   $("refresh").addEventListener("click", refresh);
+  $("help-btn").addEventListener("click", () => $("help").toggleAttribute("hidden"));
   $("auto").addEventListener("change", scheduleTimer);
   $("new-job").addEventListener("click", () => openNewJob(null, false));
   $("job-form").addEventListener("submit", submitJob);

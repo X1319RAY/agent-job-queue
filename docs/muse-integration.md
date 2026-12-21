@@ -106,6 +106,7 @@ ajq job submit -f job.json -require-approval   # 承認待ちで登録(人間が
 ```json
 {
   "idempotency_key": "2026-12-21-analyze-scene-03",
+  "title": "シーン3の素材を解析して候補を書き出す",
   "kind": "produce",
   "agent": "codex",
   "mode": "new",
@@ -121,6 +122,9 @@ ajq job submit -f job.json -require-approval   # 承認待ちで登録(人間が
 
 - **`idempotency_key` は毎回一意にする**。同じキーで登録すると、本文が違っても既存のジョブが返り、新しいジョブは作られません。
   逆に、同じ作業を誤って2回登録すると、2回分の利用枠を消費します。日付と工程名を入れると衝突しません。
+- **`title` に、何をするジョブかを1行で書く**(200文字まで、改行なし)。ブラウザ画面の一覧に出ます。
+  プロンプトの書き出しが毎回同じ(「〇〇(Reed指示、Muse経由)。」など)だと、title が無いジョブは一覧で見分けにくくなります。
+  対象(何編、何幕)と工程(解析、評価、集計)を入れます。
 - **`auto_review` は `false` を基本にする**。成果物が多いと、自動レビューのプロンプトが長くなりすぎて
   CLI の起動に失敗したことがあります(Windows のコマンドライン長の上限。[open-questions.md](open-questions.md) の U11)。
   代わりに、評価の工程を自分で投げて、それをレビューとして扱います。

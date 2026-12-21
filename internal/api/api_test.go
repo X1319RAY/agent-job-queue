@@ -224,3 +224,18 @@ func TestListFilter(t *testing.T) {
 		t.Fatalf("filtered list has %d jobs", n)
 	}
 }
+
+func TestCreateAcceptsTitle(t *testing.T) {
+	srv := newTestServer(t)
+	body := newJobBody("titled")
+	body["title"] = "README を直す"
+	code, j := call(t, srv, tokReed, "POST", "/jobs", body)
+	if code != 201 || j["title"] != "README を直す" {
+		t.Fatalf("POST /jobs = %d title=%v", code, j["title"])
+	}
+	body = newJobBody("bad-title")
+	body["title"] = "two\nlines"
+	if code, _ := call(t, srv, tokReed, "POST", "/jobs", body); code != 400 {
+		t.Errorf("multi-line title = %d, want 400", code)
+	}
+}

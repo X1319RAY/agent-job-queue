@@ -212,3 +212,20 @@ func TestFixPromptAsksForResultInOriginalFormat(t *testing.T) {
 		}
 	}
 }
+
+// Review and fix jobs carry the root's title, so the list says what they belong to.
+func TestWorkflowChildrenInheritTitle(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	nj := produceJob("k")
+	nj.Title = "README を直す"
+	mustCreate(t, s, nj)
+	completeNext(t, s, "win", []string{"claude"}, `{"text":"v1"}`, "sess-A")
+	rv := completeNext(t, s, "win", []string{"codex"}, reviewResult("changes_requested", "a"), "")
+	if rv.Title != "README を直す" {
+		t.Fatalf("review title = %q", rv.Title)
+	}
+	fix := mustClaim(t, s, "win", "claude")
+	if fix.Kind != KindFix || fix.Title != "README を直す" {
+		t.Fatalf("fix kind=%s title=%q", fix.Kind, fix.Title)
+	}
+}

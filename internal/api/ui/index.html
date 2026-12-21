@@ -9,100 +9,99 @@
 <script src="app.js" defer></script>
 </head>
 <body>
-<header>
+<header class="appbar">
+  <img src="favicon.svg" alt="" class="logo">
   <h1>ajq キュー</h1>
   <div id="agents" aria-label="エージェントの状態"></div>
-  <span id="whoami" class="muted"></span>
-  <button id="logout" type="button" hidden>トークンを消す</button>
+  <span id="whoami" class="user" hidden></span>
+  <button id="logout" type="button" class="btn text on-primary" hidden>トークンを消す</button>
 </header>
 
 <section id="login" hidden>
-  <form id="login-form">
-    <p>読み取りスコープ(<code>jobs:read</code>)を持つトークンを入力してください。
-      <code>jobs:approve</code> / <code>jobs:cancel</code> があれば、詳細欄に承認・取り消しのボタンが出ます。
-      <code>jobs:create</code> / <code>jobs:propose</code> があれば、ジョブを登録できます。</p>
-    <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="ajq_..." required>
-    <button type="submit">表示</button>
-    <label class="remember"><input id="remember" type="checkbox"> このブラウザに記憶する
+  <form id="login-form" class="card login-card">
+    <h2>トークンでログイン</h2>
+    <p class="muted">読み取りスコープ(<code>jobs:read</code>)を持つトークンを入力してください。
+      <code>jobs:approve</code> / <code>jobs:cancel</code> があれば承認と取り消し、
+      <code>jobs:create</code> / <code>jobs:propose</code> があればジョブの登録ができます。</p>
+    <label class="field">トークン
+      <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="ajq_..." required></label>
+    <label class="check"><input id="remember" type="checkbox"> このブラウザに記憶する
       <span class="muted">(オフならタブを閉じると消えます。共用の PC ではオフにしてください)</span></label>
     <p id="login-error" class="error" role="alert"></p>
+    <div class="actions end"><button type="submit" class="btn filled">表示</button></div>
   </form>
 </section>
 
 <main id="app" hidden>
   <div class="toolbar">
-    <button id="pending" type="button" aria-pressed="false" title="承認待ちだけを表示 / 解除">承認待ち 0</button>
-    <label>状態
-      <select id="state">
-        <option value="">すべて</option>
-        <option>awaiting_approval</option>
-        <option>queued</option>
-        <option>running</option>
-        <option>succeeded</option>
-        <option>dead</option>
-        <option>cancelled</option>
-      </select>
-    </label>
-    <span id="root-filter" hidden>ワークフロー <code id="root-id"></code>
-      <button id="root-clear" type="button">解除</button></span>
-    <input id="search" type="search" placeholder="検索(/)" aria-label="プロンプト・ID・作業ディレクトリなどで絞り込み">
-    <label><input id="auto" type="checkbox" checked> 5 秒ごとに更新</label>
-    <button id="refresh" type="button">更新</button>
-    <button id="new-job" type="button" class="primary" hidden title="n キー">新規ジョブ</button>
-    <span id="status" class="muted" role="status"></span>
-    <span class="muted keyhint">? でキー操作</span>
-  </div>
-  <p id="help" class="muted" hidden>キー操作: <kbd>j</kbd>/<kbd>k</kbd> または <kbd>↓</kbd>/<kbd>↑</kbd> 選択の移動、
-    <kbd>Esc</kbd> 詳細を閉じる、<kbd>/</kbd> 検索、<kbd>r</kbd> 更新、<kbd>n</kbd> 新規ジョブ、<kbd>a</kbd> 承認(確認あり)、<kbd>?</kbd> この説明</p>
-  <div class="split">
-    <div class="list">
-      <table>
-        <thead><tr>
-          <th>作成</th><th>ID</th><th>種類</th><th>担当</th><th>状態</th>
-          <th>レビュー</th><th>試行</th><th>ワーカー</th><th>所要</th><th>依頼</th><th>内容</th>
-        </tr></thead>
-        <tbody id="jobs"></tbody>
-      </table>
-      <p id="empty" class="muted" hidden>ジョブはありません。</p>
+    <div id="filters" class="chips" role="group" aria-label="状態で絞り込み">
+      <button type="button" class="chip" data-state="">すべて</button>
+      <button type="button" class="chip" data-state="awaiting_approval" id="pending">承認待ち <span class="count">0</span></button>
+      <button type="button" class="chip" data-state="queued">実行待ち</button>
+      <button type="button" class="chip" data-state="running">実行中</button>
+      <button type="button" class="chip" data-state="succeeded">成功</button>
+      <button type="button" class="chip" data-state="dead">失敗</button>
+      <button type="button" class="chip" data-state="cancelled">取り消し</button>
     </div>
-    <aside id="detail" hidden></aside>
+    <span id="root-filter" class="chip active" hidden>ワークフロー <code id="root-id"></code>
+      <button id="root-clear" type="button" class="chip-x" aria-label="ワークフローの絞り込みを解除">×</button></span>
+    <input id="search" class="search" type="search" placeholder="検索 ( / )" aria-label="タイトル・プロンプト・ID・作業ディレクトリなどで絞り込み">
+    <label class="switch"><input id="auto" type="checkbox" checked><span></span> 自動更新</label>
+    <button id="refresh" type="button" class="btn text" title="r キー">更新</button>
+    <span id="status" class="muted small" role="status"></span>
+    <button id="help-btn" type="button" class="btn text small" title="? キー">キー操作</button>
   </div>
+  <p id="help" class="help" hidden><kbd>j</kbd>/<kbd>k</kbd>・<kbd>↓</kbd>/<kbd>↑</kbd> 選択の移動 ・
+    <kbd>Esc</kbd> 詳細を閉じる ・ <kbd>/</kbd> 検索 ・ <kbd>r</kbd> 更新 ・ <kbd>n</kbd> 新規ジョブ ・
+    <kbd>a</kbd> 承認(確認あり) ・ <kbd>?</kbd> この説明</p>
+  <div class="split">
+    <section class="list card" aria-label="ジョブ一覧">
+      <ul id="jobs" class="jobs"></ul>
+      <p id="empty" class="muted empty" hidden>ジョブはありません。</p>
+    </section>
+    <aside id="detail" class="card detail" hidden></aside>
+  </div>
+  <button id="new-job" type="button" class="fab" hidden title="n キー"><span aria-hidden="true">＋</span> 新規ジョブ</button>
 </main>
+
+<div id="snackbar" class="snackbar" role="status" aria-live="polite" hidden></div>
 
 <dialog id="job-dialog" aria-labelledby="job-form-title">
   <form id="job-form" autocomplete="off">
     <h2 id="job-form-title">新規ジョブ</h2>
-    <p id="resume-note" class="muted" hidden>セッション <code id="resume-session"></code> を再開します。
+    <p id="resume-note" class="note" hidden>セッション <code id="resume-session"></code> を再開します。
       セッションは作ったマシンにしか無いので、別のマシンのワーカーが受け取ると失敗します。</p>
     <div class="grid">
-      <label>担当 <select name="agent"></select></label>
-      <label>権限 <select name="permission">
-        <option value="read_only">read_only(読み取りのみ)</option>
-        <option value="workspace_write">workspace_write(作業ディレクトリに書き込み可)</option>
+      <label class="field wide">タイトル(一覧に出る短い説明。空なら本文の先頭から作ります)
+        <input name="title" maxlength="200" placeholder="例: 第5幕の差分を集計して報告書を書く"></label>
+      <label class="field">担当 <select name="agent"></select></label>
+      <label class="field">権限 <select name="permission">
+        <option value="read_only">読むだけ(read_only)</option>
+        <option value="workspace_write">作業ディレクトリに書き込み可(workspace_write)</option>
       </select></label>
-      <label class="wide">作業ディレクトリ(ワーカー上の絶対パス)
+      <label class="field wide">作業ディレクトリ(ワーカー上の絶対パス)
         <input name="workdir" list="workdirs" required spellcheck="false"></label>
       <datalist id="workdirs"></datalist>
-      <label class="wide">プロンプト <textarea name="prompt" rows="10" required></textarea></label>
-      <label class="check"><input name="auto_review" type="checkbox"> 自動レビュー(別ベンダーの CLI がレビューし、必要なら修正させる)</label>
-      <label class="check"><input name="require_approval" type="checkbox"> 承認待ちで登録する(承認するまで動きません)</label>
+      <label class="field wide">プロンプト <textarea name="prompt" rows="10" required></textarea></label>
+      <label class="check wide"><input name="auto_review" type="checkbox"> 自動レビュー(別ベンダーの CLI がレビューし、必要なら修正させる)</label>
+      <label class="check wide"><input name="require_approval" type="checkbox"> 承認待ちで登録する(承認するまで動きません)</label>
     </div>
     <details>
       <summary>詳細設定</summary>
       <div class="grid">
-        <label>レビュー担当(空なら自動) <input name="review_agent" spellcheck="false"></label>
-        <label>最大試行回数 <input name="max_attempts" type="number" min="1" max="20"></label>
-        <label>最大レビュー回数 <input name="max_review_rounds" type="number" min="1" max="10"></label>
-        <label class="wide">期待する成果物(1行に1つ、成果物ディレクトリからの相対パス)
+        <label class="field">レビュー担当(空なら自動) <input name="review_agent" spellcheck="false"></label>
+        <label class="field">最大試行回数 <input name="max_attempts" type="number" min="1" max="20"></label>
+        <label class="field">最大レビュー回数 <input name="max_review_rounds" type="number" min="1" max="10"></label>
+        <label class="field wide">期待する成果物(1行に1つ、成果物ディレクトリからの相対パス)
           <textarea name="expected_artifacts" rows="2" spellcheck="false"></textarea></label>
-        <label class="wide">出力スキーマ(JSON、空ならなし)
+        <label class="field wide">出力スキーマ(JSON、空ならなし)
           <textarea name="output_schema" rows="3" spellcheck="false"></textarea></label>
       </div>
     </details>
     <p id="job-form-error" class="error" role="alert"></p>
-    <div class="actions">
-      <button name="submit_btn" type="submit" class="primary">登録</button>
-      <button id="job-cancel" type="button">やめる</button>
+    <div class="actions end">
+      <button id="job-cancel" type="button" class="btn text">やめる</button>
+      <button name="submit_btn" type="submit" class="btn filled">登録</button>
     </div>
   </form>
 </dialog>

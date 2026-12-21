@@ -130,7 +130,7 @@ const jobColumns = `id, idempotency_key, parent_id, root_id, kind, agent, review
 permission, workdir, prompt, output_schema, expected_artifacts, state, attempt, max_attempts,
 not_before, lease_owner, lease_until, pin_worker, agent_session_id, result_json, error_class,
 error_message, auto_review, review_round, max_review_rounds, review_status, created_by,
-started_at, finished_at, created_at, updated_at`
+started_at, finished_at, created_at, updated_at, title`
 
 type rowScanner interface{ Scan(dest ...any) error }
 
@@ -138,7 +138,7 @@ func scanJob(r rowScanner) (Job, error) {
 	var (
 		j                                                           Job
 		parent, root, reviewAgent, schema, owner, pin, sess, result sql.NullString
-		errClass, errMsg, reviewStatus                              sql.NullString
+		errClass, errMsg, reviewStatus, title                       sql.NullString
 		artifacts                                                   string
 		notBefore, leaseUntil, startedAt, finishedAt                sql.NullInt64
 		created, updated                                            int64
@@ -148,13 +148,14 @@ func scanJob(r rowScanner) (Job, error) {
 		&j.Permission, &j.Workdir, &j.Prompt, &schema, &artifacts, &j.State, &j.Attempt, &j.MaxAttempts,
 		&notBefore, &owner, &leaseUntil, &pin, &sess, &result, &errClass,
 		&errMsg, &autoReview, &j.ReviewRound, &j.MaxReviewRounds, &reviewStatus, &j.CreatedBy,
-		&startedAt, &finishedAt, &created, &updated)
+		&startedAt, &finishedAt, &created, &updated, &title)
 	if err != nil {
 		return j, err
 	}
 	j.ParentID, j.RootID, j.ReviewAgent = parent.String, root.String, reviewAgent.String
 	j.LeaseOwner, j.PinWorker, j.AgentSessionID = owner.String, pin.String, sess.String
 	j.ErrorClass, j.ErrorMessage, j.ReviewStatus = errClass.String, errMsg.String, reviewStatus.String
+	j.Title = title.String
 	if schema.Valid {
 		j.OutputSchema = json.RawMessage(schema.String)
 	}

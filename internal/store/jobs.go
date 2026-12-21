@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -22,6 +23,10 @@ func validationErr(format string, args ...any) error {
 func validateNewJob(nj *NewJob) error {
 	if strings.TrimSpace(nj.IdempotencyKey) == "" || len(nj.IdempotencyKey) > 200 {
 		return validationErr("idempotency_key is required (max 200 chars)")
+	}
+	nj.Title = strings.TrimSpace(nj.Title)
+	if utf8.RuneCountInString(nj.Title) > 200 || strings.ContainsAny(nj.Title, "\r\n") {
+		return validationErr("title must be one line of at most 200 characters")
 	}
 	if nj.Kind == "" {
 		nj.Kind = KindProduce
@@ -115,7 +120,7 @@ func (s *Store) CreateJob(ctx context.Context, nj NewJob, actor string, requireA
 	err = s.inTx(ctx, func(tx *sql.Tx) error {
 		var e error
 		job, created, e = insertJob(ctx, tx, s.now(), jobRow{
-			key: nj.IdempotencyKey, kind: nj.Kind, agent: nj.Agent, reviewAgent: nj.ReviewAgent,
+			key: nj.IdempotencyKey, title: nj.Title, kind: nj.Kind, agent: nj.Agent, reviewAgent: nj.ReviewAgent,
 			mode: nj.Mode, permission: nj.Permission, workdir: nj.Workdir, prompt: nj.Prompt,
 			schema: nj.OutputSchema, artifacts: nj.ExpectedArtifacts, state: state,
 			maxAttempts: nj.MaxAttempts, session: nj.AgentSessionID, autoReview: autoReview,
@@ -127,12 +132,12 @@ func (s *Store) CreateJob(ctx context.Context, nj NewJob, actor string, requireA
 }
 
 type jobRow struct {
-	key, parent, root, kind, agent, reviewAgent, mode, permission, workdir, prompt string
-	schema                                                                         json.RawMessage
-	artifacts                                                                      []string
-	state, pin, session, createdBy                                                 string
-	maxAttempts, reviewRound, maxReviewRounds                                      int
-	autoReview                                                                     bool
+	key, title, parent, root, kind, agent, reviewAgent, mode, permission, workdir, prompt string
+	schema                                                                                json.RawMessage
+	artifacts                                                                             []string
+	state, pin, session, createdBy                                                        string
+	maxAttempts, reviewRound, maxReviewRounds                                             int
+	autoReview                                                                            bool
 }
 
 func insertJob(ctx context.Context, tx *sql.Tx, now int64, r jobRow) (Job, bool, error) {
@@ -155,13 +160,13 @@ func insertJob(ctx context.Context, tx *sql.Tx, now int64, r jobRow) (Job, bool,
 	res, err := tx.ExecContext(ctx, `INSERT INTO jobs (id, idempotency_key, parent_id, root_id, kind, agent,
 		review_agent, mode, permission, workdir, prompt, output_schema, expected_artifacts, state,
 		max_attempts, pin_worker, agent_session_id, auto_review, review_round, max_review_rounds,
-		created_by, created_at, updated_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		created_by, created_at, updated_at, title)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(idempotency_key) DO NOTHING`,
 		id.String(), r.key, nullStr(r.parent), nullStr(r.root), r.kind, r.agent,
 		nullStr(r.reviewAgent), r.mode, r.permission, r.workdir, r.prompt, schema, string(arts), r.state,
 		r.maxAttempts, nullStr(r.pin), nullStr(r.session), auto, r.reviewRound, r.maxReviewRounds,
-		r.createdBy, now, now)
+		r.createdBy, now, now, nullStr(r.title))
 	if err != nil {
 		return Job{}, false, err
 	}

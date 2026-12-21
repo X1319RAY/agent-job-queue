@@ -44,6 +44,7 @@
 ```json
 {
   "idempotency_key": "必須。最大200文字",
+  "title": "任意。何をするジョブかを1行で(最大200文字、改行不可)",
   "kind": "produce",
   "agent": "claude",
   "review_agent": "codex",
@@ -60,6 +61,7 @@
   "require_approval": false
 }
 ```
+- `title` は前後の空白を除いて保存する。レビューと修正の子ジョブは、ルートの `title` を引き継ぐ。無ければ画面がプロンプトの先頭から見出しを作る。
 - `kind` は `produce` だけ受け付ける(`review` と `fix` はワークフローが作る)。
 - `expected_artifacts` は成果物ディレクトリからの相対パス(`/` 区切り、`..` 不可)。
 - 応答: 新規なら 201、同じ `idempotency_key` が既にあれば既存のジョブを 200 で返す(本文の違いは見ない)。

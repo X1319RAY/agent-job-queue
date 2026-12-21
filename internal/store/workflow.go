@@ -189,7 +189,7 @@ verdict is "approved", "changes_requested" or "blocked" (blocked = cannot be fix
 without a human decision). Give every issue a short stable id (for example "missing-tests") so that
 repeated issues can be detected across rounds.`, root.Prompt, root.Workdir, round, string(subject.Result))
 	_, _, err := insertJob(ctx, tx, now, jobRow{
-		key: fmt.Sprintf("%s:review:%d", root.ID, round), parent: subject.ID, root: root.ID,
+		key: fmt.Sprintf("%s:review:%d", root.ID, round), title: root.Title, parent: subject.ID, root: root.ID,
 		kind: KindReview, agent: reviewer, mode: ModeNew, permission: PermReadOnly,
 		workdir: root.Workdir, prompt: prompt, schema: json.RawMessage(ReviewOutputSchema),
 		state: StateQueued, pin: workflowPin(root), maxAttempts: root.MaxAttempts,
@@ -217,7 +217,7 @@ Do not add a summary of your changes unless the original task asks for one: the 
 		prompt = fmt.Sprintf("## Original task\n%s\n\n%s", root.Prompt, prompt)
 	}
 	_, _, err = insertJob(ctx, tx, now, jobRow{
-		key: fmt.Sprintf("%s:fix:%d", root.ID, review.ReviewRound), parent: review.ID, root: root.ID,
+		key: fmt.Sprintf("%s:fix:%d", root.ID, review.ReviewRound), title: root.Title, parent: review.ID, root: root.ID,
 		kind: KindFix, agent: root.Agent, mode: mode, permission: root.Permission,
 		workdir: root.Workdir, prompt: prompt, artifacts: root.ExpectedArtifacts, schema: root.OutputSchema,
 		state: StateQueued, pin: workflowPin(root), session: session, maxAttempts: root.MaxAttempts,

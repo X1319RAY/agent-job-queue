@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -434,3 +435,33 @@ func TestEventsAreAppendOnly(t *testing.T) {
 }
 
 func boolPtr(b bool) *bool { return &b }
+
+// A short title tells people what a job is for, since prompts are long.
+func TestCreateJobTitle(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	nj := produceJob("t1")
+	nj.Title = "  第5幕 差分集計  "
+	j := mustCreate(t, s, nj)
+	if j.Title != "第5幕 差分集計" {
+		t.Fatalf("title = %q, want trimmed", j.Title)
+	}
+	got, _ := s.Get(ctx, j.ID)
+	if got.Title != "第5幕 差分集計" {
+		t.Fatalf("stored title = %q", got.Title)
+	}
+	if j := mustCreate(t, s, produceJob("t2")); j.Title != "" {
+		t.Fatalf("title without one = %q, want empty", j.Title)
+	}
+
+	for name, title := range map[string]string{
+		"too long": strings.Repeat("あ", 201),
+		"newline":  "a\nb",
+	} {
+		nj := produceJob("bad-" + name)
+		nj.Title = title
+		if _, _, err := s.CreateJob(ctx, nj, "reed", false); !errors.Is(err, ErrValidation) {
+			t.Errorf("%s: expected ErrValidation, got %v", name, err)
+		}
+	}
+}
