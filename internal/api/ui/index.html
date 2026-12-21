@@ -141,7 +141,8 @@
 <dialog id="tokens-dialog" aria-labelledby="tokens-title">
   <select id="tokens-lang" class="language" aria-label="Language" data-i18n-aria-label="language.label"><option value="ja">日本語</option><option value="en" selected>English</option></select>
   <h2 id="tokens-title" data-i18n="tokens.title">Tokens</h2>
-  <p class="muted small" data-i18n="tokens.note">Token values are never shown. To add or change tokens, edit tokens.json on the server and restart it (ajq token new --out &lt;file&gt;).</p>
+  <p class="muted small" data-i18n="tokens.note">Token values are never shown. To change a token's scopes or display name, edit tokens.json on the server and restart the server.</p>
+  <p class="muted small"><span data-i18n="tokens.new1">To add a token, run </span><code>ajq token new --out &lt;file&gt;</code><span data-i18n="tokens.new2"> on the machine that will use it. This creates a new token and writes it only to that file; only its sha256 is printed. Add the sha256 to tokens.json with a name and scopes, then restart the server.</span></p>
   <div id="token-cards"></div>
   <div class="actions end">
     <button id="tokens-close" type="button" class="btn text" data-i18n="action.close">Close</button>

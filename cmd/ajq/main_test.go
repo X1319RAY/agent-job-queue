@@ -128,3 +128,16 @@ func TestSubmitTargetWorkerFlag(t *testing.T) {
 		t.Fatalf("sent %v", got)
 	}
 }
+
+// ajq token new -h says what the command does and what to do with its output.
+func TestTokenNewHelpExplainsCommand(t *testing.T) {
+	out, err := runAjq(t, "token", "new", "-h")
+	if err != nil && !strings.Contains(out, "Usage") {
+		t.Fatalf("ajq token new -h: %v\n%s", err, out)
+	}
+	for _, want := range []string{"Usage: ajq token new", "Creates a new token", "sha256", "tokens file", "restart"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("ajq token new -h does not mention %q:\n%s", want, out)
+		}
+	}
+}

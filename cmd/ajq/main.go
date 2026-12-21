@@ -321,6 +321,13 @@ func cmdToken(args []string) error {
 	case "new":
 		fs := flag.NewFlagSet("token new", flag.ExitOnError)
 		out := fs.String("out", "", "write the token to this file (0600, never overwritten) and print only its sha256")
+		fs.Usage = func() {
+			fmt.Fprintln(fs.Output(), "Usage: ajq token new [--out FILE]")
+			fmt.Fprintln(fs.Output(), "Creates a new token. With --out, the token is written only to FILE and only its sha256 is printed;")
+			fmt.Fprintln(fs.Output(), "without it, the token itself is printed too. Add the sha256 to the server's tokens file with a name")
+			fmt.Fprintln(fs.Output(), "and scopes, then restart the server. Run it on the machine that will use the token.")
+			fs.PrintDefaults()
+		}
 		fs.Parse(args[1:])
 		if *out != "" {
 			hash, err := auth.WriteNewToken(*out)

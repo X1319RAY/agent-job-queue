@@ -248,3 +248,16 @@ test("token scope summary explains submission approval", () => {
     assert.ok(!create.includes(approval));
   }
 });
+
+test("token dialog explains what ajq token new does", () => {
+  const html = read("index.html").toString();
+  assert.match(html, /<code>ajq token new --out &lt;file&gt;<\/code>/);
+  for (const lang of ["ja", "en"]) {
+    const messages = vm.runInContext("MESSAGES", translations(lang));
+    const text = messages[lang]["tokens.new1"] + messages[lang]["tokens.new2"];
+    assert.match(text, lang === "ja" ? /新しいトークンを作/ : /creates a new token/);
+    assert.match(text, /sha256/);
+    assert.match(text, /tokens\.json/);
+    assert.match(text, lang === "ja" ? /再起動/ : /restart/);
+  }
+});
