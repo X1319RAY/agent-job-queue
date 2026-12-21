@@ -31,6 +31,7 @@ type Command struct {
 
 // Result is the adapter's verdict on one finished process.
 type Result struct {
+	Model      string // reported by the CLI, if available
 	OK         bool
 	ErrorClass string // set when !OK
 	Message    string

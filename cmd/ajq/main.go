@@ -236,9 +236,11 @@ func cmdJob(args []string) error {
 		fs := flag.NewFlagSet("submit", flag.ExitOnError)
 		file := fs.String("f", "", "job JSON file (- for stdin)")
 		approval := fs.Bool("require-approval", false, "create as awaiting_approval")
+		tier := fs.String("tier", "", "light, standard or deep")
+		model := fs.String("model", "", "override tier with a model name")
 		target := fs.String("target-worker", "", "the worker that runs the job (a worker token name; see GET /workers). Required when several workers are registered")
 		fs.Usage = func() {
-			fmt.Fprintln(fs.Output(), "Usage: ajq job submit -f FILE [--require-approval] [--target-worker NAME]")
+			fmt.Fprintln(fs.Output(), "Usage: ajq job submit -f FILE [--require-approval] [--target-worker NAME] [--tier TIER] [--model MODEL]")
 			fs.PrintDefaults()
 			fmt.Fprintln(fs.Output(), "\nJob JSON fields:", docsURL+"docs/api.md (POST /jobs)")
 			fmt.Fprintln(fs.Output(), "Example job:    ", docsURL+"examples/job.example.json")
@@ -257,6 +259,14 @@ func cmdJob(args []string) error {
 		if err := json.Unmarshal(b, &body); err != nil {
 			return err
 		}
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "tier":
+				body["tier"] = *tier
+			case "model":
+				body["model"] = *model
+			}
+		})
 		if *approval {
 			body["require_approval"] = true
 		}

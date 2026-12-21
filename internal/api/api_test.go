@@ -27,9 +27,10 @@ func newTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	cfg := fmt.Sprintf(`{"tokens":[
 		{"name":"reed","sha256":"%s","scopes":["jobs:read","jobs:create","jobs:approve","jobs:cancel"]},
+		{"name":"admin","sha256":"%s","scopes":["models:write"]},
 		{"name":"win-worker","display_name":"MV","sha256":"%s","scopes":["worker"]},
 		{"name":"muse","sha256":"%s","scopes":["jobs:read","jobs:propose"]}]}`,
-		auth.HashToken(tokReed), auth.HashToken(tokWorker), auth.HashToken(tokMuse))
+		auth.HashToken(tokReed), auth.HashToken("test-admin"), auth.HashToken(tokWorker), auth.HashToken(tokMuse))
 	ts, err := auth.Parse([]byte(cfg))
 	if err != nil {
 		t.Fatal(err)
@@ -374,5 +375,31 @@ func TestWorkersShowReportedAllowedWorkdirs(t *testing.T) {
 	}
 	if code, _ := call(t, srv, tokReed, "PUT", "/workers/win-worker", map[string]any{"display_name": "x"}); code != 405 && code != 404 {
 		t.Errorf("PUT /workers still exists: %d", code)
+	}
+}
+
+func TestModels(t *testing.T) {
+	srv := newTestServer(t)
+	m := store.Models{"claude": {"light": "haiku"}}
+	if code, _ := call(t, srv, tokMuse, "PUT", "/models", m); code != 403 {
+		t.Fatal(code)
+	}
+	if code, _ := call(t, srv, "test-admin", "PUT", "/models", m); code != 200 {
+		t.Fatal(code)
+	}
+	if code, got := call(t, srv, tokMuse, "GET", "/models", nil); code != 200 || got["claude"].(map[string]any)["light"] != "haiku" {
+		t.Fatal(code, got)
+	}
+	for _, tier := range []string{"", "invalid", "light"} {
+		b := newJobBody("tier")
+		b["tier"] = tier
+		code, got := call(t, srv, tokReed, "POST", "/jobs", b)
+		if tier == "light" {
+			if code != 201 || got["tier"] != tier {
+				t.Fatal(code, got)
+			}
+		} else if code != 400 {
+			t.Fatal(code, got)
+		}
 	}
 }

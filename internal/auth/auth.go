@@ -17,16 +17,17 @@ import (
 )
 
 const (
-	ScopeRead    = "jobs:read"    // GET /jobs, /jobs/{id}, /agents
-	ScopeCreate  = "jobs:create"  // POST /jobs (queued, or awaiting_approval on request)
-	ScopePropose = "jobs:propose" // POST /jobs, always awaiting_approval
-	ScopeApprove = "jobs:approve" // POST /jobs/{id}/approve
-	ScopeCancel  = "jobs:cancel"  // POST /jobs/{id}/cancel
-	ScopeWorker  = "worker"       // claim, heartbeat, complete, fail
+	ScopeModelsWrite = "models:write"
+	ScopeRead        = "jobs:read"    // GET /jobs, /jobs/{id}, /agents
+	ScopeCreate      = "jobs:create"  // POST /jobs (queued, or awaiting_approval on request)
+	ScopePropose     = "jobs:propose" // POST /jobs, always awaiting_approval
+	ScopeApprove     = "jobs:approve" // POST /jobs/{id}/approve
+	ScopeCancel      = "jobs:cancel"  // POST /jobs/{id}/cancel
+	ScopeWorker      = "worker"       // claim, heartbeat, complete, fail
 )
 
 var knownScopes = map[string]bool{
-	ScopeRead: true, ScopeCreate: true, ScopePropose: true,
+	ScopeModelsWrite: true, ScopeRead: true, ScopeCreate: true, ScopePropose: true,
 	ScopeApprove: true, ScopeCancel: true, ScopeWorker: true,
 }
 

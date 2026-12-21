@@ -137,7 +137,7 @@ const jobColumns = `id, idempotency_key, parent_id, root_id, kind, agent, review
 permission, workdir, prompt, output_schema, expected_artifacts, state, attempt, max_attempts,
 not_before, lease_owner, lease_until, target_worker, agent_session_id, result_json, error_class,
 error_message, auto_review, review_round, max_review_rounds, review_status, created_by,
-started_at, finished_at, created_at, updated_at, title`
+started_at, finished_at, created_at, updated_at, title, COALESCE(tier,''), COALESCE(model,''), COALESCE(resolved_model,'')`
 
 type rowScanner interface{ Scan(dest ...any) error }
 
@@ -155,7 +155,7 @@ func scanJob(r rowScanner) (Job, error) {
 		&j.Permission, &j.Workdir, &j.Prompt, &schema, &artifacts, &j.State, &j.Attempt, &j.MaxAttempts,
 		&notBefore, &owner, &leaseUntil, &pin, &sess, &result, &errClass,
 		&errMsg, &autoReview, &j.ReviewRound, &j.MaxReviewRounds, &reviewStatus, &j.CreatedBy,
-		&startedAt, &finishedAt, &created, &updated, &title)
+		&startedAt, &finishedAt, &created, &updated, &title, &j.Tier, &j.Model, &j.ResolvedModel)
 	if err != nil {
 		return j, err
 	}

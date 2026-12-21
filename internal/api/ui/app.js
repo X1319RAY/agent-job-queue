@@ -251,9 +251,45 @@ function workerCard(w) {
     pathList(w.allowed_workdirs, "未報告: ワーカーが古い版か、サーバーの再起動後にまだ問い合わせが来ていません。"));
 }
 
+function renderModels(models) {
+  const form = $("models-form");
+  const editable = can("models:write");
+  const fields = el("div", { class: "grid" });
+  for (const tier of ["light", "standard", "deep"]) {
+    for (const agent of KNOWN_AGENTS) {
+      fields.append(el("label", { class: "field" }, agentName(agent) + " / " + tier,
+        el("input", { name: agent + "/" + tier, value: models[agent]?.[tier] || "",
+          readonly: !editable, maxlength: 256, placeholder: "CLI 既定", spellcheck: "false" })));
+    }
+  }
+  const status = el("p", { role: "status" });
+  form.replaceChildren(fields, status);
+  if (!editable) return;
+  const save = el("button", { type: "submit", class: "btn filled" }, "対応表を保存");
+  form.append(save);
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const table = {};
+    for (const [key, value] of new FormData(form)) {
+      const [agent, tier] = key.split("/");
+      if (value.trim()) (table[agent] ||= {})[tier] = value.trim();
+    }
+    save.disabled = true;
+    try {
+      await api("/models", "PUT", table);
+      status.textContent = "保存しました";
+    } catch (err) {
+      status.textContent = err.message;
+    } finally {
+      save.disabled = false;
+    }
+  };
+}
+
 async function openWorkers() {
   try {
     view.workers = (await api("/workers")).workers || [];
+    renderModels(await api("/models"));
   } catch (ex) {
     return handleError(ex);
   }
@@ -559,6 +595,7 @@ function jobRow(j, child) {
     statePill(j.state),
     reviewPill(j.kind === "produce" ? j.review_status : ""),
     flow(j),
+    j.tier && j.tier !== "standard" ? el("span", { class: "tag" }, j.tier) : "",
     permTag(j.permission),
     el("span", { class: "tag mono", title: "作業ディレクトリ: " + j.workdir }, project(j.workdir)),
     j.mode === "resume" && j.kind === "produce" ? el("span", { class: "tag" }, "続き") : "",
@@ -725,6 +762,11 @@ async function renderDetail(id) {
 
   const rows = [
     ["ID", el("span", {}, el("span", { class: "mono" }, j.id), " ", copyButton(j.id))],
+    ["Tier", j.tier || "standard"],
+    ["モデル直接指定", j.model || ""],
+    ["実行モデル", j.result_json?.model
+      ? j.result_json.model + (j.result_json.model_source === "cli" ? " (CLI 報告)" : " (指定値)")
+      : j.resolved_model ? j.resolved_model + " (指定値)" : j.attempt ? "CLI 既定 (報告なし)" : "未取得"],
     ["種類", `${j.kind} / ${j.mode} / ${j.permission}` + (j.kind === "produce" ? (j.auto_review ? "(自動レビューあり)" : "(自動レビューなし)") : "")],
     ["実行環境", `${envLabel(j)}(${envTitle(j)})`],
     ["担当", j.agent + (j.review_agent ? ` (レビュー: ${j.review_agent})` : "")],
@@ -867,6 +909,8 @@ function openNewJob(src, resume) {
   const agents = [...new Set([...KNOWN_AGENTS, ...view.agents.map((a) => a.agent), base.agent].filter(Boolean))];
   fillOptions(f.agent, agents, base.agent || "claude");
   f.agent.disabled = !!resume; // a session belongs to one CLI
+  f.tier.value = src?.tier || "standard";
+  f.model.value = src?.model || "";
   f.permission.value = base.permission || "read_only";
   // A workdir and a session live on one machine, so a copy or a continuation
   // defaults to the worker that ran the original.
@@ -917,6 +961,7 @@ function readJobForm() {
     kind: "produce",
     agent: f.agent.value,
     mode: f.dataset.session ? "resume" : "new",
+    tier: f.tier.value,
     permission: f.permission.value,
     workdir: f.workdir.value.trim(),
     prompt: f.prompt.value,
@@ -925,6 +970,7 @@ function readJobForm() {
     max_review_rounds: Number(f.max_review_rounds.value) || 0,
     require_approval: f.require_approval.checked || f.require_approval.disabled,
   };
+  if (f.model.value.trim()) job.model = f.model.value.trim();
   if (f.elements.title.value.trim()) job.title = f.elements.title.value.trim();
   if (f.dataset.session) job.agent_session_id = f.dataset.session;
   if (f.target_worker.value) job.target_worker = f.target_worker.value;

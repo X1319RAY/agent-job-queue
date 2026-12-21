@@ -271,3 +271,32 @@ func TestExtractJSON(t *testing.T) {
 		t.Fatalf("expected error")
 	}
 }
+
+func TestModelNewAndResume(t *testing.T) {
+	for _, a := range []Adapter{NewClaude(ClaudeConfig{}), NewCodex(CodexConfig{})} {
+		for _, mode := range []string{store.ModeNew, store.ModeResume} {
+			r := Run{Job: job(store.PermReadOnly, mode), SessionID: "session", OutputFile: "out"}
+			for _, model := range []string{"", "chosen"} {
+				r.Job.ResolvedModel = model
+				cmd, err := a.Build(r)
+				got, found := argAfter(cmd.Args, "--model")
+				if err != nil || got != model || found != (model != "") {
+					t.Errorf("%T %s %q: %v %v", a, mode, model, cmd.Args, err)
+				}
+			}
+		}
+	}
+}
+
+func TestReportedModel(t *testing.T) {
+	c := NewClaude(ClaudeConfig{})
+	if got := c.Parse(Run{}, 0, []byte(`{"type":"result","modelUsage":{"actual":{}}}`), nil, nil); got.Model != "actual" {
+		t.Fatal(got)
+	}
+	if got := c.Parse(Run{}, 0, []byte(`{"type":"result","modelUsage":{"a":{},"b":{}}}`), nil, nil); got.Model != "" {
+		t.Fatal(got)
+	}
+	if got := NewCodex(CodexConfig{}).Parse(Run{}, 0, []byte(`{"type":"turn.completed","model":"actual"}`), nil, nil); got.Model != "actual" {
+		t.Fatal(got)
+	}
+}

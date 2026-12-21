@@ -189,8 +189,13 @@ Inspect the work in the working directory. Reply with JSON only, matching the pr
 verdict is "approved", "changes_requested" or "blocked" (blocked = cannot be fixed by the producer
 without a human decision). Give every issue a short stable id (for example "missing-tests") so that
 repeated issues can be detected across rounds.`, root.Prompt, root.Workdir, round, string(subject.Result))
+	tier := root.Tier
+	if tier == "light" {
+		tier = "standard"
+	}
 	_, _, err := insertJob(ctx, tx, now, jobRow{
-		key: fmt.Sprintf("%s:review:%d", root.ID, round), title: root.Title, parent: subject.ID, root: root.ID,
+		tier: tier,
+		key:  fmt.Sprintf("%s:review:%d", root.ID, round), title: root.Title, parent: subject.ID, root: root.ID,
 		kind: KindReview, agent: reviewer, mode: ModeNew, permission: PermReadOnly,
 		workdir: root.Workdir, prompt: prompt, schema: json.RawMessage(ReviewOutputSchema),
 		state: StateQueued, target: workflowTarget(root), maxAttempts: root.MaxAttempts,
@@ -219,7 +224,7 @@ Do not add a summary of your changes unless the original task asks for one: the 
 	}
 	_, _, err = insertJob(ctx, tx, now, jobRow{
 		key: fmt.Sprintf("%s:fix:%d", root.ID, review.ReviewRound), title: root.Title, parent: review.ID, root: root.ID,
-		kind: KindFix, agent: root.Agent, mode: mode, permission: root.Permission,
+		tier: root.Tier, model: root.Model, kind: KindFix, agent: root.Agent, mode: mode, permission: root.Permission,
 		workdir: root.Workdir, prompt: prompt, artifacts: root.ExpectedArtifacts, schema: root.OutputSchema,
 		state: StateQueued, target: workflowTarget(root), session: session, maxAttempts: root.MaxAttempts,
 		reviewRound: review.ReviewRound, maxReviewRounds: root.MaxReviewRounds, createdBy: "system",

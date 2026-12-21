@@ -26,6 +26,12 @@ func validateNewJob(nj *NewJob) error {
 	if strings.TrimSpace(nj.IdempotencyKey) == "" || len(nj.IdempotencyKey) > 200 {
 		return validationErr("idempotency_key is required (max 200 chars)")
 	}
+	if nj.Tier != "" && !validTier(nj.Tier) {
+		return validationErr("tier must be light, standard or deep")
+	}
+	if nj.Model != "" && !modelName.MatchString(nj.Model) {
+		return validationErr("invalid model name")
+	}
 	nj.TargetWorker = strings.TrimSpace(nj.TargetWorker)
 	nj.Title = strings.TrimSpace(nj.Title)
 	if utf8.RuneCountInString(nj.Title) > 200 || strings.ContainsAny(nj.Title, "\r\n") {
@@ -142,7 +148,7 @@ func (s *Store) CreateJob(ctx context.Context, nj NewJob, actor string, requireA
 		var e error
 		job, created, e = insertJob(ctx, tx, s.now(), jobRow{
 			key: nj.IdempotencyKey, title: nj.Title, kind: nj.Kind, agent: nj.Agent, reviewAgent: nj.ReviewAgent,
-			mode: nj.Mode, permission: nj.Permission, workdir: nj.Workdir, prompt: nj.Prompt,
+			tier: nj.Tier, model: nj.Model, mode: nj.Mode, permission: nj.Permission, workdir: nj.Workdir, prompt: nj.Prompt,
 			schema: nj.OutputSchema, artifacts: nj.ExpectedArtifacts, state: state,
 			maxAttempts: nj.MaxAttempts, session: nj.AgentSessionID, autoReview: autoReview,
 			maxReviewRounds: nj.MaxReviewRounds, createdBy: actor, target: nj.TargetWorker,
@@ -153,6 +159,7 @@ func (s *Store) CreateJob(ctx context.Context, nj NewJob, actor string, requireA
 }
 
 type jobRow struct {
+	tier, model                                                                           string
 	key, title, parent, root, kind, agent, reviewAgent, mode, permission, workdir, prompt string
 	schema                                                                                json.RawMessage
 	artifacts                                                                             []string
@@ -181,13 +188,13 @@ func insertJob(ctx context.Context, tx *sql.Tx, now int64, r jobRow) (Job, bool,
 	res, err := tx.ExecContext(ctx, `INSERT INTO jobs (id, idempotency_key, parent_id, root_id, kind, agent,
 		review_agent, mode, permission, workdir, prompt, output_schema, expected_artifacts, state,
 		max_attempts, target_worker, agent_session_id, auto_review, review_round, max_review_rounds,
-		created_by, created_at, updated_at, title)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		created_by, created_at, updated_at, title, tier, model)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(idempotency_key) DO NOTHING`,
 		id.String(), r.key, nullStr(r.parent), nullStr(r.root), r.kind, r.agent,
 		nullStr(r.reviewAgent), r.mode, r.permission, r.workdir, r.prompt, schema, string(arts), r.state,
 		r.maxAttempts, nullStr(r.target), nullStr(r.session), auto, r.reviewRound, r.maxReviewRounds,
-		r.createdBy, now, now, nullStr(r.title))
+		r.createdBy, now, now, nullStr(r.title), nullStr(r.tier), nullStr(r.model))
 	if err != nil {
 		return Job{}, false, err
 	}
@@ -326,6 +333,8 @@ func (s *Store) ClaimIn(ctx context.Context, worker string, agents, roots []stri
 			return err
 		}
 		j, err := scanJob(tx.QueryRowContext(ctx, `UPDATE jobs SET state = 'running', attempt = attempt + 1,
+			resolved_model = COALESCE(jobs.model, (SELECT m.model FROM model_tiers m
+				WHERE m.agent = jobs.agent AND m.tier = COALESCE(jobs.tier, 'standard'))),
 			lease_owner = ?, lease_until = ?, updated_at = ?, error_class = NULL, error_message = NULL
 			WHERE id = ? AND state = 'queued'
 			RETURNING `+jobColumns, worker, now+s.opts.Lease.Milliseconds(), now, id))

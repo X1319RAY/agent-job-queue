@@ -266,6 +266,11 @@ func (w *Worker) execute(ctx context.Context, j store.Job, attemptDir, finalDir,
 	}
 	result := map[string]any{"text": res.Text, "exit_code": pr.exitCode, "agent": res.Details,
 		"agent_session_id": res.SessionID, "log_dir": logDir}
+	if res.Model != "" {
+		result["model"], result["model_source"] = res.Model, "cli"
+	} else if j.ResolvedModel != "" {
+		result["model"], result["model_source"] = j.ResolvedModel, "resolved"
+	}
 	if !res.OK {
 		return nil, &failure{class: res.ErrorClass, msg: res.Message, result: result, session: res.SessionID}, false
 	}

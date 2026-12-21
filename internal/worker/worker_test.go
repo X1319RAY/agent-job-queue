@@ -378,3 +378,14 @@ func TestClaimReportsAllowedWorkdirs(t *testing.T) {
 		t.Fatalf("claim body %s: allowed_workdirs = %v, want [%s]", raw, body.Allowed, e.workdir)
 	}
 }
+
+func TestResolvedModelFallback(t *testing.T) {
+	e := setup(t)
+	t.Setenv("FAKE_CLAUDE", "ok")
+	j := e.create(t, func(n *store.NewJob) { n.Model = "sonnet" })
+	e.runOnce(t)
+	var result map[string]any
+	if err := json.Unmarshal(e.get(t, j.ID).Result, &result); err != nil || result["model"] != "sonnet" || result["model_source"] != "resolved" {
+		t.Fatal(err, result)
+	}
+}

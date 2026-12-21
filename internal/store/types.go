@@ -62,6 +62,7 @@ var (
 
 // Job is one unit of work. JSON tags define the HTTP representation.
 type Job struct {
+	ResolvedModel     string          `json:"resolved_model,omitempty"`
 	ID                string          `json:"id"`
 	IdempotencyKey    string          `json:"idempotency_key"`
 	Title             string          `json:"title,omitempty"`
@@ -70,6 +71,8 @@ type Job struct {
 	Kind              string          `json:"kind"`
 	Agent             string          `json:"agent"`
 	ReviewAgent       string          `json:"review_agent,omitempty"`
+	Tier              string          `json:"tier,omitempty"`
+	Model             string          `json:"model,omitempty"`
 	Mode              string          `json:"mode"`
 	Permission        string          `json:"permission"`
 	Workdir           string          `json:"workdir"`
@@ -105,6 +108,8 @@ type NewJob struct {
 	Kind              string          `json:"kind"`
 	Agent             string          `json:"agent"`
 	ReviewAgent       string          `json:"review_agent,omitempty"`
+	Tier              string          `json:"tier,omitempty"`
+	Model             string          `json:"model,omitempty"`
 	Mode              string          `json:"mode"`
 	Permission        string          `json:"permission"`
 	Workdir           string          `json:"workdir"`

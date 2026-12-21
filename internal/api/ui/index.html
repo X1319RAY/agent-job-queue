@@ -82,6 +82,9 @@
       <label class="field">担当 <select name="agent"></select></label>
       <label class="field">実行環境(ワーカー) <select name="target_worker"></select></label>
       <p id="target-hint" class="hint wide" role="status"></p>
+      <label class="field">Tier <select name="tier">
+        <option>light</option><option selected>standard</option><option>deep</option>
+      </select></label>
       <label class="field">権限 <select name="permission">
         <option value="read_only">読むだけ(read_only)</option>
         <option value="workspace_write">作業ディレクトリに書き込み可(workspace_write)</option>
@@ -96,6 +99,7 @@
     <details>
       <summary>詳細設定</summary>
       <div class="grid">
+        <label class="field">モデル直接指定(Tier より優先) <input name="model" maxlength="256" spellcheck="false"></label>
         <label class="field">レビュー担当(空なら自動) <input name="review_agent" spellcheck="false"></label>
         <label class="field">最大試行回数 <input name="max_attempts" type="number" min="1" max="20"></label>
         <label class="field">最大レビュー回数 <input name="max_review_rounds" type="number" min="1" max="10"></label>
@@ -118,6 +122,11 @@
   <p class="muted small">ジョブは、登録時に選んだワーカー(<code>target_worker</code>)だけが実行します。
     <code>allowed_workdirs</code> は各マシンの設定ファイルにあり、ワーカーが実行を許すフォルダーです。変えるときは、そのマシンで設定を直してワーカーを再起動します。</p>
   <div id="worker-cards"></div>
+  <details>
+    <summary>モデル対応表</summary>
+    <p class="muted small">空欄は CLI 既定。保存後にワーカーが取得するジョブから適用します。</p>
+    <form id="models-form"></form>
+  </details>
   <div class="actions end">
     <button id="workers-close" type="button" class="btn text">閉じる</button>
   </div>

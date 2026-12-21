@@ -70,6 +70,10 @@ func (c *Codex) Build(r Run) (Command, error) {
 	if c.cfg.SkipGitRepoCheck {
 		args = append(args, "--skip-git-repo-check")
 	}
+	// UNVERIFIED: switching models on a live resumed session may depend on the CLI/provider.
+	if r.Job.ResolvedModel != "" {
+		args = append(args, "--model", r.Job.ResolvedModel)
+	}
 	args = append(args, c.cfg.ExtraArgs...)
 	if r.Job.Mode == store.ModeResume {
 		args = append(args, r.sessionID())
@@ -93,6 +97,10 @@ func (c *Codex) Parse(r Run, exitCode int, stdout, stderr, outputFile []byte) Re
 		var ev map[string]any
 		if json.Unmarshal([]byte(line), &ev) != nil {
 			continue
+		}
+		// UNVERIFIED: model is optional in exec JSONL events.
+		if model, ok := ev["model"].(string); ok && model != "" {
+			out.Model = model
 		}
 		switch ev["type"] {
 		case "thread.started":

@@ -6,11 +6,12 @@
 
 | スコープ | 許可される操作 | 想定する担当 |
 | --- | --- | --- |
-| `jobs:read` | `GET /jobs`、`GET /jobs/{id}`、`GET /jobs/{id}/events`、`GET /agents`、`GET /workers`、`GET /whoami` | 人間、Muse |
+| `jobs:read` | `GET /jobs`、`GET /jobs/{id}`、`GET /jobs/{id}/events`、`GET /agents`、`GET /models`、`GET /workers`、`GET /whoami` | 人間、Muse |
 | `jobs:create` | `POST /jobs`(`queued`。`require_approval` で承認待ちにもできる) | 人間、自分の AI(Muse など) |
 | `jobs:propose` | `POST /jobs`(常に `awaiting_approval`) | 承認を挟みたい依頼主 |
 | `jobs:approve` | `POST /jobs/{id}/approve` | 人間 |
 | `jobs:cancel` | `POST /jobs/{id}/cancel` | 人間 |
+| `models:write` | `PUT /models` | 対応表を管理する人間 |
 | `worker` | claim、heartbeat、complete、fail | ワーカー |
 
 トークンファイルには、名前・SHA-256 ハッシュ・スコープ(ワーカーには表示名も)だけを書く(`examples/tokens.example.json`)。
@@ -47,6 +48,8 @@
 {
   "idempotency_key": "必須。最大200文字",
   "title": "任意。何をするジョブかを1行で(最大200文字、改行不可)",
+  "tier": "standard",
+  "model": null,
   "target_worker": "任意。このワーカーだけが実行する(worker スコープのトークン名。GET /workers)",
   "kind": "produce",
   "agent": "claude",
@@ -154,3 +157,22 @@ worker スコープを持つトークンの一覧(名前順)。`display_name` �
 ## Job の表現
 
 `internal/store/types.go` の `Job` の JSON タグのとおり。時刻は RFC 3339(UTC)。
+
+## モデル指定と対応表
+
+`POST /jobs` の `tier` は light / standard / deep。省略・null は standard 相当、空文字などの不正値は 400。
+`model` は任意の直接指定で tier より優先する。省略・null・空文字は指定なし。
+モデル名は英数字で始まる最大 256 文字の ASCII 英数字と `._:/+@[]-`。提供状況は CLI が判定する。
+`ajq job submit -f job.json --tier light` のように指定でき、`--tier` と `--model` はファイルの同名項目を上書きする。
+
+`GET /models` は現在の表を返す。`PUT /models` は同じ形式の JSON で全体を置換し、保存した表を返す。
+担当は claude / codex のみ。未指定の組は CLI 既定、空の表 `{}` で全解除。不正な担当・tier・モデル名は 400。
+
+```json
+{"claude":{"light":"haiku","standard":"sonnet","deep":"opus"}}
+```
+
+Job の `resolved_model` は直近の claim で解決した指定値。CLI 既定なら省略する。
+`result_json.model` の出所は `model_source` で示す。`cli` は CLI 報告値、`resolved` は指定値。
+Claude の modelUsage が複数で主モデルを特定できない場合も指定値に戻す。どちらもなければ両項目を省略する。
+失敗時にワーカーが結果を送った場合は失敗イベントの result に入る。

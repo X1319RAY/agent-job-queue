@@ -100,19 +100,26 @@ func (c *Claude) Build(r Run) (Command, error) {
 	} else if r.ArtifactDir != "" {
 		args = append(args, "--add-dir", r.ArtifactDir)
 	}
+	// UNVERIFIED: switching models on a live resumed session may depend on the CLI/provider.
+	if r.Job.ResolvedModel != "" {
+		args = append(args, "--model", r.Job.ResolvedModel)
+	}
 	args = append(args, c.cfg.ExtraArgs...)
 	return Command{Args: args, Dir: r.Job.Workdir}, nil
 }
 
 type claudeResult struct {
-	Type         string   `json:"type"`
-	Subtype      string   `json:"subtype"`
-	IsError      bool     `json:"is_error"`
-	Result       string   `json:"result"`
-	SessionID    string   `json:"session_id"`
-	NumTurns     int      `json:"num_turns"`
-	DurationMS   int64    `json:"duration_ms"`
-	TotalCostUSD *float64 `json:"total_cost_usd"`
+	// UNVERIFIED: optional model metadata varies by CLI version.
+	Model        string                     `json:"model"`
+	ModelUsage   map[string]json.RawMessage `json:"modelUsage"`
+	Type         string                     `json:"type"`
+	Subtype      string                     `json:"subtype"`
+	IsError      bool                       `json:"is_error"`
+	Result       string                     `json:"result"`
+	SessionID    string                     `json:"session_id"`
+	NumTurns     int                        `json:"num_turns"`
+	DurationMS   int64                      `json:"duration_ms"`
+	TotalCostUSD *float64                   `json:"total_cost_usd"`
 }
 
 // parseClaudeJSON reads the final result object. It accepts either one JSON
@@ -138,6 +145,12 @@ func (c *Claude) Parse(r Run, exitCode int, stdout, stderr, _ []byte) Result {
 	out := Result{SessionID: res.SessionID, Text: res.Result, Details: map[string]any{
 		"subtype": res.Subtype, "is_error": res.IsError, "num_turns": res.NumTurns, "duration_ms": res.DurationMS,
 	}}
+	out.Model = res.Model
+	if out.Model == "" && len(res.ModelUsage) == 1 {
+		for name := range res.ModelUsage {
+			out.Model = name
+		}
+	}
 	if res.TotalCostUSD != nil {
 		out.Details["total_cost_usd"] = *res.TotalCostUSD
 	}

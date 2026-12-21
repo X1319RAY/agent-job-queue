@@ -49,6 +49,8 @@ func New(st *store.Store, tokens *auth.TokenStore, logger *slog.Logger) http.Han
 	mux.HandleFunc("GET /agents", s.authed(s.agents, auth.ScopeRead))
 	mux.HandleFunc("GET /whoami", s.authed(s.whoami, auth.ScopeRead))
 	mux.HandleFunc("GET /workers", s.authed(s.workers, auth.ScopeRead))
+	mux.HandleFunc("GET /models", s.authed(s.models, auth.ScopeRead))
+	mux.HandleFunc("PUT /models", s.authed(s.models, auth.ScopeModelsWrite))
 	return mux
 }
 
@@ -74,7 +76,29 @@ func (s *server) authed(h handler, scopes ...string) http.HandlerFunc {
 	}
 }
 
+func (s *server) models(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
+	if r.Method == http.MethodPut {
+		var m store.Models
+		if !decode(w, r, &m) {
+			return
+		}
+		if err := s.st.SetModels(r.Context(), m); err != nil {
+			s.storeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, m)
+		return
+	}
+	m, err := s.st.Models(r.Context())
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
 type createRequest struct {
+	Tier *string `json:"tier"`
 	store.NewJob
 	RequireApproval bool `json:"require_approval,omitempty"`
 }
@@ -83,6 +107,13 @@ func (s *server) createJob(w http.ResponseWriter, r *http.Request, p auth.Princi
 	var req createRequest
 	if !decode(w, r, &req) {
 		return
+	}
+	if req.Tier != nil {
+		if *req.Tier == "" {
+			writeErr(w, http.StatusBadRequest, "validation", "tier cannot be empty")
+			return
+		}
+		req.NewJob.Tier = *req.Tier
 	}
 	// A propose-only principal (e.g. Muse) can never enqueue directly.
 	requireApproval := req.RequireApproval || !p.Has(auth.ScopeCreate)
