@@ -1,0 +1,102 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+// TestMain lets a test run the real main() in a child process: set
+// AJQ_TEST_RUN_MAIN=1 and pass ajq's arguments after "--".
+func TestMain(m *testing.M) {
+	if os.Getenv("AJQ_TEST_RUN_MAIN") == "1" {
+		for i, a := range os.Args {
+			if a == "--" {
+				os.Args = append([]string{"ajq"}, os.Args[i+1:]...)
+				break
+			}
+		}
+		main()
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// runAjq runs ajq with args in a child process, without a token.
+func runAjq(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], append([]string{"-test.run=^$", "--"}, args...)...)
+	cmd.Env = append(os.Environ(), "AJQ_TEST_RUN_MAIN=1", "AJQ_TOKEN=", "AJQ_TOKEN_FILE=")
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// withStdin runs fn with os.Stdin reading input.
+func withStdin(t *testing.T, input string, fn func()) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(input); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	old := os.Stdin
+	os.Stdin = r
+	defer func() { os.Stdin = old; r.Close() }()
+	fn()
+}
+
+func TestTokenHashRejectsEmptyInput(t *testing.T) {
+	for _, in := range []string{"", "  \n"} {
+		withStdin(t, in, func() {
+			if err := cmdToken([]string{"hash"}); err == nil {
+				t.Errorf("token hash with input %q: want an error, got none", in)
+			}
+		})
+	}
+}
+
+func TestTokenHashAcceptsToken(t *testing.T) {
+	withStdin(t, "some-token\n", func() {
+		if err := cmdToken([]string{"hash"}); err != nil {
+			t.Fatalf("token hash: %v", err)
+		}
+	})
+}
+
+func TestJobWithoutSubcommandListsSubcommands(t *testing.T) {
+	err := cmdJob(nil)
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	for _, sub := range []string{"submit", "list", "get", "events", "approve", "cancel"} {
+		if !strings.Contains(err.Error(), sub) {
+			t.Errorf("error %q does not name %q", err, sub)
+		}
+	}
+}
+
+func TestJobHelpNeedsNoToken(t *testing.T) {
+	t.Setenv("AJQ_TOKEN", "")
+	t.Setenv("AJQ_TOKEN_FILE", "")
+	for _, h := range []string{"-h", "--help", "help"} {
+		if err := cmdJob([]string{h}); err != nil {
+			t.Errorf("ajq job %s: %v", h, err)
+		}
+	}
+}
+
+func TestJobSubcommandHelpNeedsNoToken(t *testing.T) {
+	for _, sub := range []string{"submit", "list"} {
+		out, err := runAjq(t, "job", sub, "-h")
+		if err != nil {
+			t.Errorf("ajq job %s -h: %v\n%s", sub, err, out)
+		}
+		if !strings.Contains(out, "Usage") {
+			t.Errorf("ajq job %s -h printed no usage:\n%s", sub, out)
+		}
+	}
+}

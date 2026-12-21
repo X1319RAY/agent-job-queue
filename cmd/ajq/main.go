@@ -27,6 +27,9 @@ import (
 
 var version = "dev" // set with -ldflags "-X main.version=..."
 
+// docsURL is where the help points: users of a release binary have no checkout.
+const docsURL = "https://github.com/X1319RAY/agent-job-queue/blob/main/"
+
 const usage = `ajq - a reliable job queue for CLI AI agents
 
 Usage:
@@ -40,7 +43,27 @@ Usage:
 
 Environment: AJQ_DB, AJQ_LISTEN, AJQ_TOKENS_FILE (server); AJQ_URL, AJQ_TOKEN or AJQ_TOKEN_FILE (job);
              AJQ_TOKEN (worker, overrides token_file).
+
+Run "ajq <command> -h" for the options of each command.
+Docs: https://github.com/X1319RAY/agent-job-queue
 `
+
+const jobUsage = `Usage: ajq job <subcommand>
+
+  submit -f FILE [--require-approval]   register a job (FILE "-" reads stdin)
+  list [--state S] [--root ID]          list jobs, newest first
+  get ID                                show one job
+  events ID                             show a job's event history
+  approve ID                            approve an awaiting_approval job
+  cancel ID                             cancel a job
+
+Job JSON fields: ` + docsURL + `docs/api.md (POST /jobs)
+Example job:     ` + docsURL + `examples/job.example.json
+States: awaiting_approval, queued, running, succeeded, dead, cancelled
+Environment: AJQ_URL (default http://127.0.0.1:8080), AJQ_TOKEN or AJQ_TOKEN_FILE
+`
+
+const jobStates = "awaiting_approval | queued | running | succeeded | dead | cancelled"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -138,6 +161,13 @@ func cmdReap(args []string, logger *slog.Logger) error {
 func cmdWorker(args []string, logger *slog.Logger) error {
 	fs := flag.NewFlagSet("worker", flag.ExitOnError)
 	cfgPath := fs.String("config", "", "worker config file (JSON)")
+	fs.Usage = func() {
+		fmt.Fprintln(fs.Output(), "Usage: ajq worker --config FILE")
+		fs.PrintDefaults()
+		fmt.Fprintln(fs.Output(), "\nExample config:", docsURL+"examples/worker.example.json")
+		fmt.Fprintln(fs.Output(), "Setup guide:   ", docsURL+"docs/operations.md")
+		fmt.Fprintln(fs.Output(), "AJQ_TOKEN, if set, overrides token_file.")
+	}
 	fs.Parse(args)
 	if *cfgPath == "" {
 		return fmt.Errorf("--config is required")
@@ -175,14 +205,25 @@ func apiClient() (*client.Client, error) {
 
 func cmdJob(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("job: missing subcommand")
+		return fmt.Errorf("job: missing subcommand (submit | list | get | events | approve | cancel); see ajq job -h")
 	}
-	c, err := apiClient()
-	if err != nil {
-		return err
+	switch args[0] {
+	case "-h", "--help", "help":
+		fmt.Print(jobUsage)
+		return nil
 	}
 	ctx := context.Background()
 	var out json.RawMessage
+	// The client is made only when a request is sent, so "-h" works without a token.
+	do := func(method, path string, body any) error {
+		c, err := apiClient()
+		if err != nil {
+			return err
+		}
+		_, err = c.Do(ctx, method, path, body, &out)
+		return err
+	}
+	var err error
 	needID := func() (string, error) {
 		if len(args) < 2 {
 			return "", fmt.Errorf("job %s: missing job id", args[0])
@@ -194,6 +235,12 @@ func cmdJob(args []string) error {
 		fs := flag.NewFlagSet("submit", flag.ExitOnError)
 		file := fs.String("f", "", "job JSON file (- for stdin)")
 		approval := fs.Bool("require-approval", false, "create as awaiting_approval")
+		fs.Usage = func() {
+			fmt.Fprintln(fs.Output(), "Usage: ajq job submit -f FILE [--require-approval]")
+			fs.PrintDefaults()
+			fmt.Fprintln(fs.Output(), "\nJob JSON fields:", docsURL+"docs/api.md (POST /jobs)")
+			fmt.Fprintln(fs.Output(), "Example job:    ", docsURL+"examples/job.example.json")
+		}
 		fs.Parse(args[1:])
 		var b []byte
 		if *file == "-" {
@@ -211,10 +258,10 @@ func cmdJob(args []string) error {
 		if *approval {
 			body["require_approval"] = true
 		}
-		_, err = c.Do(ctx, http.MethodPost, "/jobs", body, &out)
+		err = do(http.MethodPost, "/jobs", body)
 	case "list":
 		fs := flag.NewFlagSet("list", flag.ExitOnError)
-		state := fs.String("state", "", "filter by state")
+		state := fs.String("state", "", "filter by state: "+jobStates)
 		root := fs.String("root", "", "filter by root job id")
 		fs.Parse(args[1:])
 		q := url.Values{}
@@ -224,7 +271,7 @@ func cmdJob(args []string) error {
 		if *root != "" {
 			q.Set("root_id", *root)
 		}
-		_, err = c.Do(ctx, http.MethodGet, "/jobs?"+q.Encode(), nil, &out)
+		err = do(http.MethodGet, "/jobs?"+q.Encode(), nil)
 	case "get", "events", "approve", "cancel":
 		id, idErr := needID()
 		if idErr != nil {
@@ -232,11 +279,11 @@ func cmdJob(args []string) error {
 		}
 		switch args[0] {
 		case "get":
-			_, err = c.Do(ctx, http.MethodGet, "/jobs/"+id, nil, &out)
+			err = do(http.MethodGet, "/jobs/"+id, nil)
 		case "events":
-			_, err = c.Do(ctx, http.MethodGet, "/jobs/"+id+"/events", nil, &out)
+			err = do(http.MethodGet, "/jobs/"+id+"/events", nil)
 		default:
-			_, err = c.Do(ctx, http.MethodPost, "/jobs/"+id+"/"+args[0], nil, &out)
+			err = do(http.MethodPost, "/jobs/"+id+"/"+args[0], nil)
 		}
 	default:
 		return fmt.Errorf("job: unknown subcommand %q", args[0])
@@ -276,11 +323,21 @@ func cmdToken(args []string) error {
 		fmt.Printf("token:  %s\nsha256: %s\n", tok, auth.HashToken(tok))
 		fmt.Fprintln(os.Stderr, "Give the token to its client; put only the sha256 into the tokens file.")
 	case "hash":
+		fs := flag.NewFlagSet("token hash", flag.ExitOnError)
+		fs.Usage = func() {
+			fmt.Fprintln(fs.Output(), "Usage: ajq token hash < TOKEN_FILE")
+			fmt.Fprintln(fs.Output(), "Reads a token from stdin and prints its sha256 for the tokens file.")
+		}
+		fs.Parse(args[1:])
 		b, err := readAll(os.Stdin)
 		if err != nil {
 			return err
 		}
-		fmt.Println(auth.HashToken(strings.TrimSpace(string(b))))
+		tok := strings.TrimSpace(string(b))
+		if tok == "" {
+			return fmt.Errorf("token hash: no token on stdin")
+		}
+		fmt.Println(auth.HashToken(tok))
 	default:
 		return fmt.Errorf("token: unknown subcommand %q", args[0])
 	}
