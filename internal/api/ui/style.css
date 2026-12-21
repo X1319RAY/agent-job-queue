@@ -131,6 +131,12 @@ kbd { border: 1px solid var(--outline); border-bottom-width: 2px; border-radius:
 .mini { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--c);
   color: #fff; font-size: 10px; font-weight: 700; line-height: 1; letter-spacing: -.02em; }
 .mini.sq { border-radius: 5px; }
+.mach { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 9px; font-size: 11px; font-weight: 700;
+  letter-spacing: .02em; color: var(--c); background: color-mix(in srgb, var(--c) 12%, transparent); border: 1.5px solid var(--c); line-height: 1; }
+.mach.solid { color: #fff; background: var(--c); border-color: color-mix(in srgb, var(--c) 70%, #fff); }
+.mach.unset { color: var(--muted); background: transparent; border: 1.5px dashed var(--outline); font-weight: 400; }
+@media (prefers-color-scheme: dark) { .mach:not(.solid):not(.unset) { color: color-mix(in srgb, var(--c) 55%, #fff); } }
+.flow.big .mach { height: 22px; padding: 0 9px; font-size: 12px; border-radius: 11px; }
 .flow .env.unset .mini { outline: 1.5px dashed var(--outline); outline-offset: 1px; }
 .flow.big { font-size: 14px; padding: 3px 12px 3px 3px; border-radius: 18px; gap: 6px; }
 .flow.big .mini { width: 24px; height: 24px; font-size: 12px; }

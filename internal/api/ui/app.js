@@ -189,7 +189,7 @@ function renderWorkers() {
   box.replaceChildren(...view.workers.map((w) => el("span", {
     class: "agent " + (w.online ? "ok" : "off"),
     title: (w.online ? "接続中" : "未接続") + `(${w.name})` + (w.last_seen ? ` 最終 ${fmtTime(w.last_seen)}` : "") },
-  w.display_name, w.online ? ` ${w.agents.join("・") || "—"}` : " 未接続")));
+  machine(w.name, true), w.online ? ` ${w.agents.join("・") || "—"}` : " 未接続")));
 }
 
 function envTag(j) {
@@ -217,6 +217,25 @@ function initials(name, isAgent) {
   return isAgent ? s.charAt(0).toUpperCase() + s.charAt(1).toLowerCase() : s.charAt(0).toUpperCase();
 }
 
+// Machines (workers) get their own palette and shape, a pill with the short
+// name, so "MV" and "DW" never look like a person or an agent. The colour
+// comes from the token name, so it stays the same however many are added.
+const MACHINE_PALETTE = ["#0f766e", "#7c5a12", "#a21caf", "#4338ca", "#be123c", "#15803d", "#c2410c", "#0369a1"];
+
+function machineColor(name) {
+  let h = 0;
+  for (const ch of name || "") h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  return MACHINE_PALETTE[h % MACHINE_PALETTE.length];
+}
+
+// machine(name) is the badge for a worker; "" means not decided yet.
+function machine(name, solid) {
+  if (!name) return el("span", { class: "mach unset", title: "実行先は未定" }, "未定");
+  const e = el("span", { class: "mach" + (solid ? " solid" : ""), title: name }, workerName(name));
+  e.style.setProperty("--c", machineColor(name));
+  return e;
+}
+
 function mini(name, isAgent) {
   const e = el("span", { class: "mini" + (isAgent ? " sq" : ""), "aria-hidden": "true" }, initials(name, isAgent));
   e.style.setProperty("--c", colorFor(name)); // CSSOM, which the CSP allows (unlike style attributes)
@@ -231,7 +250,7 @@ function flow(j, big) {
   return el("span", { class: "flow" + (big ? " big" : ""), title: `${who === "system" ? "ajq(自動)" : who} から ${envLabel(j)} へ。${envTitle(j)}` },
     el("span", { class: "who" }, mini(who, false), who === "system" ? "自動" : who),
     el("span", { class: "arrow", "aria-label": "から" }, "→"),
-    el("span", { class: "env" + (w ? "" : " unset") }, mini(j.agent, true), envLabel(j)));
+    el("span", { class: "env" + (w ? "" : " unset") }, mini(j.agent, true), agentName(j.agent), machine(w)));
 }
 
 function statePill(state) {
