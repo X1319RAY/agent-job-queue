@@ -196,6 +196,44 @@ function envTag(j) {
   return el("span", { class: "tag env" + (jobWorker(j) ? "" : " unset"), title: envTitle(j) }, envLabel(j));
 }
 
+// --- who asks whom: a coloured icon for the requester and for the agent ---
+
+// Fixed colours for the names seen every day; any other name gets one from
+// the palette by a hash, so it keeps the same colour on every screen.
+const KNOWN_COLORS = { reed: "#3f6fd8", muse: "#8e44ad", system: "#6b6b75", claude: "#d4702a", codex: "#178a73" };
+const PALETTE = ["#c2417a", "#5b6ee1", "#2f8f9e", "#9a7b16", "#7a52c7", "#3d8b3d", "#c4542d", "#4f6b8a"];
+
+function colorFor(name) {
+  if (KNOWN_COLORS[name]) return KNOWN_COLORS[name];
+  let h = 0;
+  for (const ch of name || "") h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  return PALETTE[h % PALETTE.length];
+}
+
+// Two letters for agents (claude and codex share a first letter), one for people.
+function initials(name, isAgent) {
+  if (name === "system") return "⚙";
+  const s = (name || "?").replace(/[^A-Za-z0-9぀-ヿ一-鿿]/g, "");
+  return isAgent ? s.charAt(0).toUpperCase() + s.charAt(1).toLowerCase() : s.charAt(0).toUpperCase();
+}
+
+function mini(name, isAgent) {
+  const e = el("span", { class: "mini" + (isAgent ? " sq" : ""), "aria-hidden": "true" }, initials(name, isAgent));
+  e.style.setProperty("--c", colorFor(name)); // CSSOM, which the CSP allows (unlike style attributes)
+  return e;
+}
+
+// flow shows "requester → agent@worker". Review and fix jobs are made by ajq
+// itself, so their requester reads "自動".
+function flow(j, big) {
+  const who = j.created_by || "?";
+  const w = jobWorker(j);
+  return el("span", { class: "flow" + (big ? " big" : ""), title: `${who === "system" ? "ajq(自動)" : who} から ${envLabel(j)} へ。${envTitle(j)}` },
+    el("span", { class: "who" }, mini(who, false), who === "system" ? "自動" : who),
+    el("span", { class: "arrow", "aria-label": "から" }, "→"),
+    el("span", { class: "env" + (w ? "" : " unset") }, mini(j.agent, true), envLabel(j)));
+}
+
 function statePill(state) {
   const s = STATE[state] || { label: state };
   return el("span", { class: `pill st-${state}` }, s.label);
@@ -404,12 +442,12 @@ function jobRow(j, child) {
   const meta = el("div", { class: "meta" },
     statePill(j.state),
     reviewPill(j.kind === "produce" ? j.review_status : ""),
-    envTag(j),
+    flow(j),
     permTag(j.permission),
     el("span", { class: "tag mono", title: "作業ディレクトリ: " + j.workdir }, project(j.workdir)),
     j.mode === "resume" && j.kind === "produce" ? el("span", { class: "tag" }, "続き") : "",
     j.attempt > 1 || j.state === "dead" ? el("span", { class: "tag" }, `試行 ${j.attempt}/${j.max_attempts}`) : "",
-    j.created_by !== "system" ? el("span", {}, `${j.created_by} から`) : "");
+    "");
   const side = el("div", { class: "side" },
     el("span", { title: "作成 " + fmtTime(j.created_at) }, fmtAgo(j.created_at)),
     duration(j) ? el("span", {}, "所要 " + duration(j)) : "");
@@ -543,9 +581,9 @@ async function renderDetail(id) {
       el("button", { type: "button", class: "icon-btn", title: "閉じる(Esc)", "aria-label": "閉じる", onclick: closeDetail }, "✕")),
     el("div", { class: "detail-sub" },
       statePill(j.state), reviewPill(j.review_status),
-      envTag(j), permTag(j.permission),
+      flow(j, true), permTag(j.permission),
       el("span", { class: "tag mono", title: "作業ディレクトリ: " + j.workdir }, project(j.workdir)),
-      el("span", { class: "muted small" }, `${j.created_by} が ${fmtAgo(j.created_at)}に登録`)),
+      el("span", { class: "muted small" }, `${fmtAgo(j.created_at)}に登録`)),
     el("div", { class: "detail-nav" },
       el("button", { type: "button", class: "btn text small", onclick: () => setRoot(root) }, "このワークフローだけ表示"),
       j.parent_id ? el("button", { type: "button", class: "btn text small", onclick: () => select(j.parent_id) }, "親ジョブへ") : ""),

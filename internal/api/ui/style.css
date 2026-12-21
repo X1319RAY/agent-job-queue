@@ -122,6 +122,19 @@ kbd { border: 1px solid var(--outline); border-bottom-width: 2px; border-radius:
 .meta { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 4px; color: var(--muted); font-size: 12px; align-items: center; }
 .tag { padding: 1px 8px; border-radius: 6px; background: var(--surface-2); white-space: nowrap; }
 .tag.env { font-weight: 600; }
+.flow { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px 1px 2px; border-radius: 14px;
+  background: var(--surface-2); white-space: nowrap; font-size: 12px; }
+.flow .who, .flow .env { display: inline-flex; align-items: center; gap: 4px; }
+.flow .env { font-weight: 600; }
+.flow .env.unset { font-weight: 400; color: var(--muted); }
+.flow .arrow { color: var(--muted); }
+.mini { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--c);
+  color: #fff; font-size: 10px; font-weight: 700; line-height: 1; letter-spacing: -.02em; }
+.mini.sq { border-radius: 5px; }
+.flow .env.unset .mini { outline: 1.5px dashed var(--outline); outline-offset: 1px; }
+.flow.big { font-size: 14px; padding: 3px 12px 3px 3px; border-radius: 18px; gap: 6px; }
+.flow.big .mini { width: 24px; height: 24px; font-size: 12px; }
+.job.selected .flow { background: color-mix(in srgb, var(--card) 65%, transparent); }
 .tag.env.unset { background: transparent; border: 1px dashed var(--outline); font-weight: 400; }
 .select-pill { border: 1px solid var(--outline); background: var(--card); border-radius: 8px; padding: 6px 10px; font-size: 13px; }
 .tag.write { background: var(--warn-bg); color: var(--warn); }
