@@ -24,20 +24,20 @@ const (
 
 func newTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "jobs.db"), store.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
 	cfg := fmt.Sprintf(`{"tokens":[
 		{"name":"reed","sha256":"%s","scopes":["jobs:read","jobs:create","jobs:approve","jobs:cancel"]},
-		{"name":"win-worker","sha256":"%s","scopes":["worker"]},
+		{"name":"win-worker","display_name":"MV","sha256":"%s","scopes":["worker"]},
 		{"name":"muse","sha256":"%s","scopes":["jobs:read","jobs:propose"]}]}`,
 		auth.HashToken(tokReed), auth.HashToken(tokWorker), auth.HashToken(tokMuse))
 	ts, err := auth.Parse([]byte(cfg))
 	if err != nil {
 		t.Fatal(err)
 	}
+	st, err := store.Open(filepath.Join(t.TempDir(), "jobs.db"), store.Options{IsWorker: ts.IsWorker})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
 	srv := httptest.NewServer(New(st, ts, nil))
 	t.Cleanup(srv.Close)
 	return srv
@@ -237,5 +237,41 @@ func TestCreateAcceptsTitle(t *testing.T) {
 	body["title"] = "two\nlines"
 	if code, _ := call(t, srv, tokReed, "POST", "/jobs", body); code != 400 {
 		t.Errorf("multi-line title = %d, want 400", code)
+	}
+}
+
+func TestWorkersListsDisplayNames(t *testing.T) {
+	srv := newTestServer(t)
+	code, body := call(t, srv, tokReed, "GET", "/workers", nil)
+	if code != 200 {
+		t.Fatalf("GET /workers = %d", code)
+	}
+	ws, _ := body["workers"].([]any)
+	if len(ws) != 1 {
+		t.Fatalf("workers = %v", body["workers"])
+	}
+	w := ws[0].(map[string]any)
+	if w["name"] != "win-worker" || w["display_name"] != "MV" {
+		t.Fatalf("worker = %v", w)
+	}
+}
+
+func TestCreateWithTargetWorker(t *testing.T) {
+	srv := newTestServer(t)
+	body := newJobBody("aimed")
+	body["target_worker"] = "win-worker"
+	code, j := call(t, srv, tokReed, "POST", "/jobs", body)
+	if code != 201 || j["target_worker"] != "win-worker" {
+		t.Fatalf("POST /jobs = %d target_worker=%v", code, j["target_worker"])
+	}
+	body = newJobBody("typo")
+	body["target_worker"] = "win-wroker"
+	if code, _ := call(t, srv, tokReed, "POST", "/jobs", body); code != 400 {
+		t.Errorf("unknown target_worker = %d, want 400", code)
+	}
+	body = newJobBody("not-a-worker")
+	body["target_worker"] = "reed"
+	if code, _ := call(t, srv, tokReed, "POST", "/jobs", body); code != 400 {
+		t.Errorf("target_worker naming a non-worker token = %d, want 400", code)
 	}
 }

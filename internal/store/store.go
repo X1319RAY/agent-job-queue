@@ -30,6 +30,9 @@ type Options struct {
 	PauseBase      time.Duration     // agent pause after the first rate limit; doubles
 	PauseMax       time.Duration     // agent pause cap (unless the worker reports a longer retry-after)
 	ReviewAgentFor map[string]string // producer agent -> reviewer agent
+	// IsWorker reports whether a name belongs to a worker, so that a job
+	// cannot be aimed at a worker that does not exist. Nil accepts any name.
+	IsWorker func(name string) bool
 }
 
 func (o *Options) setDefaults() {
@@ -128,7 +131,7 @@ func (s *Store) now() int64 { return s.opts.Now().UnixMilli() }
 
 const jobColumns = `id, idempotency_key, parent_id, root_id, kind, agent, review_agent, mode,
 permission, workdir, prompt, output_schema, expected_artifacts, state, attempt, max_attempts,
-not_before, lease_owner, lease_until, pin_worker, agent_session_id, result_json, error_class,
+not_before, lease_owner, lease_until, target_worker, agent_session_id, result_json, error_class,
 error_message, auto_review, review_round, max_review_rounds, review_status, created_by,
 started_at, finished_at, created_at, updated_at, title`
 
@@ -153,7 +156,7 @@ func scanJob(r rowScanner) (Job, error) {
 		return j, err
 	}
 	j.ParentID, j.RootID, j.ReviewAgent = parent.String, root.String, reviewAgent.String
-	j.LeaseOwner, j.PinWorker, j.AgentSessionID = owner.String, pin.String, sess.String
+	j.LeaseOwner, j.TargetWorker, j.AgentSessionID = owner.String, pin.String, sess.String
 	j.ErrorClass, j.ErrorMessage, j.ReviewStatus = errClass.String, errMsg.String, reviewStatus.String
 	j.Title = title.String
 	if schema.Valid {

@@ -8,12 +8,14 @@ import (
 
 func TestExampleConfigLoads(t *testing.T) {
 	t.Setenv("AJQ_TOKEN", "dummy")
-	cfg, err := LoadConfig(filepath.Join("..", "..", "examples", "worker.example.json"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(cfg.Adapters) != 2 || cfg.Timeouts["claude"] == 0 {
-		t.Fatalf("cfg = %+v", cfg)
+	for _, name := range []string{"worker.example.json", "worker.dw.example.json"} {
+		cfg, err := LoadConfig(filepath.Join("..", "..", "examples", name), nil)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(cfg.Adapters) != 2 || cfg.Timeouts["claude"] == 0 {
+			t.Fatalf("%s: cfg = %+v", name, cfg)
+		}
 	}
 }
 

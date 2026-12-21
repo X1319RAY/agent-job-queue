@@ -465,3 +465,53 @@ func TestCreateJobTitle(t *testing.T) {
 		}
 	}
 }
+
+// A job aimed at one worker is claimed only by that worker.
+func TestClaimHonoursTargetWorker(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	nj := produceJob("dw-only")
+	nj.TargetWorker = "dw-worker"
+	j := mustCreate(t, s, nj)
+	if j.TargetWorker != "dw-worker" {
+		t.Fatalf("target_worker = %q", j.TargetWorker)
+	}
+	if got, _ := s.Claim(ctx, "mv-worker", []string{"claude"}); got != nil {
+		t.Fatalf("mv-worker claimed a job aimed at dw-worker")
+	}
+	if got := mustClaim(t, s, "dw-worker", "claude"); got.ID != j.ID {
+		t.Fatalf("dw-worker claimed %s, want %s", got.ID, j.ID)
+	}
+}
+
+// Jobs without a target stay open to every worker, as before.
+func TestClaimWithoutTargetWorkerIsOpen(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	a := mustCreate(t, s, produceJob("any-1"))
+	b := mustCreate(t, s, produceJob("any-2"))
+	if got := mustClaim(t, s, "mv-worker", "claude"); got.ID != a.ID {
+		t.Fatalf("mv-worker claimed %s", got.ID)
+	}
+	if got := mustClaim(t, s, "dw-worker", "claude"); got.ID != b.ID {
+		t.Fatalf("dw-worker claimed %s", got.ID)
+	}
+}
+
+// The store accepts only worker names the caller says exist.
+func TestCreateRejectsUnknownTargetWorker(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "jobs.db")
+	s, err := Open(path, Options{IsWorker: func(n string) bool { return n == "dw-worker" }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	nj := produceJob("typo")
+	nj.TargetWorker = "dw-wroker"
+	if _, _, err := s.CreateJob(context.Background(), nj, "reed", false); !errors.Is(err, ErrValidation) {
+		t.Fatalf("unknown target_worker: got %v, want ErrValidation", err)
+	}
+	nj.TargetWorker = "dw-worker"
+	if _, _, err := s.CreateJob(context.Background(), nj, "reed", false); err != nil {
+		t.Fatalf("known target_worker: %v", err)
+	}
+}

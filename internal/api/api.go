@@ -47,6 +47,7 @@ func New(st *store.Store, tokens *auth.TokenStore, logger *slog.Logger) http.Han
 	mux.HandleFunc("POST /jobs/{id}/cancel", s.authed(s.cancel, auth.ScopeCancel))
 	mux.HandleFunc("GET /agents", s.authed(s.agents, auth.ScopeRead))
 	mux.HandleFunc("GET /whoami", s.authed(s.whoami, auth.ScopeRead))
+	mux.HandleFunc("GET /workers", s.authed(s.workers, auth.ScopeRead))
 	return mux
 }
 
@@ -250,6 +251,12 @@ func (s *server) whoami(w http.ResponseWriter, _ *http.Request, p auth.Principal
 	}
 	sort.Strings(scopes)
 	writeJSON(w, http.StatusOK, map[string]any{"name": p.Name, "scopes": scopes})
+}
+
+// workers lists the workers a job can be aimed at (target_worker), with the
+// names people know the machines by.
+func (s *server) workers(w http.ResponseWriter, _ *http.Request, _ auth.Principal) {
+	writeJSON(w, http.StatusOK, map[string]any{"workers": s.tokens.Workers()})
 }
 
 func (s *server) agents(w http.ResponseWriter, r *http.Request, _ auth.Principal) {

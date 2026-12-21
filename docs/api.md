@@ -6,7 +6,7 @@
 
 | スコープ | 許可される操作 | 想定する担当 |
 | --- | --- | --- |
-| `jobs:read` | `GET /jobs`、`GET /jobs/{id}`、`GET /jobs/{id}/events`、`GET /agents`、`GET /whoami` | 人間、Muse |
+| `jobs:read` | `GET /jobs`、`GET /jobs/{id}`、`GET /jobs/{id}/events`、`GET /agents`、`GET /workers`、`GET /whoami` | 人間、Muse |
 | `jobs:create` | `POST /jobs`(`queued`。`require_approval` で承認待ちにもできる) | 人間、自分の AI(Muse など) |
 | `jobs:propose` | `POST /jobs`(常に `awaiting_approval`) | 承認を挟みたい依頼主 |
 | `jobs:approve` | `POST /jobs/{id}/approve` | 人間 |
@@ -45,6 +45,7 @@
 {
   "idempotency_key": "必須。最大200文字",
   "title": "任意。何をするジョブかを1行で(最大200文字、改行不可)",
+  "target_worker": "任意。このワーカーだけが実行する(worker スコープのトークン名。GET /workers)",
   "kind": "produce",
   "agent": "claude",
   "review_agent": "codex",
@@ -62,6 +63,9 @@
 }
 ```
 - `title` は前後の空白を除いて保存する。レビューと修正の子ジョブは、ルートの `title` を引き継ぐ。無ければ画面がプロンプトの先頭から見出しを作る。
+- `target_worker` を省くと、`agent` を持つどのワーカーでも claim できる(今までどおり)。指定すると、その名前のワーカーだけが claim する。
+  worker スコープを持つトークンの名前でなければ 400(`validation`)。タイプミスでジョブが永久に待つのを防ぐため。
+  指定したワーカーがその `agent` を持っていない(設定の `agents` に無い)と、ジョブは進まない。
 - `kind` は `produce` だけ受け付ける(`review` と `fix` はワークフローが作る)。
 - `expected_artifacts` は成果物ディレクトリからの相対パス(`/` 区切り、`..` 不可)。
 - 応答: 新規なら 201、同じ `idempotency_key` が既にあれば既存のジョブを 200 で返す(本文の違いは見ない)。
@@ -110,6 +114,11 @@ Job。
 
 ### `POST /jobs/{id}/approve`、`POST /jobs/{id}/cancel`
 本文なし。Job を返す。
+
+### `GET /workers`
+`{"workers": [{"name": "ubuntu-worker", "display_name": "DW"}, {"name": "win-worker", "display_name": "MV"}]}`(名前順)。
+worker スコープを持つトークンの一覧。`display_name` は tokens.json の `display_name`、無ければ `name`。
+ブラウザ画面は、担当を「Claude@MV」(担当@表示名)の形で出すのに使う。`jobs:read` が要る。
 
 ### `GET /agents`
 `{"agents": [{"agent","paused_until","reason","consecutive_limits","updated_at"}]}`

@@ -53,8 +53,8 @@ func TestProduceSuccessCreatesCrossVendorReadOnlyReview(t *testing.T) {
 	if len(rv.OutputSchema) == 0 {
 		t.Fatalf("review job must carry the review output schema")
 	}
-	if rv.PinWorker != "win" {
-		t.Fatalf("review must be pinned to the producing worker, got %q", rv.PinWorker)
+	if rv.TargetWorker != "win" {
+		t.Fatalf("review must be pinned to the producing worker, got %q", rv.TargetWorker)
 	}
 }
 
@@ -227,5 +227,27 @@ func TestWorkflowChildrenInheritTitle(t *testing.T) {
 	fix := mustClaim(t, s, "win", "claude")
 	if fix.Kind != KindFix || fix.Title != "README を直す" {
 		t.Fatalf("fix kind=%s title=%q", fix.Kind, fix.Title)
+	}
+}
+
+// Review and fix jobs run on the worker the root was aimed at.
+func TestWorkflowChildrenFollowTargetWorker(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	nj := produceJob("k")
+	nj.TargetWorker = "dw"
+	mustCreate(t, s, nj)
+	completeNext(t, s, "dw", []string{"claude"}, `{"text":"v1"}`, "sess-A")
+	if j, _ := s.Claim(context.Background(), "mv", []string{"codex"}); j != nil {
+		t.Fatalf("mv claimed the review of a dw job")
+	}
+	rv := completeNext(t, s, "dw", []string{"codex"}, reviewResult("changes_requested", "a"), "")
+	if rv.TargetWorker != "dw" {
+		t.Fatalf("review target_worker = %q", rv.TargetWorker)
+	}
+	if j, _ := s.Claim(context.Background(), "mv", []string{"claude"}); j != nil {
+		t.Fatalf("mv claimed the fix of a dw job")
+	}
+	if fix := mustClaim(t, s, "dw", "claude"); fix.Kind != KindFix || fix.TargetWorker != "dw" {
+		t.Fatalf("fix kind=%s target=%q", fix.Kind, fix.TargetWorker)
 	}
 }

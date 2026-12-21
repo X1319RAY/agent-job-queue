@@ -3,17 +3,28 @@
     {
       "name": "reed",
       "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
-      "scopes": ["jobs:read", "jobs:create", "jobs:approve", "jobs:cancel"]
+      "scopes": [
+        "jobs:read",
+        "jobs:create",
+        "jobs:approve",
+        "jobs:cancel"
+      ]
     },
     {
       "name": "win-worker",
       "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
-      "scopes": ["worker"]
+      "scopes": [
+        "worker"
+      ],
+      "display_name": "MV"
     },
     {
       "name": "muse",
       "sha256": "0000000000000000000000000000000000000000000000000000000000000003",
-      "scopes": ["jobs:read", "jobs:propose"]
+      "scopes": [
+        "jobs:read",
+        "jobs:propose"
+      ]
     }
   ]
 }

@@ -29,6 +29,14 @@ ajq.exe token new --out C:\ajq\win-worker.token       # ワーカー用(その�
 書式は `examples/tokens.example.json` を参照してください(スコープは [api.md](api.md#スコープ))。
 トークンファイルを変更したら、サーバーを再起動します。
 
+ワーカーのトークンには、`display_name` に人が呼ぶマシンの名前を書きます(例: `win-worker` → `MV`、`ubuntu-worker` → `DW`)。
+ブラウザ画面は、担当を「Claude@MV」のように出します。トークン名(ワーカー名)は変えずに済みます。
+トークン名は、ジョブの `target_worker` や `lease_owner` に入る名前です。
+
+```json
+{"name": "win-worker", "display_name": "MV", "sha256": "...", "scopes": ["worker"]}
+```
+
 ## サーバー(Ubuntu)
 
 ### 手動で起動する
@@ -58,6 +66,16 @@ sudo loginctl enable-linger "$USER"   # ログアウト中や再起動後も動�
 ```
 
 - 状態とログ: `systemctl --user status ajq-server`、`journalctl --user -u ajq-server`。
+- **版を上げる前に DB をバックアップします。** 新しい版は、起動時に DB のマイグレーションを自動で行います(`PRAGMA user_version` で管理。適用済みのものは飛ばします)。
+  実行中のジョブが無いことを確かめてから、サーバーが動いたままでも取れる SQLite のオンラインバックアップを使います。
+
+  ```bash
+  ajq job list --state running                # 空であることを確かめる
+  python3 -c "import sqlite3; s=sqlite3.connect('$HOME/ajq-trial/ajq.db'); d=sqlite3.connect('$HOME/ajq-trial/ajq.db.bak-'+__import__('time').strftime('%Y%m%d-%H%M')); s.backup(d)"
+  # sqlite3 コマンドがあれば: sqlite3 ~/ajq-trial/ajq.db ".backup ~/ajq-trial/ajq.db.bak-$(date +%Y%m%d-%H%M)"
+  ```
+
+  戻すときは、サーバーを止めてバックアップを `ajq.db` に置き換え、`ajq.db-wal` と `ajq.db-shm` を消してから、前のバイナリ(`ajq.old`)で起動します。
 - チェックアウトから作り直して入れ替えるときは、`scripts/redeploy-server.sh` を使います。手順は次のとおりです。
   1. ユニットの `ExecStart` にあるバイナリをビルドし直して置き換えます。前のバイナリは `<バイナリ>.old` に残します。
   2. サービスを再起動し、`/healthz` を確かめます。
@@ -130,12 +148,31 @@ $lnk.Save()
 - `claude` が `.cmd` のシム(npm で入れた場合)だと、引数の扱いで問題が起きることがあります。ネイティブの `claude.exe` を `command` に絶対パスで指定することを勧めます([open-questions.md](open-questions.md) を参照)。
 - ジョブごとのログは `data_dir\logs\<job_id>\attempt-<n>\`、送信待ちは `data_dir\outbox\` にあります。
 
+## ワーカー(Linux。例: DW = dynabook-white)
+
+サーバーと同じマシンでもワーカーを動かせます。`examples/worker.dw.example.json` が元です。
+
+- `agents` に `claude` を加えると、claude のジョブも受けます。MV(Windows)と両方が claude を持つと、`target_worker` の無い claude のジョブは、先に claim した方が実行します。
+  作業ディレクトリが片方にしか無いジョブは、`target_worker` で実行先を指定します。指定しないと、もう一方が claim して `forbidden_workdir` で失敗します。
+- `allowed_workdirs` には、そのマシンの作業ディレクトリだけを書きます。
+- `claude.command` と `codex.command` は絶対パスで書きます(`which claude`)。systemd や cron から起動すると、`PATH` に `~/.local/bin` が入らないことがあるためです。
+- 起動: `ajq worker --config ~/ajq-trial/worker-dw.json`。トークンの `display_name` を `DW` にしておくと、画面で「Claude@DW」と出ます。
+
+## 実行環境(ワーカー)を指定する
+
+- ジョブの `target_worker` に、ワーカーのトークン名を書きます(CLI では `--target-worker`、画面では新規ジョブの「実行環境」)。指定したワーカーだけが claim します。
+- 省くと、今までどおり、その `agent` を持つどのワーカーでも実行できます。画面では「Claude@—」と出ます。
+- 存在しないワーカー名は、登録時に 400 になります。
+- レビューと修正のジョブは、ルートと同じワーカーで実行されます。
+- 画面の表示は「担当@環境」です。実行済み・実行中なら実際に実行したワーカー、未実行なら指定先、指定が無ければ「—」です。ツールバーの「すべての環境」で絞り込めます。承認の確認ダイアログにも実行環境が出ます。
+
 ## よく使う操作
 
 ```bash
 export AJQ_URL=http://100.x.y.z:8080 AJQ_TOKEN_FILE=~/.config/ajq/reed.token
 ajq job submit -f job.json                 # 登録
 ajq job submit -f job.json --require-approval
+ajq job submit -f job.json --target-worker ubuntu-worker   # DW だけで実行させる
 ajq job list --state awaiting_approval
 ajq job approve <id>
 ajq job get <id>
@@ -151,6 +188,7 @@ ajq job cancel <id>
 - 一覧の各行には、何をするジョブかの見出し(ジョブの `title`、無ければプロンプトの先頭から作ったもの)と、状態・担当・権限・作業ディレクトリ・依頼主が出ます。レビューと修正のジョブは、元のジョブのすぐ下に字下げして並びます。
 - 表示できるもの: ジョブ一覧(状態のチップで絞り込み、検索、5 秒ごとの自動更新)、ジョブ詳細(回答、成果物、プロンプト、結果、エラー)とイベント、ワークフロー単位の表示、エージェントの一時停止状態。
 - 承認待ちの件数は、「承認待ち N」のチップとタブのタイトル(`(N) ajq キュー`)に出ます。チップを押すと、承認待ちだけを表示します。
+- 担当は「Claude@MV」のように、担当@環境(ワーカーの表示名)で出ます。未定のジョブは「Claude@—」です([実行環境を指定する](#実行環境ワーカーを指定する))。
 - スマホでも使えます。一覧のジョブをタップすると、詳細が全画面で開きます。戻る操作か「✕」で閉じます。承認待ちの行の「承認」ボタンは、行の中から押せます。
 - キー操作: `j`/`k`(または `↓`/`↑`)で選択を移動、`Esc` で詳細を閉じる、`/` で検索、`r` で更新、`n` で新規ジョブ、`a` で承認(確認あり)、`?` で説明を表示。
 - トークンに `jobs:approve` があれば `awaiting_approval` のジョブの行と詳細欄に「承認」、`jobs:cancel` があれば終わっていないジョブに「取り消し」のボタンが出ます。どちらも確認ダイアログの後に実行します。CLI の `ajq job approve` / `ajq job cancel` と同じ操作です。

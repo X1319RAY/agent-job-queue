@@ -6,7 +6,7 @@
 const TOKEN_KEY = "ajq.token";
 const $ = (id) => document.getElementById(id);
 const view = { state: "", root: "", search: "", selected: "", timer: null, busy: false, me: null,
-  jobs: [], byId: new Map(), agents: [], pending: 0 };
+  jobs: [], byId: new Map(), agents: [], workers: [], worker: "*", pending: 0 };
 const TERMINAL = new Set(["succeeded", "dead", "cancelled"]);
 const KNOWN_AGENTS = ["claude", "codex"];
 const STATE = {
@@ -144,6 +144,34 @@ function kindLabel(j) {
   return `${KIND[j.kind] || j.kind}${j.review_round ? " " + j.review_round + "回目" : ""}`;
 }
 
+// --- environments (agent@worker) ---
+
+function workerName(name) {
+  const w = view.workers.find((x) => x.name === name);
+  return w ? w.display_name : name;
+}
+
+// Where a job runs: the worker that ran it, else the one it is aimed at,
+// else "" (any worker that has the agent may take it).
+function jobWorker(j) { return j.lease_owner || j.target_worker || ""; }
+
+function agentName(a) { return a ? a.charAt(0).toUpperCase() + a.slice(1) : ""; }
+
+function envLabel(j) {
+  const w = jobWorker(j);
+  return `${agentName(j.agent)}@${w ? workerName(w) : "—"}`;
+}
+
+function envTitle(j) {
+  if (j.lease_owner) return `実行したワーカー: ${j.lease_owner}` + (j.target_worker ? `(指定: ${j.target_worker})` : "");
+  if (j.target_worker) return `実行先の指定: ${j.target_worker}`;
+  return `実行先は未定: ${j.agent} を持つどのワーカーでも実行できます`;
+}
+
+function envTag(j) {
+  return el("span", { class: "tag env" + (jobWorker(j) ? "" : " unset"), title: envTitle(j) }, envLabel(j));
+}
+
 function statePill(state) {
   const s = STATE[state] || { label: state };
   return el("span", { class: `pill st-${state}` }, s.label);
@@ -252,8 +280,10 @@ async function refresh() {
     const q = new URLSearchParams({ limit: "200" });
     if (view.state) q.set("state", view.state);
     if (view.root) q.set("root_id", view.root);
-    const [jobs, agents, pending] = await Promise.all([
-      api("/jobs?" + q), api("/agents"), api("/jobs?state=awaiting_approval&limit=1000")]);
+    const [jobs, agents, pending, workers] = await Promise.all([
+      api("/jobs?" + q), api("/agents"), api("/jobs?state=awaiting_approval&limit=1000"), api("/workers")]);
+    view.workers = workers.workers || [];
+    renderWorkerFilter();
     view.jobs = jobs.jobs || [];
     view.byId = new Map(view.jobs.map((j) => [j.id, j]));
     view.agents = agents.agents || [];
@@ -298,9 +328,23 @@ function renderFilters() {
   }
 }
 
+// The environment filter lists the registered workers plus "not decided yet".
+function renderWorkerFilter() {
+  const sel = $("worker-filter");
+  const names = [...new Set([...view.workers.map((w) => w.name), ...view.jobs.map(jobWorker).filter(Boolean)])].sort();
+  const want = ["*", ...names, ""].join("\n");
+  if (sel.dataset.options !== want) {
+    sel.replaceChildren(el("option", { value: "*" }, "すべての環境"),
+      ...names.map((n) => el("option", { value: n }, workerName(n) === n ? n : `${workerName(n)} (${n})`)),
+      el("option", { value: "" }, "未定(どこでも)"));
+    sel.dataset.options = want;
+  }
+  sel.value = view.worker;
+}
+
 function matches(j, words) {
   if (!words.length) return true;
-  const hay = [jobTitle(j), j.id, j.prompt, j.idempotency_key, j.workdir, j.created_by, j.agent, j.kind, j.lease_owner]
+  const hay = [jobTitle(j), envLabel(j), j.id, j.prompt, j.idempotency_key, j.workdir, j.created_by, j.agent, j.kind, j.lease_owner]
     .join("\n").toLowerCase();
   return words.every((w) => hay.includes(w));
 }
@@ -327,7 +371,7 @@ function ordered(jobs) {
 
 function visibleJobs() {
   const words = view.search.toLowerCase().split(/\s+/).filter(Boolean);
-  return ordered(view.jobs.filter((j) => matches(j, words)));
+  return ordered(view.jobs.filter((j) => (view.worker === "*" || jobWorker(j) === view.worker) && matches(j, words)));
 }
 
 function jobRow(j, child) {
@@ -335,7 +379,7 @@ function jobRow(j, child) {
   const meta = el("div", { class: "meta" },
     statePill(j.state),
     reviewPill(j.kind === "produce" ? j.review_status : ""),
-    el("span", { class: "tag", title: "担当" }, j.agent),
+    envTag(j),
     permTag(j.permission),
     el("span", { class: "tag mono", title: "作業ディレクトリ: " + j.workdir }, project(j.workdir)),
     j.mode === "resume" && j.kind === "produce" ? el("span", { class: "tag" }, "続き") : "",
@@ -343,8 +387,7 @@ function jobRow(j, child) {
     j.created_by !== "system" ? el("span", {}, `${j.created_by} から`) : "");
   const side = el("div", { class: "side" },
     el("span", { title: "作成 " + fmtTime(j.created_at) }, fmtAgo(j.created_at)),
-    duration(j) ? el("span", {}, "所要 " + duration(j)) : "",
-    j.lease_owner ? el("span", { title: "ワーカー" }, j.lease_owner) : "");
+    duration(j) ? el("span", {}, "所要 " + duration(j)) : "");
   if (j.state === "awaiting_approval" && can("jobs:approve")) {
     side.append(el("button", { type: "button", class: "btn approve small",
       onclick: (e) => { e.stopPropagation(); act(j, "approve"); } }, "承認"));
@@ -441,10 +484,11 @@ async function renderDetail(id) {
   const rows = [
     ["ID", el("span", {}, el("span", { class: "mono" }, j.id), " ", copyButton(j.id))],
     ["種類", `${j.kind} / ${j.mode} / ${j.permission}` + (j.kind === "produce" ? (j.auto_review ? "(自動レビューあり)" : "(自動レビューなし)") : "")],
+    ["実行環境", `${envLabel(j)}(${envTitle(j)})`],
     ["担当", j.agent + (j.review_agent ? ` (レビュー: ${j.review_agent})` : "")],
     ["レビュー", j.review_status ? `${REVIEW[j.review_status] || j.review_status}(${j.review_round}/${j.max_review_rounds} 回)` : ""],
     ["試行", `${j.attempt}/${j.max_attempts}`],
-    ["ワーカー", j.lease_owner ? j.lease_owner + (j.state === "running" && j.lease_until ? `(リース〜${fmtTime(j.lease_until)})` : "") : (j.pin_worker ? `固定: ${j.pin_worker}` : "")],
+    ["リース", j.state === "running" && j.lease_until ? `${j.lease_owner} 〜${fmtTime(j.lease_until)}` : ""],
     ["作業ディレクトリ", el("span", { class: "mono" }, j.workdir)],
     ["セッション", j.agent_session_id ? el("span", {}, el("span", { class: "mono" }, j.agent_session_id), " ", copyButton(j.agent_session_id)) : ""],
     ["キー", el("span", { class: "mono" }, j.idempotency_key)],
@@ -474,7 +518,7 @@ async function renderDetail(id) {
       el("button", { type: "button", class: "icon-btn", title: "閉じる(Esc)", "aria-label": "閉じる", onclick: closeDetail }, "✕")),
     el("div", { class: "detail-sub" },
       statePill(j.state), reviewPill(j.review_status),
-      el("span", { class: "tag" }, j.agent), permTag(j.permission),
+      envTag(j), permTag(j.permission),
       el("span", { class: "tag mono", title: "作業ディレクトリ: " + j.workdir }, project(j.workdir)),
       el("span", { class: "muted small" }, `${j.created_by} が ${fmtAgo(j.created_at)}に登録`)),
     el("div", { class: "detail-nav" },
@@ -531,7 +575,8 @@ async function renderDetail(id) {
 
 // The confirmation repeats what will run, because approving starts an agent.
 async function act(j, action) {
-  const what = `「${jobTitle(j)}」\n\n${j.agent} / ${j.kind} / ${j.mode} / ${j.permission}\n作業ディレクトリ: ${j.workdir}\nID: ${j.id}`;
+  const where = jobWorker(j) ? `${envLabel(j)}(${jobWorker(j)})` : `${envLabel(j)}(未定: ${j.agent} を持つどのワーカーでも)`;
+  const what = `「${jobTitle(j)}」\n\n実行環境: ${where}\n${j.kind} / ${j.mode} / ${j.permission}\n作業ディレクトリ: ${j.workdir}\nID: ${j.id}`;
   const question = action === "approve"
     ? `このジョブを承認して実行待ちにしますか?\n\n${what}\n\nプロンプトの先頭: ${firstLine(j.prompt).slice(0, 200)}\n\nプロンプト全体は詳細欄で確認できます。`
     : `このジョブを取り消しますか? 元に戻せません。\n\n${what}` +
@@ -573,6 +618,13 @@ function openNewJob(src, resume) {
   fillOptions(f.agent, agents, base.agent || "claude");
   f.agent.disabled = !!resume; // a session belongs to one CLI
   f.permission.value = base.permission || "read_only";
+  // A workdir and a session live on one machine, so a copy or a continuation
+  // defaults to the worker that ran the original.
+  const target = src ? (src.target_worker || src.lease_owner || "") : "";
+  const names = [...new Set([...view.workers.map((w) => w.name), target].filter(Boolean))];
+  f.target_worker.replaceChildren(el("option", { value: "" }, "指定しない(条件に合うどのワーカーでも)"),
+    ...names.map((n) => el("option", { value: n }, workerName(n) === n ? n : `${workerName(n)} (${n})`)));
+  f.target_worker.value = target;
   f.workdir.value = base.workdir || "";
   $("workdirs").replaceChildren(...[...new Set(view.jobs.map((j) => j.workdir))].map((w) => el("option", { value: w })));
   f.elements.title.value = src ? (resume ? "続き: " + jobTitle(src) : jobTitle(src)).slice(0, 200) : "";
@@ -612,6 +664,7 @@ function readJobForm() {
   };
   if (f.elements.title.value.trim()) job.title = f.elements.title.value.trim();
   if (f.dataset.session) job.agent_session_id = f.dataset.session;
+  if (f.target_worker.value) job.target_worker = f.target_worker.value;
   if (f.review_agent.value.trim()) job.review_agent = f.review_agent.value.trim();
   const arts = f.expected_artifacts.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
   if (arts.length) job.expected_artifacts = arts;
@@ -626,7 +679,7 @@ async function submitJob(e) {
   const f = $("job-form");
   let job;
   try { job = readJobForm(); } catch (err) { $("job-form-error").textContent = err.message; return; }
-  const what = `${job.agent} / ${job.mode} / ${job.permission}\n作業ディレクトリ: ${job.workdir}\n` +
+  const what = `実行環境: ${agentName(job.agent)}@${job.target_worker ? workerName(job.target_worker) : "—(どこでも)"}\n${job.mode} / ${job.permission}\n作業ディレクトリ: ${job.workdir}\n` +
     "承認なしで、すぐに実行待ちになります。";
   if (!job.require_approval && !confirm("このジョブを登録しますか?\n\n" + what)) return;
   f.submit_btn.disabled = true;
@@ -691,6 +744,7 @@ document.addEventListener("DOMContentLoaded", () => {
   for (const c of $("filters").querySelectorAll(".chip")) {
     c.addEventListener("click", () => setState(c.dataset.state === view.state && c.dataset.state ? "" : c.dataset.state));
   }
+  $("worker-filter").addEventListener("change", (e) => { view.worker = e.target.value; renderJobs(); });
   $("search").addEventListener("input", (e) => { view.search = e.target.value; renderJobs(); });
   $("root-clear").addEventListener("click", () => setRoot(""));
   $("refresh").addEventListener("click", refresh);

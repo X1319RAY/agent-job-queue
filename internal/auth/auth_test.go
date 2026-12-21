@@ -85,3 +85,27 @@ func TestWriteNewToken(t *testing.T) {
 		t.Fatalf("existing token file was overwritten")
 	}
 }
+
+// Workers are the tokens with the worker scope; display_name is optional.
+func TestWorkers(t *testing.T) {
+	cfg := `{"tokens":[
+		{"name":"reed","sha256":"` + HashToken("a") + `","scopes":["jobs:read"]},
+		{"name":"win-worker","display_name":"MV","sha256":"` + HashToken("b") + `","scopes":["worker"]},
+		{"name":"ubuntu-worker","sha256":"` + HashToken("c") + `","scopes":["worker"]}]}`
+	ts, err := Parse([]byte(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := ts.Workers()
+	want := []Worker{{Name: "ubuntu-worker", DisplayName: "ubuntu-worker"}, {Name: "win-worker", DisplayName: "MV"}}
+	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("Workers() = %+v, want %+v (sorted, name as fallback)", got, want)
+	}
+	if !ts.IsWorker("win-worker") || ts.IsWorker("reed") || ts.IsWorker("nobody") {
+		t.Fatalf("IsWorker is wrong")
+	}
+	bad := `{"tokens":[{"name":"w","display_name":"two\nlines","sha256":"` + HashToken("b") + `","scopes":["worker"]}]}`
+	if _, err := Parse([]byte(bad)); err == nil {
+		t.Fatalf("multi-line display_name accepted")
+	}
+}

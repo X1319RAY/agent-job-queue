@@ -35,7 +35,8 @@ ajq worker ── adapter ── claude / codex(子プロセス)
 | `root_id` | ワークフロー(produce とその review / fix)のまとまり |
 | `review_agent` | レビュー担当の明示指定(省略時は claude⇔codex) |
 | `not_before` | 再試行のバックオフ、一時停止明けまでの待ち |
-| `pin_worker` | ワークフローの子ジョブを、ルートを実行したワーカーに固定する(作業ディレクトリとセッションファイルがそのマシンにあるため) |
+| `target_worker` | このジョブを claim できるワーカー(NULL ならどのワーカーでも)。登録時に `target_worker` で指定する。ワークフローの子ジョブには、ルートの `target_worker`、無ければルートを実行したワーカーが入る(作業ディレクトリとセッションファイルがそのマシンにあるため)。以前の `pin_worker` を改名して一本化した(マイグレーション 0003) |
+| `title` | 一覧に出る1行の説明(任意)。子ジョブはルートのものを引き継ぐ |
 | `error_message` | エラーの詳細 |
 | `auto_review` | produce の後にレビューを自動で行うか(既定 true) |
 | `max_review_rounds` | レビュー往復の上限 N(既定 2) |

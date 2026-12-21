@@ -107,6 +107,7 @@ ajq job submit -f job.json -require-approval   # 承認待ちで登録(人間が
 {
   "idempotency_key": "2026-12-21-analyze-scene-03",
   "title": "シーン3の素材を解析して候補を書き出す",
+  "target_worker": "win-worker",
   "kind": "produce",
   "agent": "codex",
   "mode": "new",
@@ -125,6 +126,9 @@ ajq job submit -f job.json -require-approval   # 承認待ちで登録(人間が
 - **`title` に、何をするジョブかを1行で書く**(200文字まで、改行なし)。ブラウザ画面の一覧に出ます。
   プロンプトの書き出しが毎回同じ(「〇〇(Reed指示、Muse経由)。」など)だと、title が無いジョブは一覧で見分けにくくなります。
   対象(何編、何幕)と工程(解析、評価、集計)を入れます。
+- **実行するマシンが決まっているときは `target_worker` を書く**(例: `"target_worker": "win-worker"` = MV)。
+  作業ディレクトリは1台のマシンにしか無いので、別のワーカーが claim すると `forbidden_workdir` で失敗します。
+  ワーカー名と表示名は `GET /workers`(または画面の新規ジョブの「実行環境」)で確かめます。
 - **`auto_review` は `false` を基本にする**。成果物が多いと、自動レビューのプロンプトが長くなりすぎて
   CLI の起動に失敗したことがあります(Windows のコマンドライン長の上限。[open-questions.md](open-questions.md) の U11)。
   代わりに、評価の工程を自分で投げて、それをレビューとして扱います。

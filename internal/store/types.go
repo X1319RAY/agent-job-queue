@@ -82,7 +82,7 @@ type Job struct {
 	NotBefore         *time.Time      `json:"not_before,omitempty"`
 	LeaseOwner        string          `json:"lease_owner,omitempty"`
 	LeaseUntil        *time.Time      `json:"lease_until,omitempty"`
-	PinWorker         string          `json:"pin_worker,omitempty"`
+	TargetWorker      string          `json:"target_worker,omitempty"`
 	AgentSessionID    string          `json:"agent_session_id,omitempty"`
 	Result            json.RawMessage `json:"result_json,omitempty"`
 	ErrorClass        string          `json:"error_class,omitempty"`
@@ -112,6 +112,7 @@ type NewJob struct {
 	OutputSchema      json.RawMessage `json:"output_schema,omitempty"`
 	ExpectedArtifacts []string        `json:"expected_artifacts,omitempty"`
 	AgentSessionID    string          `json:"agent_session_id,omitempty"`
+	TargetWorker      string          `json:"target_worker,omitempty"`
 	MaxAttempts       int             `json:"max_attempts,omitempty"`
 	AutoReview        *bool           `json:"auto_review,omitempty"`
 	MaxReviewRounds   int             `json:"max_review_rounds,omitempty"`

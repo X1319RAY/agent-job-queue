@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"sort"
+	"strings"
 )
 
 const (
@@ -38,17 +40,26 @@ type Principal struct {
 func (p Principal) Has(scope string) bool { return p.Scopes[scope] }
 
 type entry struct {
-	principal Principal
-	hash      []byte
+	principal   Principal
+	displayName string
+	hash        []byte
+}
+
+// Worker is a token with the worker scope. DisplayName is the short name
+// people know the machine by (e.g. "MV"); it defaults to Name.
+type Worker struct {
+	Name        string `json:"name"`
+	DisplayName string `json:"display_name"`
 }
 
 type TokenStore struct{ entries []entry }
 
 type fileFormat struct {
 	Tokens []struct {
-		Name   string   `json:"name"`
-		SHA256 string   `json:"sha256"`
-		Scopes []string `json:"scopes"`
+		Name        string   `json:"name"`
+		DisplayName string   `json:"display_name"`
+		SHA256      string   `json:"sha256"`
+		Scopes      []string `json:"scopes"`
 	} `json:"tokens"`
 }
 
@@ -92,7 +103,10 @@ func Parse(b []byte) (*TokenStore, error) {
 			}
 			p.Scopes[s] = true
 		}
-		ts.entries = append(ts.entries, entry{principal: p, hash: h})
+		if len([]rune(t.DisplayName)) > 32 || strings.ContainsAny(t.DisplayName, "\r\n") {
+			return nil, fmt.Errorf("tokens file: %s: display_name must be one line of at most 32 characters", t.Name)
+		}
+		ts.entries = append(ts.entries, entry{principal: p, displayName: strings.TrimSpace(t.DisplayName), hash: h})
 	}
 	return ts, nil
 }
@@ -149,4 +163,30 @@ func WriteNewToken(path string) (string, error) {
 		return "", err
 	}
 	return HashToken(tok), nil
+}
+
+// Workers lists the tokens with the worker scope, sorted by name.
+func (ts *TokenStore) Workers() []Worker {
+	out := []Worker{}
+	for _, e := range ts.entries {
+		if e.principal.Has(ScopeWorker) {
+			dn := e.displayName
+			if dn == "" {
+				dn = e.principal.Name
+			}
+			out = append(out, Worker{Name: e.principal.Name, DisplayName: dn})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// IsWorker reports whether name is a token with the worker scope.
+func (ts *TokenStore) IsWorker(name string) bool {
+	for _, e := range ts.entries {
+		if e.principal.Name == name && e.principal.Has(ScopeWorker) {
+			return true
+		}
+	}
+	return false
 }

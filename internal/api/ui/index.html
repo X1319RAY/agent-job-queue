@@ -47,6 +47,7 @@
     </div>
     <span id="root-filter" class="chip active" hidden>ワークフロー <code id="root-id"></code>
       <button id="root-clear" type="button" class="chip-x" aria-label="ワークフローの絞り込みを解除">×</button></span>
+    <select id="worker-filter" class="select-pill" aria-label="実行環境(ワーカー)で絞り込み"><option value="*">すべての環境</option></select>
     <input id="search" class="search" type="search" placeholder="検索 ( / )" aria-label="タイトル・プロンプト・ID・作業ディレクトリなどで絞り込み">
     <label class="switch"><input id="auto" type="checkbox" checked><span></span> 自動更新</label>
     <button id="refresh" type="button" class="btn text" title="r キー">更新</button>
@@ -72,11 +73,12 @@
   <form id="job-form" autocomplete="off">
     <h2 id="job-form-title">新規ジョブ</h2>
     <p id="resume-note" class="note" hidden>セッション <code id="resume-session"></code> を再開します。
-      セッションは作ったマシンにしか無いので、別のマシンのワーカーが受け取ると失敗します。</p>
+      セッションは作ったマシンにしか無いので、実行環境はそのジョブを実行したワーカーにしてあります。</p>
     <div class="grid">
       <label class="field wide">タイトル(一覧に出る短い説明。空なら本文の先頭から作ります)
         <input name="title" maxlength="200" placeholder="例: 第5幕の差分を集計して報告書を書く"></label>
       <label class="field">担当 <select name="agent"></select></label>
+      <label class="field">実行環境(ワーカー) <select name="target_worker"></select></label>
       <label class="field">権限 <select name="permission">
         <option value="read_only">読むだけ(read_only)</option>
         <option value="workspace_write">作業ディレクトリに書き込み可(workspace_write)</option>

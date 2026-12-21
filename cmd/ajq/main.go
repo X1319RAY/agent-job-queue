@@ -36,7 +36,7 @@ Usage:
   ajq server  [--db PATH] [--listen ADDR] [--tokens FILE] [--lease DURATION]
   ajq reap    [--db PATH]
   ajq worker  --config FILE
-  ajq job     submit -f FILE [--require-approval] | list [--state S] [--root ID]
+  ajq job     submit -f FILE [--require-approval] [--target-worker W] | list [--state S] [--root ID]
               | get ID | events ID | approve ID | cancel ID
   ajq token   new [--out FILE] | hash   (hash reads the token from stdin)
   ajq version
@@ -50,7 +50,8 @@ Docs: https://github.com/X1319RAY/agent-job-queue
 
 const jobUsage = `Usage: ajq job <subcommand>
 
-  submit -f FILE [--require-approval]   register a job (FILE "-" reads stdin)
+  submit -f FILE [--require-approval] [--target-worker W]
+                                        register a job (FILE "-" reads stdin)
   list [--state S] [--root ID]          list jobs, newest first
   get ID                                show one job
   events ID                             show a job's event history
@@ -120,7 +121,7 @@ func cmdServer(args []string, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	st, err := store.Open(*db, store.Options{Lease: *lease})
+	st, err := store.Open(*db, store.Options{Lease: *lease, IsWorker: ts.IsWorker})
 	if err != nil {
 		return err
 	}
@@ -235,8 +236,9 @@ func cmdJob(args []string) error {
 		fs := flag.NewFlagSet("submit", flag.ExitOnError)
 		file := fs.String("f", "", "job JSON file (- for stdin)")
 		approval := fs.Bool("require-approval", false, "create as awaiting_approval")
+		target := fs.String("target-worker", "", "only this worker may run the job (a worker token name; see GET /workers)")
 		fs.Usage = func() {
-			fmt.Fprintln(fs.Output(), "Usage: ajq job submit -f FILE [--require-approval]")
+			fmt.Fprintln(fs.Output(), "Usage: ajq job submit -f FILE [--require-approval] [--target-worker NAME]")
 			fs.PrintDefaults()
 			fmt.Fprintln(fs.Output(), "\nJob JSON fields:", docsURL+"docs/api.md (POST /jobs)")
 			fmt.Fprintln(fs.Output(), "Example job:    ", docsURL+"examples/job.example.json")
@@ -257,6 +259,9 @@ func cmdJob(args []string) error {
 		}
 		if *approval {
 			body["require_approval"] = true
+		}
+		if *target != "" {
+			body["target_worker"] = *target
 		}
 		err = do(http.MethodPost, "/jobs", body)
 	case "list":

@@ -1,8 +1,12 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -98,5 +102,29 @@ func TestJobSubcommandHelpNeedsNoToken(t *testing.T) {
 		if !strings.Contains(out, "Usage") {
 			t.Errorf("ajq job %s -h printed no usage:\n%s", sub, out)
 		}
+	}
+}
+
+// --target-worker aims the job at one worker without editing the JSON file.
+func TestSubmitTargetWorkerFlag(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&got)
+		w.WriteHeader(http.StatusCreated)
+		w.Write([]byte(`{"id":"x"}`))
+	}))
+	defer srv.Close()
+	t.Setenv("AJQ_URL", srv.URL)
+	t.Setenv("AJQ_TOKEN", "dummy")
+	t.Setenv("AJQ_TOKEN_FILE", "")
+	file := filepath.Join(t.TempDir(), "job.json")
+	if err := os.WriteFile(file, []byte(`{"idempotency_key":"k","prompt":"p"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdJob([]string{"submit", "-f", file, "--target-worker", "ubuntu-worker"}); err != nil {
+		t.Fatal(err)
+	}
+	if got["target_worker"] != "ubuntu-worker" || got["prompt"] != "p" {
+		t.Fatalf("sent %v", got)
 	}
 }

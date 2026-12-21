@@ -115,6 +115,9 @@ kbd { border: 1px solid var(--outline); border-bottom-width: 2px; border-radius:
 .title .kind { font-weight: 600; margin-right: 6px; }
 .meta { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 4px; color: var(--muted); font-size: 12px; align-items: center; }
 .tag { padding: 1px 8px; border-radius: 6px; background: var(--surface-2); white-space: nowrap; }
+.tag.env { font-weight: 600; }
+.tag.env.unset { background: transparent; border: 1px dashed var(--outline); font-weight: 400; }
+.select-pill { border: 1px solid var(--outline); background: var(--card); border-radius: 8px; padding: 6px 10px; font-size: 13px; }
 .tag.write { background: var(--warn-bg); color: var(--warn); }
 .tag.read { background: var(--info-bg); color: var(--info); }
 .side { text-align: right; color: var(--muted); font-size: 12px; white-space: nowrap; display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
@@ -196,7 +199,8 @@ dialog .wide { grid-column: 1 / -1; }
   .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; width: calc(100% + 24px); margin: 0 -12px; padding: 0 12px 4px; }
   .chips::-webkit-scrollbar { display: none; }
   .chip { flex: none; min-height: 36px; }
-  .search { width: 100%; min-height: 42px; font-size: 16px; } /* 16px keeps phones from zooming in */
+  .search { width: 100%; min-height: 42px; font-size: 16px; }
+  .select-pill { min-height: 38px; font-size: 16px; } /* 16px keeps phones from zooming in */
   #help-btn, .help { display: none !important; } /* key shortcuts need a keyboard */
   #status { margin-left: auto; }
   .split { padding: 4px 8px calc(96px + env(safe-area-inset-bottom)); }

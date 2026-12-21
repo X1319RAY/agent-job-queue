@@ -158,11 +158,12 @@ func (s *Store) reviewerFor(root Job) string {
 	return s.opts.ReviewAgentFor[root.Agent]
 }
 
-// workflowPin is the worker that ran the root job. Workflow children run there,
-// because the workdir and the agent's session files live on that machine.
-func workflowPin(root Job) string {
-	if root.PinWorker != "" {
-		return root.PinWorker
+// workflowTarget is the worker a workflow runs on: the one the root was aimed
+// at, or else the one that ran it. Children run there because the working
+// directory and the agent's session files are on that machine.
+func workflowTarget(root Job) string {
+	if root.TargetWorker != "" {
+		return root.TargetWorker
 	}
 	return root.LeaseOwner
 }
@@ -192,7 +193,7 @@ repeated issues can be detected across rounds.`, root.Prompt, root.Workdir, roun
 		key: fmt.Sprintf("%s:review:%d", root.ID, round), title: root.Title, parent: subject.ID, root: root.ID,
 		kind: KindReview, agent: reviewer, mode: ModeNew, permission: PermReadOnly,
 		workdir: root.Workdir, prompt: prompt, schema: json.RawMessage(ReviewOutputSchema),
-		state: StateQueued, pin: workflowPin(root), maxAttempts: root.MaxAttempts,
+		state: StateQueued, target: workflowTarget(root), maxAttempts: root.MaxAttempts,
 		reviewRound: round, maxReviewRounds: root.MaxReviewRounds, createdBy: "system",
 	})
 	return err
@@ -220,7 +221,7 @@ Do not add a summary of your changes unless the original task asks for one: the 
 		key: fmt.Sprintf("%s:fix:%d", root.ID, review.ReviewRound), title: root.Title, parent: review.ID, root: root.ID,
 		kind: KindFix, agent: root.Agent, mode: mode, permission: root.Permission,
 		workdir: root.Workdir, prompt: prompt, artifacts: root.ExpectedArtifacts, schema: root.OutputSchema,
-		state: StateQueued, pin: workflowPin(root), session: session, maxAttempts: root.MaxAttempts,
+		state: StateQueued, target: workflowTarget(root), session: session, maxAttempts: root.MaxAttempts,
 		reviewRound: review.ReviewRound, maxReviewRounds: root.MaxReviewRounds, createdBy: "system",
 	})
 	return err
