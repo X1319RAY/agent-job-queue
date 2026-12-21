@@ -309,3 +309,9 @@ dialog .wide { grid-column: 1 / -1; }
 }
 
 .token-scopes { display: flex; flex-wrap: wrap; gap: 6px; }
+.token-result { margin: 12px 0; padding: 12px 16px; border-radius: 16px; border: 1px solid var(--outline-soft); background: var(--card); }
+.token-result input { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; padding: 8px; margin-top: 10px; background: var(--card); color: var(--on-surface); border: 1px solid var(--outline-soft); border-radius: 8px; }
+.token-scope-list { display: flex; flex-direction: column; gap: 4px; border: 0; padding: 0; margin: 12px 0 0; }
+.token-scope-list legend { font-weight: 600; margin-bottom: 4px; }
+#token-issue { margin: 12px 0; }
+#token-form input[type="color"] { height: 40px; padding: 2px 4px; cursor: pointer; }

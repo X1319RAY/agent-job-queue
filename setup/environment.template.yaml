@@ -86,6 +86,7 @@ clients:
   #   scopes は docs/api.md の「スコープ」、AI のつなぎ方は docs/muse-integration.md を参照。
   #   承認なしで実行させる AI には jobs:create、承認を挟みたい依頼主には jobs:propose を与える。
   # モデル対応表を編集する管理者だけ、scopes に models:write を追加する。
+  # 画面からトークンを発行する持ち主だけ、scopes に tokens:write を追加する(AI には付けない)。
   - { name: null, role: human,    scopes: [jobs:read, jobs:create, jobs:approve, jobs:cancel] }
   # - { name: muse, role: requester, scopes: [jobs:read, jobs:create] }
   # - { name: someone, role: proposer, scopes: [jobs:read, jobs:propose] }

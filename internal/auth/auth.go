@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 )
 
 const (
@@ -24,11 +25,12 @@ const (
 	ScopeApprove     = "jobs:approve" // POST /jobs/{id}/approve
 	ScopeCancel      = "jobs:cancel"  // POST /jobs/{id}/cancel
 	ScopeWorker      = "worker"       // claim, heartbeat, complete, fail
+	ScopeTokensWrite = "tokens:write" // POST /tokens (the owner only)
 )
 
 var knownScopes = map[string]bool{
 	ScopeModelsWrite: true, ScopeRead: true, ScopeCreate: true, ScopePropose: true,
-	ScopeApprove: true, ScopeCancel: true, ScopeWorker: true,
+	ScopeApprove: true, ScopeCancel: true, ScopeWorker: true, ScopeTokensWrite: true,
 }
 
 var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
@@ -64,6 +66,8 @@ type TokenInfo struct {
 
 // Tokens lists registered token metadata, sorted by name.
 func (ts *TokenStore) Tokens() []TokenInfo {
+	ts.mu.RLock()
+	defer ts.mu.RUnlock()
 	out := []TokenInfo{}
 	for _, e := range ts.entries {
 		name := e.principal.Name
@@ -82,7 +86,11 @@ func (ts *TokenStore) Tokens() []TokenInfo {
 	return out
 }
 
+// TokenStore is safe for concurrent use: Issue swaps in new entries while
+// requests are being authenticated.
 type TokenStore struct {
+	mu      sync.RWMutex
+	path    string // the tokens file, when loaded with LoadFile
 	entries []entry
 	colors  map[string]string
 }
@@ -106,59 +114,74 @@ func LoadFile(path string) (*TokenStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	return Parse(b)
+	ts, err := Parse(b)
+	if err != nil {
+		return nil, err
+	}
+	ts.path = path
+	return ts, nil
 }
 
 func Parse(b []byte) (*TokenStore, error) {
+	entries, colors, err := parse(b)
+	if err != nil {
+		return nil, err
+	}
+	return &TokenStore{entries: entries, colors: colors}, nil
+}
+
+func parse(b []byte) ([]entry, map[string]string, error) {
 	var f fileFormat
 	if err := json.Unmarshal(b, &f); err != nil {
-		return nil, fmt.Errorf("tokens file: %w", err)
+		return nil, nil, fmt.Errorf("tokens file: %w", err)
 	}
 	if len(f.Tokens) == 0 {
-		return nil, fmt.Errorf("tokens file: no tokens defined")
+		return nil, nil, fmt.Errorf("tokens file: no tokens defined")
 	}
-	ts := &TokenStore{}
+	var entries []entry
 	seen := map[string]bool{}
 	for _, t := range f.Tokens {
 		if !nameRE.MatchString(t.Name) {
-			return nil, fmt.Errorf("tokens file: invalid name %q", t.Name)
+			return nil, nil, fmt.Errorf("tokens file: invalid name %q", t.Name)
 		}
 		if seen[t.Name] {
-			return nil, fmt.Errorf("tokens file: duplicate name %q", t.Name)
+			return nil, nil, fmt.Errorf("tokens file: duplicate name %q", t.Name)
 		}
 		seen[t.Name] = true
 		h, err := hex.DecodeString(t.SHA256)
 		if err != nil || len(h) != sha256.Size {
-			return nil, fmt.Errorf("tokens file: %s: sha256 must be 64 hex characters", t.Name)
+			return nil, nil, fmt.Errorf("tokens file: %s: sha256 must be 64 hex characters", t.Name)
 		}
 		if len(t.Scopes) == 0 {
-			return nil, fmt.Errorf("tokens file: %s: scopes must not be empty", t.Name)
+			return nil, nil, fmt.Errorf("tokens file: %s: scopes must not be empty", t.Name)
 		}
 		p := Principal{Name: t.Name, Scopes: map[string]bool{}}
 		for _, s := range t.Scopes {
 			if !knownScopes[s] {
-				return nil, fmt.Errorf("tokens file: %s: unknown scope %q", t.Name, s)
+				return nil, nil, fmt.Errorf("tokens file: %s: unknown scope %q", t.Name, s)
 			}
 			p.Scopes[s] = true
 		}
 		if len([]rune(t.DisplayName)) > 32 || strings.ContainsAny(t.DisplayName, "\r\n") {
-			return nil, fmt.Errorf("tokens file: %s: display_name must be one line of at most 32 characters", t.Name)
+			return nil, nil, fmt.Errorf("tokens file: %s: display_name must be one line of at most 32 characters", t.Name)
 		}
-		ts.entries = append(ts.entries, entry{principal: p, displayName: strings.TrimSpace(t.DisplayName), hash: h})
+		entries = append(entries, entry{principal: p, displayName: strings.TrimSpace(t.DisplayName), hash: h})
 	}
-	ts.colors = map[string]string{}
+	colors := map[string]string{}
 	for name, c := range f.Colors {
 		c = strings.ToLower(strings.TrimSpace(c))
 		if strings.TrimSpace(name) == "" || !colorRE.MatchString(c) {
-			return nil, fmt.Errorf("tokens file: colors: %q: %q must be #rrggbb", name, c)
+			return nil, nil, fmt.Errorf("tokens file: colors: %q: %q must be #rrggbb", name, c)
 		}
-		ts.colors[strings.TrimSpace(name)] = c
+		colors[strings.TrimSpace(name)] = c
 	}
-	return ts, nil
+	return entries, colors, nil
 }
 
 // Authenticate compares the token's hash against every entry in constant time.
 func (ts *TokenStore) Authenticate(token string) (Principal, bool) {
+	ts.mu.RLock()
+	defer ts.mu.RUnlock()
 	if token == "" {
 		return Principal{}, false
 	}
@@ -213,6 +236,8 @@ func WriteNewToken(path string) (string, error) {
 
 // Workers lists the tokens with the worker scope, sorted by name.
 func (ts *TokenStore) Workers() []Worker {
+	ts.mu.RLock()
+	defer ts.mu.RUnlock()
 	out := []Worker{}
 	for _, e := range ts.entries {
 		if e.principal.Has(ScopeWorker) {
@@ -229,6 +254,8 @@ func (ts *TokenStore) Workers() []Worker {
 
 // IsWorker reports whether name is a token with the worker scope.
 func (ts *TokenStore) IsWorker(name string) bool {
+	ts.mu.RLock()
+	defer ts.mu.RUnlock()
 	for _, e := range ts.entries {
 		if e.principal.Name == name && e.principal.Has(ScopeWorker) {
 			return true
@@ -269,6 +296,8 @@ func (ts *TokenStore) Route(target string) (string, error) {
 
 // Colors returns the badge colours set in the tokens file (name -> #rrggbb).
 func (ts *TokenStore) Colors() map[string]string {
+	ts.mu.RLock()
+	defer ts.mu.RUnlock()
 	out := make(map[string]string, len(ts.colors))
 	for k, v := range ts.colors {
 		out[k] = v

@@ -50,6 +50,7 @@ func New(st *store.Store, tokens *auth.TokenStore, logger *slog.Logger) http.Han
 	mux.HandleFunc("GET /whoami", s.authed(s.whoami, auth.ScopeRead))
 	mux.HandleFunc("GET /workers", s.authed(s.workers, auth.ScopeRead))
 	mux.HandleFunc("GET /tokens", s.authed(s.listTokens, auth.ScopeRead))
+	mux.HandleFunc("POST /tokens", s.authed(s.issueToken, auth.ScopeTokensWrite))
 	mux.HandleFunc("GET /models", s.authed(s.models, auth.ScopeRead))
 	mux.HandleFunc("PUT /models", s.authed(s.models, auth.ScopeModelsWrite))
 	return mux
@@ -310,6 +311,32 @@ func (s *server) workers(w http.ResponseWriter, _ *http.Request, _ auth.Principa
 // UI. Only names, scopes and colours are sent: never a token value or hash.
 func (s *server) listTokens(w http.ResponseWriter, _ *http.Request, _ auth.Principal) {
 	writeJSON(w, http.StatusOK, map[string]any{"tokens": s.tokens.Tokens()})
+}
+
+// issueToken creates a token for the owner to hand to a new client. The
+// value is in this response only (never cached or logged); the tokens file
+// gets its hash, and the server accepts it at once.
+func (s *server) issueToken(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	var req auth.IssueRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	tok, info, err := s.tokens.Issue(req)
+	switch {
+	case errors.Is(err, auth.ErrInvalidToken):
+		writeErr(w, http.StatusBadRequest, "validation", err.Error())
+		return
+	case errors.Is(err, auth.ErrTokenExists):
+		writeErr(w, http.StatusConflict, "exists", err.Error())
+		return
+	case err != nil:
+		s.log.Error("issue token", "name", req.Name, "err", err)
+		writeErr(w, http.StatusInternalServerError, "internal", "could not save the tokens file")
+		return
+	}
+	s.log.Info("token issued", "name", info.Name, "scopes", strings.Join(info.Scopes, ","), "by", p.Name)
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusCreated, map[string]any{"token": tok, "info": info})
 }
 
 func (s *server) agents(w http.ResponseWriter, r *http.Request, _ auth.Principal) {

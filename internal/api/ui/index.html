@@ -141,8 +141,43 @@
 <dialog id="tokens-dialog" aria-labelledby="tokens-title">
   <select id="tokens-lang" class="language" aria-label="Language" data-i18n-aria-label="language.label"><option value="ja">日本語</option><option value="en" selected>English</option></select>
   <h2 id="tokens-title" data-i18n="tokens.title">Tokens</h2>
-  <p class="muted small" data-i18n="tokens.note">Token values are never shown. To change a token's scopes or display name, edit tokens.json on the server and restart the server.</p>
-  <p class="muted small"><span data-i18n="tokens.new1">To add a token, run </span><code>ajq token new --out &lt;file&gt;</code><span data-i18n="tokens.new2"> on the machine that will use it. This creates a new token and writes it only to that file; only its sha256 is printed. Add the sha256 to tokens.json with a name and scopes, then restart the server.</span></p>
+  <p class="muted small" data-i18n="tokens.note">Token values are never shown.</p>
+  <section id="token-result" class="token-result" hidden>
+    <p class="note" data-i18n="tokens.once">This value is shown only now. Once closed it cannot be shown again.</p>
+    <input id="token-value" type="text" readonly spellcheck="false" autocomplete="off" aria-label="New token" data-i18n-aria-label="tokens.value">
+    <p id="token-copy-status" class="small" role="status"></p>
+    <div class="actions end">
+      <button id="token-copy" type="button" class="btn filled" data-i18n="tokens.copy">Copy</button>
+      <button id="token-done" type="button" class="btn text" data-i18n="tokens.done">Done</button>
+    </div>
+  </section>
+  <details id="token-issue" hidden>
+    <summary data-i18n="tokens.issue">Issue a new token</summary>
+    <form id="token-form" autocomplete="off">
+      <div class="grid">
+        <label class="field"><span data-i18n="tokens.name">Name (letters, digits, . _ -)</span>
+          <input name="name" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}" spellcheck="false"></label>
+        <label class="field"><span data-i18n="tokens.display_name">Display name (optional)</span>
+          <input name="display_name" maxlength="32"></label>
+        <label class="check"><input name="auto_color" type="checkbox" checked> <span data-i18n="tokens.auto_color">Automatic colour</span></label>
+        <label class="field"><span data-i18n="tokens.color">Colour</span> <input name="color" type="color" value="#5b6ee1" disabled></label>
+      </div>
+      <fieldset class="token-scope-list">
+        <legend data-i18n="tokens.scopes">Permissions</legend>
+        <label class="check"><input type="checkbox" name="scopes" value="jobs:read" checked> <span data-i18n="tokens.read">Can view jobs</span> <code>jobs:read</code></label>
+        <label class="check"><input type="checkbox" name="scopes" value="jobs:create"> <span data-i18n="tokens.create">Can submit jobs without approval</span> <code>jobs:create</code></label>
+        <label class="check"><input type="checkbox" name="scopes" value="jobs:propose"> <span data-i18n="tokens.propose">Submissions always wait for approval</span> <code>jobs:propose</code></label>
+        <label class="check"><input type="checkbox" name="scopes" value="jobs:approve"> <span data-i18n="tokens.approve">Can approve</span> <code>jobs:approve</code></label>
+        <label class="check"><input type="checkbox" name="scopes" value="jobs:cancel"> <span data-i18n="tokens.cancel">Can cancel</span> <code>jobs:cancel</code></label>
+        <label class="check"><input type="checkbox" name="scopes" value="models:write"> <span data-i18n="tokens.models">Can edit model mappings</span> <code>models:write</code></label>
+        <label class="check"><input type="checkbox" name="scopes" value="worker"> <span data-i18n="tokens.run">Runs jobs as a worker</span> <code>worker</code></label>
+        <label class="check"><input type="checkbox" name="scopes" value="tokens:write"> <span data-i18n="tokens.write">Can issue tokens</span> <code>tokens:write</code></label>
+      </fieldset>
+      <p id="token-form-summary" class="small" role="status"></p>
+      <p id="token-form-error" class="error" role="alert"></p>
+      <div class="actions end"><button type="submit" class="btn filled" data-i18n="tokens.submit">Issue</button></div>
+    </form>
+  </details>
   <div id="token-cards"></div>
   <div class="actions end">
     <button id="tokens-close" type="button" class="btn text" data-i18n="action.close">Close</button>

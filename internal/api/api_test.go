@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -439,6 +440,91 @@ func TestTokens(t *testing.T) {
 			if len(body.Tokens) != 4 || body.Tokens[0].Name != "admin" || body.Tokens[1].Name != "muse" || body.Tokens[2].Name != "reed" || body.Tokens[3].Name != "win-worker" {
 				t.Fatal("unexpected token list")
 			}
+		}
+	}
+}
+
+// newFileServer serves a tokens file on disk, so POST /tokens can write to it.
+func newFileServer(t *testing.T) (*httptest.Server, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "tokens.json")
+	cfg := fmt.Sprintf(`{"tokens":[
+		{"name":"owner","sha256":"%s","scopes":["jobs:read","tokens:write"]},
+		{"name":"reed","sha256":"%s","scopes":["jobs:read","jobs:create","jobs:approve","jobs:cancel"]}]}`,
+		auth.HashToken("test-owner"), auth.HashToken(tokReed))
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ts, err := auth.LoadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(filepath.Join(t.TempDir(), "jobs.db"), store.Options{IsWorker: ts.IsWorker, Route: ts.Route})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	srv := httptest.NewServer(New(st, ts, nil))
+	t.Cleanup(srv.Close)
+	return srv, path
+}
+
+func TestIssueToken(t *testing.T) {
+	srv, path := newFileServer(t)
+	req := map[string]any{"name": "muse", "display_name": "Muse", "scopes": []string{"jobs:read", "jobs:propose"}, "color": "#8e44ad"}
+	for _, tc := range []struct {
+		token  string
+		status int
+	}{{"", 401}, {tokReed, 403}} {
+		if code, _ := call(t, srv, tc.token, "POST", "/tokens", req); code != tc.status {
+			t.Fatalf("POST /tokens with %q: %d, want %d", tc.token, code, tc.status)
+		}
+	}
+
+	b, _ := json.Marshal(req)
+	r, _ := http.NewRequest("POST", srv.URL+"/tokens", bytes.NewReader(b))
+	r.Header.Set("Authorization", "Bearer test-owner")
+	resp, err := http.DefaultClient.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Token string         `json:"token"`
+		Info  auth.TokenInfo `json:"info"`
+	}
+	err = json.NewDecoder(resp.Body).Decode(&got)
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != 201 {
+		t.Fatalf("POST /tokens: %d %v", resp.StatusCode, err)
+	}
+	if resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatal("issued token response may be cached")
+	}
+	if got.Info.Name != "muse" || got.Info.DisplayName != "Muse" || got.Info.Color != "#8e44ad" || strings.Join(got.Info.Scopes, ",") != "jobs:propose,jobs:read" {
+		t.Fatalf("info = %+v", got.Info)
+	}
+	// The new token works at once, and only its hash is on disk.
+	if code, me := call(t, srv, got.Token, "GET", "/whoami", nil); code != 200 || me["name"] != "muse" {
+		t.Fatalf("whoami with the new token: %d %v", code, me)
+	}
+	raw, _ := os.ReadFile(path)
+	if strings.Contains(string(raw), got.Token) || !strings.Contains(string(raw), auth.HashToken(got.Token)) {
+		t.Fatal("tokens file must hold the hash and not the value")
+	}
+	if code, _ := call(t, srv, "test-owner", "GET", "/tokens", nil); code != 200 {
+		t.Fatalf("GET /tokens: %d", code)
+	}
+
+	for _, tc := range []struct {
+		body   map[string]any
+		status int
+	}{
+		{req, 409},
+		{map[string]any{"name": "x", "scopes": []string{"admin"}}, 400},
+		{map[string]any{"name": "x", "scopes": []string{"jobs:read"}, "token": "chosen"}, 400},
+	} {
+		if code, _ := call(t, srv, "test-owner", "POST", "/tokens", tc.body); code != tc.status {
+			t.Errorf("POST /tokens %v: %d, want %d", tc.body, code, tc.status)
 		}
 	}
 }

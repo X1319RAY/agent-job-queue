@@ -13,6 +13,7 @@
 | `jobs:cancel` | `POST /jobs/{id}/cancel` | 人間 |
 | `models:write` | `PUT /models` | 対応表を管理する人間 |
 | `worker` | claim、heartbeat、complete、fail | ワーカー |
+| `tokens:write` | `POST /tokens`(トークンの発行) | 持ち主(reed)だけ。AI には付けない |
 
 トークンファイルには、名前・SHA-256 ハッシュ・スコープ(ワーカーには表示名も)だけを書く(`examples/tokens.example.json`)。
 知らないスコープ(以前の `admin` など)があると、サーバーは起動しない。
@@ -165,6 +166,20 @@ GET /tokens
 `display_name` は指定が無ければ `name`。スコープは名前順。`worker` は worker スコープを持つかどうか。
 `color` は tokens.json の `colors` にその名前の指定があるときだけ返す。
 トークンの値と sha256 は一切返さない。
+
+### `POST /tokens`
+
+`tokens:write` が要る。新しいトークンを作り、tokens.json に足す。ブラウザ画面の「新しいトークンを発行」が使う。
+
+```json
+{"name": "phone", "display_name": "スマホ", "scopes": ["jobs:read", "jobs:approve"], "color": "#5b6ee1"}
+```
+
+- `name` は必須(英数字で始まる英数字と `.` `_` `-`、64 文字まで)。`display_name`(32 文字まで、1行)と `color`(`#rrggbb`)は省略できる。`scopes` は1つ以上の既知のスコープ。
+- 応答は `201` と `{"token": "ajq_...", "info": {GET /tokens の1件と同じ形}}`。`Cache-Control: no-store` を付ける。
+- **トークンの値が返るのはこの応答の1回だけ。** サーバーは sha256 だけを tokens.json に書き、値はどこにも残さない(ログにも出さない。ログには名前・スコープ・発行した人だけを書く)。
+- サーバーは書く直前に tokens.json を読み直し、新しい項目(と `colors`)を足して、一時ファイルから置き換える。手で足した項目や知らないキーは残る。新しいトークンは再起動なしですぐ使える。
+- 同じ名前があれば `409`(`exists`)、入力が不正なら `400`(`validation`)。
 
 ### `GET /agents`
 `{"agents": [{"agent","paused_until","reason","consecutive_limits","updated_at"}]}`

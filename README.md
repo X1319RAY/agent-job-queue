@@ -33,7 +33,7 @@
 
 ## 画面(ブラウザ UI)
 
-サーバーのブラウザ UI から、ジョブの一覧・詳細の確認、承認、取り消し、新規登録、モデル対応表の編集ができます。画面上部の「トークン」から登録済みトークンの権限も確認できます。スマートフォンでも使えます。
+サーバーのブラウザ UI から、ジョブの一覧・詳細の確認、承認、取り消し、新規登録、モデル対応表の編集ができます。画面上部の「トークン」から登録済みトークンの権限を確認でき、`tokens:write` を持つトークンなら新しいトークンも発行できます(値は一度だけ表示)。スマートフォンでも使えます。
 
 ![ジョブ一覧(デスクトップ)](docs/images/promo/01-list-desktop.png)
 
@@ -106,10 +106,12 @@
 
 ```bash
 mkdir -p ~/.config/ajq
-./ajq token new --out ~/.config/ajq/me.token   # 表示される sha256 を tokens.json に書く
+./ajq token new --out ~/.config/ajq/me.token   # 最初のトークン。表示される sha256 を tokens.json に書く
 cp examples/tokens.example.json tokens.json    # sha256 を書き換える
 ./ajq server --db ajq.db --tokens tokens.json  # 既定は 127.0.0.1:8080
 ```
+
+2つ目からのトークンは、このトークン(例では `reed`。`tokens:write` を持つ)で画面にログインし、「トークン」→「新しいトークンを発行」から作れます。
 
 別の端末から:
 

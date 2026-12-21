@@ -318,15 +318,23 @@ function tokenSummary(scopes) {
   for (const [scope, key] of [
     ["jobs:approve", "tokens.approve"], ["jobs:cancel", "tokens.cancel"],
     ["models:write", "tokens.models"], ["jobs:read", "tokens.read"], ["worker", "tokens.run"],
+    ["tokens:write", "tokens.write"],
   ]) {
     if (scopes.includes(scope)) keys.push(key);
   }
   return keys.map(key => t(key)).join(t("list.separator"));
 }
 
+// The colour from GET /tokens is fresh even for a token issued after sign-in.
+function tokenAvatar(token) {
+  const m = mini(token.name, false);
+  if (token.color) m.style.setProperty("--c", token.color);
+  return m;
+}
+
 function tokenCard(token) {
   return el("section", { class: "worker-card token-card" },
-    el("div", { class: "worker-head" }, mini(token.name, false),
+    el("div", { class: "worker-head" }, tokenAvatar(token),
       el("strong", null, token.display_name), token.display_name !== token.name && el("span", { class: "muted" }, token.name),
       token.worker && el("span", { class: "tag" }, t("tokens.worker")),
       token.name === view.me?.name && el("span", { class: "muted small" }, t("tokens.you"))),
@@ -334,7 +342,82 @@ function tokenCard(token) {
     el("div", { class: "token-scopes small" }, ...token.scopes.map(scope => el("code", null, scope))));
 }
 
+// --- issuing a token (tokens:write) ---
+// The new value lives only in the result input until Done, closing the
+// dialog or signing out; it is never kept in view or in storage.
+
+function renderTokenIssue() {
+  $("token-issue").hidden = !can("tokens:write");
+}
+
+function formScopes(form) {
+  return [...form.querySelectorAll('input[name="scopes"]:checked')].map((box) => box.value);
+}
+
+function updateTokenForm() {
+  const form = $("token-form");
+  form.color.disabled = form.auto_color.checked;
+  message($("token-form-summary"), () => tokenSummary(formScopes(form)));
+}
+
+function showTokenResult(value) {
+  $("token-value").value = value;
+  $("token-copy-status").textContent = "";
+  $("token-result").hidden = false;
+}
+
+function clearTokenResult() {
+  $("token-value").value = "";
+  $("token-copy-status").textContent = "";
+  $("token-result").hidden = true;
+}
+
+// navigator.clipboard needs a secure context, which plain http on a
+// Tailscale address is not, so fall back to selecting the input.
+async function copyToken() {
+  const input = $("token-value");
+  try {
+    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(input.value);
+    else {
+      input.select();
+      if (!document.execCommand("copy")) throw new Error("copy");
+    }
+    message($("token-copy-status"), () => t("tokens.copied"));
+  } catch {
+    input.select();
+    message($("token-copy-status"), () => t("tokens.copy_failed"));
+  }
+}
+
+async function issueToken(event) {
+  event.preventDefault();
+  const form = $("token-form");
+  const body = { name: form.name.value.trim(), display_name: form.display_name.value.trim(),
+    scopes: formScopes(form), color: form.auto_color.checked ? "" : form.color.value };
+  const error = $("token-form-error");
+  error.textContent = "";
+  form.querySelector('button[type="submit"]').disabled = true;
+  try {
+    const res = await api("/tokens", "POST", body);
+    showTokenResult(res.token);
+    if (res.info.color && view.me.colors) view.me.colors[res.info.name] = res.info.color;
+    form.reset();
+    updateTokenForm();
+    $("token-issue").open = false;
+    view.tokens = (await api("/tokens")).tokens || [];
+    $("token-cards").replaceChildren(...view.tokens.map(tokenCard));
+  } catch (ex) {
+    if (ex instanceof Unauthorized) return handleError(ex);
+    error.textContent = ex.message;
+  } finally {
+    form.querySelector('button[type="submit"]').disabled = false;
+  }
+}
+
 async function openTokens() {
+  clearTokenResult();
+  renderTokenIssue();
+  updateTokenForm();
   try {
     view.tokens = (await api("/tokens")).tokens || [];
   } catch (ex) {
@@ -488,6 +571,7 @@ function showLogin(key) {
   $("whoami").hidden = true;
   $("tokens-btn").hidden = true;
   if ($("tokens-dialog").open) $("tokens-dialog").close();
+  clearTokenResult();
   $("login").hidden = false;
   message($("login-error"), () => key ? t(key) : "");
   document.title = "ajq queue";
@@ -1129,7 +1213,10 @@ function changeLanguage(lang) {
     if ($("workers-dialog").open) {
       $("worker-cards").replaceChildren(...view.workers.map(workerCard));
     }
-    if ($("tokens-dialog").open) $("token-cards").replaceChildren(...view.tokens.map(tokenCard));
+    if ($("tokens-dialog").open) {
+      $("token-cards").replaceChildren(...view.tokens.map(tokenCard));
+      updateTokenForm();
+    }
     if (view.detail?.id === view.selected) drawDetail(view.selected, view.detail.j, view.detail.ev);
     $("jobs").scrollTop = listTop;
     page.scrollTop = pageTop;
@@ -1169,6 +1256,11 @@ document.addEventListener("DOMContentLoaded", () => {
   $("workers").addEventListener("click", openWorkers);
   $("tokens-btn").addEventListener("click", openTokens);
   $("tokens-close").addEventListener("click", () => $("tokens-dialog").close());
+  $("tokens-dialog").addEventListener("close", clearTokenResult);
+  $("token-form").addEventListener("submit", issueToken);
+  $("token-form").addEventListener("change", updateTokenForm);
+  $("token-copy").addEventListener("click", copyToken);
+  $("token-done").addEventListener("click", clearTokenResult);
   watchFade($("filters"));
   watchFade($("agents"));
   $("workers-close").addEventListener("click", () => $("workers-dialog").close());

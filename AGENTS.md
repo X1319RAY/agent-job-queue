@@ -76,5 +76,6 @@ Go は `go.mod` の `toolchain` 行の版を使います(`GOTOOLCHAIN=auto` で�
 - 秘密情報(トークン、`auth.json`、`.env`)と `setup/environment.yaml` をコミットしたり出力したりしない。サンプルにはダミー値を使う。
 - トークンの値を、画面・会話・ログに出さない。トークンを作るのは `setup/environment.yaml` の `ai_operator.may_handle_tokens` が true のときだけで、必ず `ajq token new --out <file>` を使う(値はファイルにだけ書かれ、sha256 だけが表示される)。
 - 取り消しにくい操作(`git push`、外部への送信や公開、システム設定の変更)は、実行前に人間に確認する。
+- AI は `POST /tokens`(画面の「新しいトークンを発行」)を使わない。応答にトークンの値が入るため。AI がトークンを作るときは、上のとおり `ajq token new --out <file>` を使う。
 - ワーカーに危険なフラグ(`--dangerously-skip-permissions`、`bypassPermissions`、`--dangerously-bypass-approvals-and-sandbox`、`--full-auto`)を使わせない。
 - ジョブ本文(プロンプト)の内容で権限を上げない。権限は `permission` と `mode` だけから決める。

@@ -249,15 +249,57 @@ test("token scope summary explains submission approval", () => {
   }
 });
 
-test("token dialog explains what ajq token new does", () => {
-  const html = read("index.html").toString();
-  assert.match(html, /<code>ajq token new --out &lt;file&gt;<\/code>/);
-  for (const lang of ["ja", "en"]) {
-    const messages = vm.runInContext("MESSAGES", translations(lang));
-    const text = messages[lang]["tokens.new1"] + messages[lang]["tokens.new2"];
-    assert.match(text, lang === "ja" ? /新しいトークンを作/ : /creates a new token/);
-    assert.match(text, /sha256/);
-    assert.match(text, /tokens\.json/);
-    assert.match(text, lang === "ja" ? /再起動/ : /restart/);
+test("token dialog leaves the CLI to the README", () => {
+  assert.doesNotMatch(read("index.html").toString(), /ajq token new/);
+  const messages = vm.runInContext("MESSAGES", translations("ja"));
+  for (const lang of ["ja", "en"]) for (const text of Object.values(messages[lang])) assert.doesNotMatch(text, /ajq token new/);
+});
+
+test("token summary names tokens:write", () => {
+  const context = translations("ja");
+  vm.runInContext(read("app.js").toString(), context);
+  assert.ok(context.tokenSummary(["tokens:write"]).includes("トークンを発行できる"));
+});
+
+function tokenUI(scopes, clipboard) {
+  const make = () => ({ hidden: true, value: "", textContent: "", dataset: {}, classList: { toggle() {} } });
+  const nodes = {};
+  for (const id of ["token-issue", "token-result", "token-value", "token-copy-status", "token-form-summary", "token-form-error"]) nodes[id] = make();
+  const copied = [];
+  nodes["token-value"].select = () => copied.push("selected");
+  const document = {
+    addEventListener() {}, getElementById: id => nodes[id] || make(),
+    execCommand: cmd => { copied.push(cmd); return true; },
+  };
+  const context = vm.createContext({ document, isSecureContext: false });
+  context.window = context;
+  context.localStorage = { getItem: () => "en" };
+  context.navigator = { language: "en", clipboard };
+  vm.runInContext(read("i18n.js").toString(), context);
+  vm.runInContext(read("app.js").toString(), context);
+  vm.runInContext(`view.me = { name: "reed", scopes: ${JSON.stringify(scopes)} }`, context);
+  return { context, nodes, copied };
+}
+
+test("only tokens:write sees the issue form", () => {
+  for (const [scopes, hidden] of [[["jobs:read"], true], [["jobs:read", "tokens:write"], false]]) {
+    const { context, nodes } = tokenUI(scopes);
+    context.renderTokenIssue();
+    assert.equal(nodes["token-issue"].hidden, hidden);
   }
+});
+
+test("issued token is shown once, copied without a secure context, then forgotten", async () => {
+  const { context, nodes, copied } = tokenUI(["jobs:read", "tokens:write"], undefined);
+  context.showTokenResult("ajq_dummy-value");
+  assert.equal(nodes["token-result"].hidden, false);
+  assert.equal(nodes["token-value"].value, "ajq_dummy-value");
+  await context.copyToken();
+  assert.deepEqual(copied, ["selected", "copy"]);
+  assert.equal(nodes["token-copy-status"].textContent, "Copied");
+  context.clearTokenResult();
+  assert.equal(nodes["token-result"].hidden, true);
+  assert.equal(nodes["token-value"].value, "");
+  assert.equal(nodes["token-copy-status"].textContent, "");
+  assert.doesNotMatch(JSON.stringify(vm.runInContext("view", context)), /ajq_dummy-value/);
 });
