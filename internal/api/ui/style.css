@@ -11,6 +11,7 @@
   --shadow-1: 0 1px 2px rgb(0 0 0 / .12), 0 1px 3px 1px rgb(0 0 0 / .06);
   --shadow-3: 0 4px 8px 3px rgb(0 0 0 / .12), 0 1px 3px rgb(0 0 0 / .2);
   --radius: 12px;
+  --fab-space: 112px; /* FAB height (~56px) + its bottom offset (24px) + a gap */
   font-family: Roboto, "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", "Segoe UI", system-ui, sans-serif;
   font-size: 14px; line-height: 1.45;
 }
@@ -41,7 +42,7 @@ code, kbd, .mono { font-family: "Roboto Mono", ui-monospace, "Cascadia Mono", Co
 .appbar { display: flex; align-items: center; gap: 16px; padding: 10px 20px; background: var(--appbar); color: var(--on-appbar);
   position: sticky; top: 0; z-index: 5; box-shadow: var(--shadow-1); }
 .appbar .logo { width: 28px; height: 28px; border-radius: 8px; }
-#agents { display: flex; gap: 8px; flex: 1; flex-wrap: wrap; }
+#agents { display: flex; gap: 8px; flex: 1; min-width: 0; flex-wrap: wrap; } /* min-width: 0 lets it shrink and scroll instead of pushing the bar wider */
 .agent { padding: 3px 12px; border-radius: 16px; font-size: 12px; background: rgb(255 255 255 / .16); }
 .agent::before { content: "● "; }
 .agent.ok::before { color: #8ff0a4; }
@@ -113,7 +114,8 @@ button, select, input, textarea { font: inherit; color: inherit; }
 kbd { border: 1px solid var(--outline); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; background: var(--card); }
 
 /* --- list --- */
-.split { display: flex; align-items: flex-start; gap: 16px; padding: 8px 20px 96px; }
+/* --fab-space: room under the last row (and the detail) so the FAB does not cover it. */
+.split { display: flex; align-items: flex-start; gap: 16px; padding: 8px 20px var(--fab-space); }
 .list { flex: 1; min-width: 0; overflow: hidden; }
 .jobs { list-style: none; margin: 0; padding: 0; }
 .job { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 4px 14px; align-items: center;
@@ -154,6 +156,7 @@ kbd { border: 1px solid var(--outline); border-bottom-width: 2px; border-radius:
 .select-pill { border: 1px solid var(--outline); background: var(--card); border-radius: 8px; padding: 6px 10px; font-size: 13px; }
 .tag.write { background: var(--warn-bg); color: var(--warn); }
 .tag.read { background: var(--info-bg); color: var(--info); }
+.tag.err { background: var(--bad-bg); color: var(--bad); font-family: "Roboto Mono", ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 11px; }
 .side { text-align: right; color: var(--muted); font-size: 12px; white-space: nowrap; display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
 .empty { padding: 32px; text-align: center; }
 
@@ -172,10 +175,13 @@ kbd { border: 1px solid var(--outline); border-bottom-width: 2px; border-radius:
 .rv-escalated { background: var(--bad-bg); color: var(--bad); }
 
 /* --- detail --- */
-.detail { width: min(600px, 46vw); flex: none; padding: 20px 22px; position: sticky; top: 72px;
+/* The bottom padding lets the end of the detail scroll above the "新規ジョブ" FAB, which floats over this corner. */
+.detail { width: min(600px, 46vw); flex: none; padding: 20px 22px var(--fab-space); position: sticky; top: 72px;
   max-height: calc(100vh - 92px); overflow-y: auto; }
 .detail-head { display: flex; gap: 12px; align-items: flex-start; }
-.detail-head h2 { flex: 1; font-size: 20px; line-height: 1.35; overflow-wrap: anywhere; }
+/* Titles guessed from a prompt can be long; two lines here, the full text is in the prompt section. */
+.detail-head h2 { flex: 1; min-width: 0; font-size: 20px; line-height: 1.35; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .detail-sub { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; align-items: center; }
 .detail-nav { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 0 -10px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 4px; }
@@ -186,7 +192,17 @@ dd { margin: 0; overflow-wrap: anywhere; }
 pre { background: var(--surface-1); border-radius: 8px; padding: 12px; margin: 0;
   white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow-y: auto; font-size: 12.5px; line-height: 1.5;
   font-family: "Roboto Mono", ui-monospace, "Cascadia Mono", Consolas, monospace; }
-pre.answer { background: var(--ok-bg); color: inherit; max-height: 480px; border-left: 3px solid var(--ok); }
+.answer { background: var(--ok-bg); color: inherit; max-height: 480px; overflow-y: auto; border-left: 3px solid var(--ok);
+  border-radius: 8px; padding: 4px 14px; font-size: 13.5px; line-height: 1.6; overflow-wrap: anywhere; }
+.md p, .md li { white-space: pre-wrap; }
+.md p { margin: 8px 0; }
+.md .md-h { font-weight: 700; margin-top: 14px; }
+.md ul, .md ol { margin: 8px 0; padding-left: 22px; }
+.md li { margin: 2px 0; }
+.md code { background: color-mix(in srgb, var(--on-surface) 8%, transparent); border-radius: 4px; padding: 0 4px; }
+.md pre { margin: 8px 0; background: var(--surface-1); max-height: 280px; }
+.md pre code { background: none; padding: 0; }
+.md hr { border: none; border-top: 1px solid var(--outline); margin: 12px 0; }
 pre.error { background: var(--bad-bg); color: var(--bad); }
 .artifacts { margin: 0; padding-left: 20px; }
 details { margin-top: 16px; }
@@ -232,12 +248,19 @@ dialog .wide { grid-column: 1 / -1; }
   .toolbar { padding: 10px 12px 4px; gap: 8px; }
   .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; width: calc(100% + 24px); margin: 0 -12px; padding: 0 12px 4px; }
   .chips::-webkit-scrollbar { display: none; }
+  /* Rows cut off at the edge fade out on the side that has more (app.js sets fade-l / fade-r). */
+  .fade-r { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
+  .fade-l { -webkit-mask-image: linear-gradient(to right, transparent, #000 32px);
+    mask-image: linear-gradient(to right, transparent, #000 32px); }
+  .fade-l.fade-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent); }
   .chip { flex: none; min-height: 36px; }
   .search { width: 100%; min-height: 42px; font-size: 16px; }
   .select-pill { min-height: 38px; font-size: 16px; } /* 16px keeps phones from zooming in */
   #help-btn, .help { display: none !important; } /* key shortcuts need a keyboard */
   #status { margin-left: auto; }
-  .split { padding: 4px 8px calc(96px + env(safe-area-inset-bottom)); }
+  .split { padding: 4px 8px calc(var(--fab-space) + env(safe-area-inset-bottom)); }
   .detail { position: fixed; inset: 0; z-index: 30; width: auto; max-height: none; border-radius: 0; box-shadow: none;
     padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
     overscroll-behavior: contain; }
@@ -259,6 +282,10 @@ dialog .wide { grid-column: 1 / -1; }
 /* phones: two-line titles, and the times and the approve button move under the tags */
 @media (max-width: 600px) {
   .user { display: none; }
+  /* Header: worker badges and agent names only (the agents each worker takes are in its tooltip and the workers dialog). */
+  .agent-text { display: none; }
+  .agent { padding: 3px 8px; }
+  .appbar .logo { display: none; }
   .job { grid-template-columns: 34px minmax(0, 1fr); gap: 6px 12px; padding: 12px; align-items: start; }
   .job.child { padding-left: 24px; }
   .avatar { width: 34px; height: 34px; margin-top: 2px; }

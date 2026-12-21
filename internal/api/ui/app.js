@@ -76,6 +76,19 @@ function fmtTime(s) {
   return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+// fmtFull is the absolute time with the year, for tooltips next to "○分前".
+function fmtFull(s) {
+  if (!s) return "";
+  const d = new Date(s);
+  if (isNaN(d)) return s;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+// ago is "○分前" in a <time> element whose tooltip gives the absolute time.
+function ago(s, prefix, suffix) {
+  return el("time", { datetime: s || false, title: (prefix || "") + fmtFull(s) }, fmtAgo(s) + (suffix || ""));
+}
+
 function fmtAgo(s) {
   const d = new Date(s);
   if (!s || isNaN(d)) return "";
@@ -192,8 +205,32 @@ function renderWorkers() {
   const box = $("workers");
   box.replaceChildren(...view.workers.map((w) => el("span", {
     class: "agent " + (w.online ? "ok" : "off"),
-    title: (w.online ? "接続中" : "未接続") + `(${w.name})` + (w.last_seen ? ` 最終 ${fmtTime(w.last_seen)}` : "") },
-  machine(w.name, true), w.online ? ` ${w.agents.join("・") || "—"}` : " 未接続")));
+    title: (w.online ? "接続中" : "未接続") + `(${w.name})` + (w.agents.length ? ` 担当: ${w.agents.join("・")}` : "") +
+      (w.last_seen ? ` 最終 ${fmtTime(w.last_seen)}` : "") },
+  machine(w.name, true),
+  // On phones only the badge and the ●/○ mark show (CSS hides .agent-text), so the bar fits.
+  el("span", { class: "agent-text" }, w.online ? ` ${w.agents.join("・") || "—"}` : " 未接続"))));
+  updateFades();
+}
+
+// --- edge fades: rows that scroll sideways on phones (header, state chips) ---
+// A fade on the side that has more to scroll to, so the cut-off reads as
+// "scroll for more". The classes are only set when the row overflows.
+const fadeBoxes = [];
+
+function updateFade(box) {
+  const max = box.scrollWidth - box.clientWidth;
+  box.classList.toggle("fade-l", max > 1 && box.scrollLeft > 1);
+  box.classList.toggle("fade-r", max > 1 && box.scrollLeft < max - 1);
+}
+
+function updateFades() { for (const b of fadeBoxes) updateFade(b); }
+
+function watchFade(box) {
+  fadeBoxes.push(box);
+  box.addEventListener("scroll", () => updateFade(box), { passive: true });
+  if (window.ResizeObserver) new ResizeObserver(() => updateFade(box)).observe(box);
+  else window.addEventListener("resize", () => updateFade(box));
 }
 
 // --- workers dialog: status and the allowed_workdirs each worker reported (read only) ---
@@ -404,6 +441,10 @@ async function refresh() {
     if (view.root) q.set("root_id", view.root);
     const [jobs, agents, pending, workers] = await Promise.all([
       api("/jobs?" + q), api("/agents"), api("/jobs?state=awaiting_approval&limit=1000"), api("/workers")]);
+    // Snapshot after the requests so scrolling while they were pending is kept.
+    const page = document.scrollingElement;
+    const pageTop = page.scrollTop;
+    const listTop = $("jobs").scrollTop;
     view.workers = workers.workers || [];
     renderWorkers();
     renderWorkerFilter();
@@ -413,6 +454,8 @@ async function refresh() {
     renderAgents(view.agents);
     renderPending((pending.jobs || []).length);
     renderJobs();
+    $("jobs").scrollTop = listTop;
+    page.scrollTop = pageTop;
     if (view.selected) await renderDetail(view.selected);
     setStatus("最終更新 " + fmtTime(new Date().toISOString()).slice(6));
   } catch (err) {
@@ -429,9 +472,11 @@ function renderAgents(agents) {
   const now = Date.now();
   for (const a of agents) {
     const paused = a.paused_until && new Date(a.paused_until).getTime() > now;
+    // "稼働可" is hidden on phones (.agent-text); a pause stays visible.
     box.append(el("span", { class: "agent " + (paused ? "paused" : "ok"), title: a.reason || "" },
-      a.agent, paused ? ` 一時停止〜${fmtTime(a.paused_until)}` : " 稼働可"));
+      a.agent, paused ? ` 一時停止〜${fmtTime(a.paused_until)}` : el("span", { class: "agent-text" }, " 稼働可")));
   }
+  updateFades();
 }
 
 // The count of jobs waiting for a human is kept in the tab title too, so it
@@ -497,6 +542,17 @@ function visibleJobs() {
   return ordered(view.jobs.filter((j) => (view.worker === "*" || jobWorker(j) === view.worker) && matches(j, words)));
 }
 
+// errorTag shows why a job failed (error_class, e.g. "timeout") in the list.
+// Only failed jobs get it: a job being retried keeps its last error, but its
+// state already says it is going again. The message goes in the tooltip as an
+// attribute value, never as HTML.
+function errorTag(j) {
+  if (j.state !== "dead" || !(j.error_class || j.error_message)) return "";
+  const msg = (j.error_message || "").slice(0, 300);
+  return el("span", { class: "tag err", title: msg ? `${j.error_class || "エラー"}: ${msg}` : j.error_class },
+    j.error_class || "エラー");
+}
+
 function jobRow(j, child) {
   const kind = kindLabel(j);
   const meta = el("div", { class: "meta" },
@@ -507,9 +563,9 @@ function jobRow(j, child) {
     el("span", { class: "tag mono", title: "作業ディレクトリ: " + j.workdir }, project(j.workdir)),
     j.mode === "resume" && j.kind === "produce" ? el("span", { class: "tag" }, "続き") : "",
     j.attempt > 1 || j.state === "dead" ? el("span", { class: "tag" }, `試行 ${j.attempt}/${j.max_attempts}`) : "",
-    "");
+    errorTag(j));
   const side = el("div", { class: "side" },
-    el("span", { title: "作成 " + fmtTime(j.created_at) }, fmtAgo(j.created_at)),
+    ago(j.created_at, "作成 "),
     duration(j) ? el("span", {}, "所要 " + duration(j)) : "");
   if (j.state === "awaiting_approval" && can("jobs:approve")) {
     side.append(el("button", { type: "button", class: "btn approve small",
@@ -594,12 +650,75 @@ function pretty(raw) {
   return typeof v === "string" ? v : JSON.stringify(v, null, 2);
 }
 
+// --- minimal Markdown for answers ---
+// Agents answer in Markdown, so the answer is shown with a small subset of it:
+// paragraphs, headings (as bold lines), lists, fenced code, `code`, **bold**
+// and rules. Everything else stays as plain text; links are not made (no
+// href built from job text). The text is untrusted, so this only builds
+// elements with el(), which writes text nodes; it never uses innerHTML.
+
+function inlineMd(text) {
+  const out = [];
+  const re = /`([^`\n]+)`|\*\*([^*\n]+?)\*\*/g;
+  let last = 0;
+  let m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    out.push(m[1] !== undefined ? el("code", null, m[1]) : el("strong", null, m[2]));
+    last = re.lastIndex;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+function markdown(src) {
+  const lines = String(src).replace(/\r\n?/g, "\n").split("\n");
+  const blocks = [];
+  let para = [];
+  let list = null;
+  const flushPara = () => { if (para.length) blocks.push(el("p", null, ...inlineMd(para.join("\n")))); para = []; };
+  const flushList = () => { if (list) blocks.push(list); list = null; };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const fence = line.match(/^\s*(```|~~~)/);
+    if (fence) {
+      flushPara(); flushList();
+      const body = [];
+      for (i++; i < lines.length && !lines[i].trim().startsWith(fence[1]); i++) body.push(lines[i]);
+      blocks.push(el("pre", null, el("code", null, body.join("\n"))));
+      continue;
+    }
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { flushPara(); flushList(); blocks.push(el("hr")); continue; }
+    const item = line.match(/^\s*(?:([-*+])|(\d{1,9})[.)])\s+(.*)$/);
+    if (item) {
+      flushPara();
+      const tag = item[1] ? "UL" : "OL";
+      if (!list || list.tagName !== tag) {
+        flushList();
+        list = el(tag.toLowerCase(), item[2] && item[2] !== "1" ? { start: item[2] } : null);
+      }
+      list.append(el("li", null, ...inlineMd(item[3])));
+      continue;
+    }
+    const head = line.match(/^#{1,6}\s+(.*)$/);
+    if (head) { flushPara(); flushList(); blocks.push(el("p", { class: "md-h" }, ...inlineMd(head[1]))); continue; }
+    if (!line.trim()) { flushPara(); flushList(); continue; }
+    if (list && /^\s{2,}\S/.test(line)) { list.lastChild.append("\n", ...inlineMd(line.trim())); continue; } // item continued
+    flushList();
+    para.push(line);
+  }
+  flushPara(); flushList();
+  return blocks;
+}
+
 async function renderDetail(id) {
   const [j, ev] = await Promise.all([api("/jobs/" + encodeURIComponent(id)), api("/jobs/" + encodeURIComponent(id) + "/events")]);
   if (view.selected !== id) return; // the user picked another job meanwhile
   // Keep the reader's place when the auto refresh redraws the panel.
   const box = $("detail");
-  const keepScroll = box.dataset.id === id ? box.scrollTop : 0;
+  const sameJob = box.dataset.id === id;
+  const keepScroll = sameJob ? box.scrollTop : 0;
+  const answerTop = sameJob ? box.querySelector(".answer")?.scrollTop : 0;
   const openDetails = new Set([...box.querySelectorAll("details[open]")].map((d) => d.dataset.key));
   const root = j.root_id || j.id;
   const kind = kindLabel(j);
@@ -637,13 +756,14 @@ async function renderDetail(id) {
   const parts = [
     el("div", { class: "detail-head" },
       avatar(j.state),
-      el("h2", {}, kind ? kind + " · " : "", jobTitle(j)),
+      // Clamped to two lines by CSS; the full text is in the tooltip and the prompt below.
+      el("h2", { title: (kind ? kind + " · " : "") + jobTitle(j) }, kind ? kind + " · " : "", jobTitle(j)),
       el("button", { type: "button", class: "icon-btn", title: "閉じる(Esc)", "aria-label": "閉じる", onclick: closeDetail }, "✕")),
     el("div", { class: "detail-sub" },
       statePill(j.state), reviewPill(j.review_status),
       flow(j, true), permTag(j.permission),
       el("span", { class: "tag mono", title: "作業ディレクトリ: " + j.workdir }, project(j.workdir)),
-      el("span", { class: "muted small" }, `${fmtAgo(j.created_at)}に登録`)),
+      el("span", { class: "muted small" }, ago(j.created_at, "作成 ", "に登録"))),
     el("div", { class: "detail-nav" },
       el("button", { type: "button", class: "btn text small", onclick: () => setRoot(root) }, "このワークフローだけ表示"),
       j.parent_id ? el("button", { type: "button", class: "btn text small", onclick: () => select(j.parent_id) }, "親ジョブへ") : ""),
@@ -662,7 +782,7 @@ async function renderDetail(id) {
   const result = parseResult(j.result_json);
   const answer = result && typeof result === "object" ? result.text : "";
   if (answer) {
-    parts.push(el("h3", {}, "回答", copyButton(answer)), el("pre", { class: "answer" }, answer));
+    parts.push(el("h3", {}, "回答", copyButton(answer)), el("div", { class: "answer md" }, ...markdown(answer)));
   }
   if (result && typeof result === "object" && Array.isArray(result.artifacts) && result.artifacts.length) {
     const list = el("ul", { class: "artifacts" });
@@ -696,6 +816,8 @@ async function renderDetail(id) {
   box.dataset.id = id;
   box.hidden = false;
   box.scrollTop = keepScroll;
+  const answerBox = box.querySelector(".answer");
+  if (answerBox && answerTop) answerBox.scrollTop = answerTop;
 }
 
 // --- actions ---------------------------------------------------------------
@@ -897,6 +1019,8 @@ document.addEventListener("DOMContentLoaded", () => {
   $("job-form").target_worker.addEventListener("change", updateTargetHint);
   $("job-cancel").addEventListener("click", () => $("job-dialog").close());
   $("workers").addEventListener("click", openWorkers);
+  watchFade($("filters"));
+  watchFade($("agents"));
   $("workers-close").addEventListener("click", () => $("workers-dialog").close());
   document.addEventListener("keydown", onKey);
   window.addEventListener("popstate", () => {
