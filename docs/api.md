@@ -36,6 +36,10 @@
 ### `GET /healthz`(認証なし)
 `{"status":"ok"}`
 
+### `GET /ui/`(認証なし)、`GET /`(`/ui/` へリダイレクト)
+読み取り専用のブラウザ画面(HTML / JS / CSS をバイナリに埋め込み)。ページ自体はデータを持たず、
+画面で入力したトークンで下の `GET` の API を呼ぶ。詳細は [operations.md](operations.md#ブラウザで確認する) と [ADR-0006](adr/0006-browser-ui.md)。
+
 ### `POST /jobs`
 ```json
 {

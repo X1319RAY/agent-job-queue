@@ -95,6 +95,8 @@ export AJQ_URL=http://127.0.0.1:8080 AJQ_TOKEN_FILE=~/.config/ajq/me.token
 ./ajq job list
 ```
 
+ブラウザでは `http://127.0.0.1:8080/ui/` を開き、トークンファイルの中身を入力すると、キューを確認できます(読み取り専用)。
+
 ワーカーは `examples/worker.example.json` を元に設定ファイルを作り、`ajq worker --config worker.json` で起動します。
 本番の構成(systemd、Tailscale ACL、Windows のサインイン時の起動)は [docs/operations.md](docs/operations.md) を参照してください。
 自分の AI(Muse など)からジョブを依頼させる方法は [docs/muse-integration.md](docs/muse-integration.md) にあります。
@@ -106,7 +108,7 @@ agent-job-queue/
 ├── cmd/ajq/              # バイナリの入口(server / reap / worker / job / token)
 ├── internal/
 │   ├── store/            # SQLite スキーマ、マイグレーション、状態遷移、レビューループ
-│   ├── api/              # HTTP API(net/http)
+│   ├── api/              # HTTP API(net/http)と読み取り専用のブラウザ画面(api/ui/)
 │   ├── auth/             # Bearer トークンとスコープ
 │   ├── client/           # API クライアント(ワーカーと CLI が使う)
 │   ├── adapter/          # CLI ごとのコマンド組み立てと結果判定(claude, codex)

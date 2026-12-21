@@ -32,6 +32,8 @@ func New(st *store.Store, tokens *auth.TokenStore, logger *slog.Logger) http.Han
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
+	mux.Handle("GET /ui/", uiHandler())
+	mux.Handle("GET /{$}", http.RedirectHandler("/ui/", http.StatusFound))
 	mux.HandleFunc("POST /jobs", s.authed(s.createJob, auth.ScopeCreate, auth.ScopePropose))
 	mux.HandleFunc("GET /jobs", s.authed(s.listJobs, auth.ScopeRead))
 	mux.HandleFunc("GET /jobs/{id}", s.authed(s.getJob, auth.ScopeRead))

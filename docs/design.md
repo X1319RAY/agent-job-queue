@@ -13,7 +13,7 @@ ajq worker ── adapter ── claude / codex(子プロセス)
 | パッケージ | 役割 |
 | --- | --- |
 | `internal/store` | スキーマ、マイグレーション、すべての状態遷移、レビューループ。唯一 DB に触る |
-| `internal/api` | HTTP の入口。認証とスコープの確認、JSON の変換だけを行う |
+| `internal/api` | HTTP の入口。認証とスコープの確認、JSON の変換だけを行う。読み取り専用のブラウザ画面(`internal/api/ui/`)も配信する |
 | `internal/auth` | トークンファイル(SHA-256 ハッシュのみ)とスコープ |
 | `internal/client` | API クライアント |
 | `internal/adapter` | CLI ごとのコマンド組み立て(`Build`)と結果判定(`Parse`) |

@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ajq キュー</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>ajq キュー</h1>
+  <div id="agents" aria-label="エージェントの状態"></div>
+  <button id="logout" type="button" hidden>トークンを消す</button>
+</header>
+
+<section id="login" hidden>
+  <form id="login-form">
+    <p>読み取りスコープ(<code>jobs:read</code>)を持つトークンを入力してください。
+      このタブを閉じると消えます(<code>sessionStorage</code>)。</p>
+    <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="ajq_..." required>
+    <button type="submit">表示</button>
+    <p id="login-error" class="error" role="alert"></p>
+  </form>
+</section>
+
+<main id="app" hidden>
+  <div class="toolbar">
+    <label>状態
+      <select id="state">
+        <option value="">すべて</option>
+        <option>awaiting_approval</option>
+        <option>queued</option>
+        <option>running</option>
+        <option>succeeded</option>
+        <option>dead</option>
+        <option>cancelled</option>
+      </select>
+    </label>
+    <span id="root-filter" hidden>ワークフロー <code id="root-id"></code>
+      <button id="root-clear" type="button">解除</button></span>
+    <label><input id="auto" type="checkbox" checked> 5 秒ごとに更新</label>
+    <button id="refresh" type="button">更新</button>
+    <span id="status" class="muted" role="status"></span>
+  </div>
+  <div class="split">
+    <div class="list">
+      <table>
+        <thead><tr>
+          <th>作成</th><th>ID</th><th>種類</th><th>担当</th><th>状態</th>
+          <th>レビュー</th><th>試行</th><th>ワーカー</th><th>更新</th>
+        </tr></thead>
+        <tbody id="jobs"></tbody>
+      </table>
+      <p id="empty" class="muted" hidden>ジョブはありません。</p>
+    </div>
+    <aside id="detail" hidden></aside>
+  </div>
+</main>
+</body>
+</html>
