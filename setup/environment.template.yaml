@@ -34,7 +34,7 @@ server:
   always_on: null         # Q4. 常時稼働していますか? true / false
 
   # Q5. Tailscale の IPv4 アドレス(`tailscale ip -4`)。Tailscale を使わないなら null。
-  tailscale_ip: null      # 例: 100.82.244.33
+  tailscale_ip: null      # 例: 100.x.y.z
   port: 8080
 
   # Q6. ajq をどこに置き、どう起動しますか?
@@ -82,10 +82,12 @@ workers:
 # 4. ジョブを投げる人・システム(トークンの発行先)
 # ---------------------------------------------------------------------------
 clients:
-  # Q12. 誰がジョブを登録・承認・取り消しますか? Muse のような「提案だけする」担当はいますか?
-  #   scopes は docs/api.md の「スコープ」を参照。
+  # Q12. 誰がジョブを登録・承認・取り消しますか? Muse のような自分の AI に依頼させますか?
+  #   scopes は docs/api.md の「スコープ」、AI のつなぎ方は docs/muse-integration.md を参照。
+  #   承認なしで実行させる AI には jobs:create、承認を挟みたい依頼主には jobs:propose を与える。
   - { name: null, role: human,    scopes: [jobs:read, jobs:create, jobs:approve, jobs:cancel] }
-  # - { name: muse, role: proposer, scopes: [jobs:read, jobs:propose] }
+  # - { name: muse, role: requester, scopes: [jobs:read, jobs:create] }
+  # - { name: someone, role: proposer, scopes: [jobs:read, jobs:propose] }
 
 # ---------------------------------------------------------------------------
 # 5. 運用の既定値

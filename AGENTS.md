@@ -61,6 +61,7 @@ Go は `go.mod` の `toolchain` 行の版を使います(`GOTOOLCHAIN=auto` で�
 | `docs/state-machine.md` | 状態遷移 |
 | `docs/api.md` | API仕様 |
 | `docs/operations.md` | 起動、systemd、Tailscale ACL |
+| `docs/muse-integration.md` | 自分の AI(Muse など)を依頼主としてつなぐ手順と運用ルール |
 | `docs/open-questions.md` | 未決定事項、未検証事実、次フェーズの検証項目 |
 | `docs/adr/` | 設計判断の記録(`NNNN-title.md`) |
 | `docs/reports/` | タスクレポート(git の管理対象外) |

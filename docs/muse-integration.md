@@ -1,0 +1,149 @@
+# Muse 連携ガイド(自分の AI からジョブを依頼する)
+
+Muse のような「自分の AI」を ajq の**依頼主**にして、工程設計 → ジョブ投入 → 完了の検知 → 結果の報告を
+AI に任せるための手順と運用ルールです。Muse で実際に回した構成をもとにしています。Muse 以外の AI でも、
+SSH でコマンドを実行できるか HTTP を呼べれば、同じ形でつなげます。
+
+- **前半(1〜3)は人間向け**: 一度だけ行う準備です。
+- **後半(4〜7)は依頼主の AI 向け**: ジョブを投げるたびに守ることです。AI にこのページを読ませてください。
+
+API の詳細は [api.md](api.md)、状態の意味は [state-machine.md](state-machine.md) を参照してください。
+
+## 構成
+
+```text
+[Muse(クラウド)]
+     │ SSH(コマンドを実行するだけ)
+     ▼
+[サーバー: ajq server + ajq CLI]  ← Tailscale の内側だけで待ち受け(例: 100.x.y.z:8080)
+     ▲ claim / heartbeat / complete
+[ワーカー: 作業用 PC]  ajq worker → claude -p / codex exec
+```
+
+- Muse は Tailscale の内側に直接入れないので、**サーバーに SSH して `ajq job ...` を実行**します。
+  API をインターネットに公開する必要はありません。
+- Muse は**ジョブを作って読むだけ**です。承認と取り消しは人間に残します(Muse が試すと 403)。
+- 完了の判定はキューとワーカーが行います。Muse は結果を読んで、次の工程と報告を決めます。
+
+## 1. トークンを用意する(人間)
+
+Muse 専用のトークンを発行し、スコープは `jobs:create` と `jobs:read` だけにします
+([ADR-0005](adr/0005-worker-runs-as-everyday-user.md): 自分の AI の依頼は承認なしで実行してよい)。
+承認を挟みたい場合は、`jobs:create` の代わりに `jobs:propose` を与えます(登録は常に承認待ちになります)。
+
+```bash
+# サーバー上で。値はファイルにだけ書かれ、画面には sha256 だけが出る
+ajq token new --out ~/.config/ajq/muse.token
+```
+
+表示された sha256 を、サーバーのトークンファイルに足してサーバーを再起動します。
+
+```json
+{"name": "muse", "sha256": "<表示された sha256>", "scopes": ["jobs:read", "jobs:create"]}
+```
+
+トークンの値は、Muse との会話やログに貼らないでください。Muse には「トークンファイルのパス」だけを教えます。
+
+## 2. SSH の入口を用意する(人間)
+
+Muse がサーバーにログインして、次のように実行できるようにします。
+
+```bash
+export AJQ_URL=http://<サーバーの Tailscale IP>:8080
+export AJQ_TOKEN_FILE=~/.config/ajq/muse.token
+ajq job list
+```
+
+- Muse 用の SSH 鍵は、Muse 専用にします。必要がなくなったら、その鍵を外すだけで連携を止められます。
+- Muse はこの入口でサーバーのシェルを持ちます。サーバーには、Muse に見られて困るものを置かないでください。
+
+## 3. ワーカーとプロジェクトの権限を用意する(人間)
+
+ジョブがワーカーで動くには、次の3つが揃っている必要があります。
+
+1. **作業ディレクトリをワーカーの `allowed_workdirs` に入れる**(`worker.json`)。
+   入っていないと `forbidden_workdir` で失敗し、`max_attempts`(既定 3)まで再試行してから `dead` になります。
+2. **Claude の権限**: ワーカーは `--allowedTools`(`worker.json` の `claude.allowed_tools`)でツールを絞ります。
+   スクリプトの実行や git など、それ以外に要るものは、プロジェクトの `.claude/settings.json` で許可します
+   (プロジェクト単位。例: `python` の実行、素材フォルダーの読み取り、`git`)。
+3. **Codex の権限**: サンドボックスは、ジョブの `permission` に合わせてワーカーが `--sandbox` で指定します
+   (`read_only` → `read-only`、`workspace_write` → `workspace-write`)。
+   承認の扱いなどはプロジェクトの `.codex/config.toml` で決めます(実績のある設定: `approval_policy = "never"`)。
+   `danger-full-access` と `--dangerously-bypass-approvals-and-sandbox` は、ワーカーが拒否します。
+
+権限が足りずにジョブが止まったときに、Muse が自分で権限を足してよいかは、**持ち主が決めて Muse に伝えます**。
+許す場合は「必要な最小範囲だけ」「何を足したかを報告する」を条件にしてください。
+ajq はジョブ本文(プロンプト)の内容で権限を上げることはしません。権限は `permission` と上の設定だけで決まります。
+
+## 4. ジョブを投げる(依頼主の AI)
+
+```bash
+ajq job submit -f job.json              # ファイルから
+ajq job submit -f - < job.json          # 標準入力から
+ajq job submit -f job.json -require-approval   # 承認待ちで登録(人間が承認するまで動かない)
+```
+
+`job.json` の例:
+
+```json
+{
+  "idempotency_key": "2026-12-21-analyze-scene-03",
+  "kind": "produce",
+  "agent": "codex",
+  "mode": "new",
+  "permission": "workspace_write",
+  "workdir": "C:\\work\\project",
+  "prompt": "素材フォルダーを解析し、候補を candidates.json に書き出す。...",
+  "expected_artifacts": ["candidates.json"],
+  "auto_review": false
+}
+```
+
+守ること:
+
+- **`idempotency_key` は毎回一意にする**。同じキーで登録すると、本文が違っても既存のジョブが返り、新しいジョブは作られません。
+  逆に、同じ作業を誤って2回登録すると、2回分の利用枠を消費します。日付と工程名を入れると衝突しません。
+- **`auto_review` は `false` を基本にする**。成果物が多いと、自動レビューのプロンプトが長くなりすぎて
+  CLI の起動に失敗したことがあります(Windows のコマンドライン長の上限。[open-questions.md](open-questions.md) の U11)。
+  代わりに、評価の工程を自分で投げて、それをレビューとして扱います。
+- **大きな変更や、消してはいけないファイルが関わる `workspace_write` は `require_approval: true`** で登録し、
+  人間の承認を待ちます。
+- **`expected_artifacts` を必ず書く**。成果物が無ければ `artifact_missing` で失敗扱いになり、
+  「何もせずに成功」を防げます。構造化した結果がほしいときは `output_schema` も使います。
+
+## 5. 完了を検知する(依頼主の AI)
+
+AI がずっと待ち続けると、その間も利用枠を消費します。Muse では次の形にしています。
+
+- **AI を使わない小さなスクリプト(フック)が、2分ごとに `ajq job list` を確認する**。
+- ジョブが**終了状態**(`succeeded`、`dead`、`cancelled`)になったときだけ AI を起こし、
+  結果を読んで次の工程の投入と報告をさせる。`dead` も必ず拾ってください。
+- 1つのジョブの経過は `ajq job get <id>` と `ajq job events <id>` で読めます。
+
+## 6. 結果を確かめる(依頼主の AI)
+
+**`succeeded` は「作業が終わった」ことの保証ではありません。** ajq が判定するのは、終了コード、CLI の構造化された結果、
+`expected_artifacts` の有無、`output_schema` の検証までです。たとえば権限不足で途中までしかできなかったのに、
+CLI が正常に終わったために `succeeded` になったことがあります。
+
+- 成果物の中身と、エージェントの最終メッセージ(`result.text`)を読んで、本当に終わったかを確かめます。
+- 終わっていなければ、原因(権限、作業ディレクトリ、指示の不足)を分けて、直してから投げ直します。
+
+## 7. 役割分担とつまずきやすい点(実績から)
+
+Muse での実績では、次の分担がうまくいきました。
+
+| 担当 | 向いていたこと |
+| --- | --- |
+| Codex | 解析ツールの実行、素材の読み取り、候補の生成。サンドボックスの中で素直に動き、権限で止まりにくい |
+| Claude | 評価、判定スクリプトの改善、コミット、生成物の作成、報告書。指示の意図の汲み取りが良い |
+| Muse(依頼主) | 工程の設計、ジョブの投入、結果の要約と報告、人間の判断が要る事項の切り分け、(許された範囲で)権限の追加 |
+
+つまずきやすい点:
+
+- **Claude のターン上限**: 候補や画像が多い評価では、ターン上限(既定 30。`worker.json` の `claude.max_turns`)に当たります。
+  1件ずつ調べさせるのではなく、まとめて集計するスクリプトを作らせて、それを実行させると回避できます。
+- **作業ディレクトリの登録漏れ**: `forbidden_workdir` は設定の問題なので、再試行しても直りません。
+  `dead` になるまで待たずに、人間に `allowed_workdirs` への追加を頼んでください。
+- **承認と取り消しはできない**: Muse のトークンでは 403 になります。止めたいジョブは人間に取り消しを頼みます。
+- **完了の通知はフックだけ**: メールなどでの完了通知は、ajq には無い機能です。

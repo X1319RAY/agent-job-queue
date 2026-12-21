@@ -74,6 +74,7 @@ export AJQ_URL=http://127.0.0.1:8080 AJQ_TOKEN_FILE=~/.config/ajq/me.token
 
 ワーカーは `examples/worker.example.json` を元に設定ファイルを作り、`ajq worker --config worker.json` で起動します。
 本番の構成(systemd、Tailscale ACL、Windows のサインイン時の起動)は [docs/operations.md](docs/operations.md) を参照してください。
+自分の AI(Muse など)からジョブを依頼させる方法は [docs/muse-integration.md](docs/muse-integration.md) にあります。
 
 ## ディレクトリ構造
 

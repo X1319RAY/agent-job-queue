@@ -40,7 +40,7 @@ Windows 版の CLI での基本の流れは C4・C5、サインイン時の自�
 | # | 事項 | 現状の暫定 |
 | --- | --- | --- |
 | D1 | API のバージョン付け(`/v1/` を付けるか) | 仕様どおり `/jobs`。OSS で公開する前に決める |
-| D2 | OpenAPI ファイルを置くか | `docs/api.md` だけ。会話層や Muse との連携を作る前に用意する |
+| D2 | OpenAPI ファイルを置くか | `docs/api.md` だけ。Muse は SSH 越しに `ajq job` を使っているので、今は無くても困らない([muse-integration.md](muse-integration.md)) |
 | D3 | 同じ冪等キーで本文が違う登録を、エラーにするか | 既存のジョブを返す(仕様どおり) |
 | D4 | ワークフローの子ジョブを、ルートを実行したワーカーに固定すること | 固定する。固定先のワーカーがレビュー担当の CLI を持っていないと、ジョブが進まない |
 | D5 | リースの期限切れ後(回収前)に届いた complete を受け付けるか | 拒否する(厳格)。ネットワークが長く切れると作業がやり直しになる |
@@ -51,6 +51,7 @@ Windows 版の CLI での基本の流れは C4・C5、サインイン時の自�
 | D10 | Windows で Job Object を使うか(`golang.org/x/sys/windows` の依存が増える) | `taskkill /T /F` |
 | D11 | リリースの配布を自動にするか(GitHub Actions、GoReleaser など) | `scripts/build-release.sh` で作り、`gh release create` で手で置く |
 | D12 | 1つのワーカープロセスで複数ジョブを並行実行するときの上限 | `concurrency`(既定 1) |
+| D13 | `forbidden_workdir` のような、再試行しても直らない失敗を再試行するか | する(`max_attempts` まで再試行してから `dead`)。再試行せずにすぐ `dead` にする案がある(Muse の運用で出た改善候補) |
 
 ## フェーズ2の検証項目(Windows 実機)
 
