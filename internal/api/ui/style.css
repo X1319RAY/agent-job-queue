@@ -307,3 +307,5 @@ dialog .wide { grid-column: 1 / -1; }
   #logout { padding-inline: 8px; white-space: nowrap; }
   .appbar .language { margin-left: auto; }
 }
+
+.token-scopes { display: flex; flex-wrap: wrap; gap: 6px; }

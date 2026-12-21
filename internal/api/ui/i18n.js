@@ -203,6 +203,17 @@ const MESSAGES = {
     "job.cancel": "やめる",
     "job.submit": "登録",
     "workers.title": "ワーカー",
+    "tokens.title": "トークン",
+    "tokens.worker": "ワーカー",
+    "tokens.you": "(このトークン)",
+    "tokens.create": "承認なしでジョブを流せる",
+    "tokens.propose": "登録したジョブは必ず承認待ちになる",
+    "tokens.approve": "承認できる",
+    "tokens.cancel": "取り消しできる",
+    "tokens.models": "モデル対応表を編集できる",
+    "tokens.read": "ジョブを閲覧できる",
+    "tokens.run": "ワーカーとしてジョブを実行する",
+    "tokens.note": "トークンの値は表示しません。追加・変更するときはサーバーの tokens.json を編集し、サーバーを再起動します (ajq token new --out <file>)。",
     "workers.intro1": "ジョブは、登録時に選んだワーカー(",
     "workers.intro2": ")だけが実行します。",
     "workers.intro3": "は各マシンの設定ファイルにあり、ワーカーが実行を許すフォルダーです。変えるときは、そのマシンで設定を直してワーカーを再起動します。",
@@ -412,6 +423,17 @@ const MESSAGES = {
     "job.cancel": "Cancel",
     "job.submit": "Submit",
     "workers.title": "Workers",
+    "tokens.title": "Tokens",
+    "tokens.worker": "Worker",
+    "tokens.you": "(you)",
+    "tokens.create": "Can submit jobs without approval",
+    "tokens.propose": "Submissions always wait for approval",
+    "tokens.approve": "Can approve",
+    "tokens.cancel": "Can cancel",
+    "tokens.models": "Can edit model mappings",
+    "tokens.read": "Can view jobs",
+    "tokens.run": "Runs jobs as a worker",
+    "tokens.note": "Token values are never shown. To add or change tokens, edit tokens.json on the server and restart it (ajq token new --out <file>).",
     "workers.intro1": "Only the selected worker (",
     "workers.intro2": ") runs a job.",
     "workers.intro3": " in each machine's configuration lists allowed working directories. To change it, edit the configuration on that machine and restart the worker.",
@@ -445,7 +467,7 @@ function applyStatic() {
       else node.setAttribute(target, text);
     }
   }
-  for (const id of ["app-lang", "login-lang", "job-lang", "workers-lang"]) document.getElementById(id).value = currentLang;
+  for (const id of ["app-lang", "login-lang", "job-lang", "workers-lang", "tokens-lang"]) document.getElementById(id).value = currentLang;
 }
 
 function setLang(lang) {

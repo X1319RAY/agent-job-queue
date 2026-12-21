@@ -190,3 +190,21 @@ func TestColors(t *testing.T) {
 		}
 	}
 }
+
+func TestTokens(t *testing.T) {
+	cfg := `{"tokens":[{"name":"z","display_name":"Machine","sha256":"` + HashToken("z") + `","scopes":["worker","jobs:read"]},{"name":"a","sha256":"` + HashToken("a") + `","scopes":["jobs:read"]}],"colors":{"z":"#abcdef"}}`
+	ts, err := Parse([]byte(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []TokenInfo{
+		{Name: "a", DisplayName: "a", Scopes: []string{ScopeRead}},
+		{Name: "z", DisplayName: "Machine", Scopes: []string{ScopeRead, ScopeWorker}, Worker: true, Color: "#abcdef"},
+	}
+	if got := ts.Tokens(); !reflect.DeepEqual(got, want) {
+		t.Fatal("unexpected token metadata")
+	}
+	if reflect.TypeOf(TokenInfo{}).NumField() != 5 {
+		t.Fatal("TokenInfo must contain only the five metadata fields")
+	}
+}

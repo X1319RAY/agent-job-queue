@@ -6,7 +6,7 @@
 
 | スコープ | 許可される操作 | 想定する担当 |
 | --- | --- | --- |
-| `jobs:read` | `GET /jobs`、`GET /jobs/{id}`、`GET /jobs/{id}/events`、`GET /agents`、`GET /models`、`GET /workers`、`GET /whoami` | 人間、Muse |
+| `jobs:read` | `GET /jobs`、`GET /jobs/{id}`、`GET /jobs/{id}/events`、`GET /agents`、`GET /models`、`GET /workers`、`GET /tokens`、`GET /whoami` | 人間、Muse |
 | `jobs:create` | `POST /jobs`(`queued`。`require_approval` で承認待ちにもできる) | 人間、自分の AI(Muse など) |
 | `jobs:propose` | `POST /jobs`(常に `awaiting_approval`) | 承認を挟みたい依頼主 |
 | `jobs:approve` | `POST /jobs/{id}/approve` | 人間 |
@@ -145,6 +145,26 @@ worker スコープを持つトークンの一覧(名前順)。`display_name` �
 この3つはサーバーのメモリにだけあり、サーバーを再起動すると、各ワーカーが次に問い合わせるまで空になる。
 `allowed_workdirs` はワーカーが最後の claim で報告した、設定ファイルの値(報告が無ければ項目ごと無い)。表示用で、変える API は無い(各マシンの設定ファイルで変える)。
 ブラウザ画面は、担当を「Claude@MV」(担当@表示名)の形で出すのに使う。`jobs:read` が要る。
+
+### `GET /tokens`
+
+`jobs:read` が要る。リクエストボディは不要。登録済みのトークンの一覧(名前順)を返す。
+
+```http
+GET /tokens
+```
+
+応答例:
+```json
+{"tokens": [
+  {"name": "muse", "display_name": "muse", "scopes": ["jobs:propose", "jobs:read"], "worker": false},
+  {"name": "win-worker", "display_name": "MV", "scopes": ["worker"], "worker": true, "color": "#0369a1"}
+]}
+```
+
+`display_name` は指定が無ければ `name`。スコープは名前順。`worker` は worker スコープを持つかどうか。
+`color` は tokens.json の `colors` にその名前の指定があるときだけ返す。
+トークンの値と sha256 は一切返さない。
 
 ### `GET /agents`
 `{"agents": [{"agent","paused_until","reason","consecutive_limits","updated_at"}]}`

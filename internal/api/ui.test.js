@@ -169,8 +169,8 @@ test("setLang saves preference and reapplies translated attributes", () => {
   const context = translations("ja-JP");
   const attributes = {};
   const node = { getAttribute: () => "login.title", setAttribute: (key, value) => { attributes[key] = value; } };
-  const selectors = ["app-lang", "login-lang", "job-lang", "workers-lang"].map(() => ({}));
-  const ids = ["app-lang", "login-lang", "job-lang", "workers-lang"];
+  const selectors = ["app-lang", "login-lang", "job-lang", "workers-lang", "tokens-lang"].map(() => ({}));
+  const ids = ["app-lang", "login-lang", "job-lang", "workers-lang", "tokens-lang"];
   const saved = {};
   context.document = {
     documentElement: {}, querySelectorAll: () => [node],
@@ -232,4 +232,19 @@ test("tab title shows the number of jobs awaiting approval", () => {
   assert.equal(document.title, "(3) ajq queue");
   context.renderPending(0);
   assert.equal(document.title, "ajq queue");
+});
+
+test("token scope summary explains submission approval", () => {
+  for (const lang of ["en", "ja"]) {
+    const context = translations(lang);
+    vm.runInContext(read("app.js").toString(), context);
+    const propose = context.tokenSummary(["jobs:read", "jobs:propose"]);
+    const create = context.tokenSummary(["jobs:read", "jobs:propose", "jobs:create"]);
+    const approval = lang === "ja" ? "登録したジョブは必ず承認待ちになる" : "Submissions always wait for approval";
+    const direct = lang === "ja" ? "承認なしでジョブを流せる" : "Can submit jobs without approval";
+    assert.ok(propose.includes(approval));
+    assert.ok(!propose.includes(direct));
+    assert.ok(create.includes(direct));
+    assert.ok(!create.includes(approval));
+  }
 });

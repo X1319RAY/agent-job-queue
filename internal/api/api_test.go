@@ -403,3 +403,42 @@ func TestModels(t *testing.T) {
 		}
 	}
 }
+
+func TestTokens(t *testing.T) {
+	srv := newTestServer(t)
+	for _, tc := range []struct {
+		token  string
+		status int
+	}{{"", 401}, {tokWorker, 403}, {tokReed, 200}} {
+		req, _ := http.NewRequest("GET", srv.URL+"/tokens", nil)
+		if tc.token != "" {
+			req.Header.Set("Authorization", "Bearer "+tc.token)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != tc.status {
+			t.Fatalf("GET /tokens: status %d, error %v", resp.StatusCode, err)
+		}
+		if bytes.Contains(raw, []byte("sha256")) {
+			t.Fatal("response contains hash field")
+		}
+		for _, token := range []string{tokReed, tokMuse, tokWorker, "test-admin"} {
+			if bytes.Contains(raw, []byte(token)) || bytes.Contains(raw, []byte(auth.HashToken(token))) {
+				t.Fatal("response contains credential data")
+			}
+		}
+		if tc.status == 200 {
+			var body struct{ Tokens []struct{ Name string } }
+			if err := json.Unmarshal(raw, &body); err != nil {
+				t.Fatal("invalid token list")
+			}
+			if len(body.Tokens) != 4 || body.Tokens[0].Name != "admin" || body.Tokens[1].Name != "muse" || body.Tokens[2].Name != "reed" || body.Tokens[3].Name != "win-worker" {
+				t.Fatal("unexpected token list")
+			}
+		}
+	}
+}

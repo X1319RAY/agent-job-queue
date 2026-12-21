@@ -53,6 +53,35 @@ type Worker struct {
 	DisplayName string `json:"display_name"`
 }
 
+// TokenInfo is what may be shown about a token: never its value or hash.
+type TokenInfo struct {
+	Name        string   `json:"name"`
+	DisplayName string   `json:"display_name"`
+	Scopes      []string `json:"scopes"`
+	Worker      bool     `json:"worker"`
+	Color       string   `json:"color,omitempty"`
+}
+
+// Tokens lists registered token metadata, sorted by name.
+func (ts *TokenStore) Tokens() []TokenInfo {
+	out := []TokenInfo{}
+	for _, e := range ts.entries {
+		name := e.principal.Name
+		dn := e.displayName
+		if dn == "" {
+			dn = name
+		}
+		scopes := make([]string, 0, len(e.principal.Scopes))
+		for scope := range e.principal.Scopes {
+			scopes = append(scopes, scope)
+		}
+		sort.Strings(scopes)
+		out = append(out, TokenInfo{Name: name, DisplayName: dn, Scopes: scopes, Worker: e.principal.Has(ScopeWorker), Color: ts.colors[name]})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
 type TokenStore struct {
 	entries []entry
 	colors  map[string]string

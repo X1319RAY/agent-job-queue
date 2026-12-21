@@ -6,7 +6,7 @@
 const TOKEN_KEY = "ajq.token";
 const $ = (id) => document.getElementById(id);
 const view = { state: "", root: "", search: "", selected: "", timer: null, busy: false, me: null,
-  jobs: [], byId: new Map(), agents: [], workers: [], worker: "*", pending: 0 };
+  jobs: [], byId: new Map(), agents: [], workers: [], tokens: [], worker: "*", pending: 0 };
 const TERMINAL = new Set(["succeeded", "dead", "cancelled"]);
 const KNOWN_AGENTS = ["claude", "codex"];
 const STATE = {
@@ -311,6 +311,39 @@ async function openWorkers() {
   if (!$("workers-dialog").open) $("workers-dialog").showModal();
 }
 
+function tokenSummary(scopes) {
+  const keys = [];
+  if (scopes.includes("jobs:create")) keys.push("tokens.create");
+  else if (scopes.includes("jobs:propose")) keys.push("tokens.propose");
+  for (const [scope, key] of [
+    ["jobs:approve", "tokens.approve"], ["jobs:cancel", "tokens.cancel"],
+    ["models:write", "tokens.models"], ["jobs:read", "tokens.read"], ["worker", "tokens.run"],
+  ]) {
+    if (scopes.includes(scope)) keys.push(key);
+  }
+  return keys.map(key => t(key)).join(t("list.separator"));
+}
+
+function tokenCard(token) {
+  return el("section", { class: "worker-card token-card" },
+    el("div", { class: "worker-head" }, mini(token.name, false),
+      el("strong", null, token.display_name), token.display_name !== token.name && el("span", { class: "muted" }, token.name),
+      token.worker && el("span", { class: "tag" }, t("tokens.worker")),
+      token.name === view.me?.name && el("span", { class: "muted small" }, t("tokens.you"))),
+    el("p", { class: "small" }, tokenSummary(token.scopes)),
+    el("div", { class: "token-scopes small" }, ...token.scopes.map(scope => el("code", null, scope))));
+}
+
+async function openTokens() {
+  try {
+    view.tokens = (await api("/tokens")).tokens || [];
+  } catch (ex) {
+    return handleError(ex);
+  }
+  $("token-cards").replaceChildren(...view.tokens.map(tokenCard));
+  if (!$("tokens-dialog").open) $("tokens-dialog").showModal();
+}
+
 function envTag(j) {
   return el("span", { class: "tag env" + (jobWorker(j) ? "" : " unset"), title: envTitle(j) }, envLabel(j));
 }
@@ -453,6 +486,8 @@ function showLogin(key) {
   $("logout").hidden = true;
   $("app-lang").hidden = true;
   $("whoami").hidden = true;
+  $("tokens-btn").hidden = true;
+  if ($("tokens-dialog").open) $("tokens-dialog").close();
   $("login").hidden = false;
   message($("login-error"), () => key ? t(key) : "");
   document.title = "ajq queue";
@@ -491,6 +526,7 @@ async function refresh() {
       view.me = await api("/whoami");
       $("whoami").textContent = view.me.name;
       $("whoami").hidden = false;
+      $("tokens-btn").hidden = false;
       $("new-job").hidden = !canSubmit();
       $("approval-note").hidden = can("jobs:create");
     }
@@ -1093,6 +1129,7 @@ function changeLanguage(lang) {
     if ($("workers-dialog").open) {
       $("worker-cards").replaceChildren(...view.workers.map(workerCard));
     }
+    if ($("tokens-dialog").open) $("token-cards").replaceChildren(...view.tokens.map(tokenCard));
     if (view.detail?.id === view.selected) drawDetail(view.selected, view.detail.j, view.detail.ev);
     $("jobs").scrollTop = listTop;
     page.scrollTop = pageTop;
@@ -1103,7 +1140,7 @@ function changeLanguage(lang) {
 // --- start -----------------------------------------------------------------
 
 document.addEventListener("DOMContentLoaded", () => {
-  for (const id of ["app-lang", "login-lang", "job-lang", "workers-lang"]) {
+  for (const id of ["app-lang", "login-lang", "job-lang", "workers-lang", "tokens-lang"]) {
     $(id).addEventListener("change", e => changeLanguage(e.target.value));
   }
   $("login-form").addEventListener("submit", (e) => {
@@ -1130,6 +1167,8 @@ document.addEventListener("DOMContentLoaded", () => {
   $("job-form").target_worker.addEventListener("change", updateTargetHint);
   $("job-cancel").addEventListener("click", () => $("job-dialog").close());
   $("workers").addEventListener("click", openWorkers);
+  $("tokens-btn").addEventListener("click", openTokens);
+  $("tokens-close").addEventListener("click", () => $("tokens-dialog").close());
   watchFade($("filters"));
   watchFade($("agents"));
   $("workers-close").addEventListener("click", () => $("workers-dialog").close());

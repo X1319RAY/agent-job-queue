@@ -49,6 +49,7 @@ func New(st *store.Store, tokens *auth.TokenStore, logger *slog.Logger) http.Han
 	mux.HandleFunc("GET /agents", s.authed(s.agents, auth.ScopeRead))
 	mux.HandleFunc("GET /whoami", s.authed(s.whoami, auth.ScopeRead))
 	mux.HandleFunc("GET /workers", s.authed(s.workers, auth.ScopeRead))
+	mux.HandleFunc("GET /tokens", s.authed(s.listTokens, auth.ScopeRead))
 	mux.HandleFunc("GET /models", s.authed(s.models, auth.ScopeRead))
 	mux.HandleFunc("PUT /models", s.authed(s.models, auth.ScopeModelsWrite))
 	return mux
@@ -303,6 +304,12 @@ func (s *server) whoami(w http.ResponseWriter, _ *http.Request, p auth.Principal
 // agents it last asked for.
 func (s *server) workers(w http.ResponseWriter, _ *http.Request, _ auth.Principal) {
 	writeJSON(w, http.StatusOK, map[string]any{"workers": s.seen.view(s.tokens.Workers())})
+}
+
+// listTokens shows who holds which token and what it may do, for the browser
+// UI. Only names, scopes and colours are sent: never a token value or hash.
+func (s *server) listTokens(w http.ResponseWriter, _ *http.Request, _ auth.Principal) {
+	writeJSON(w, http.StatusOK, map[string]any{"tokens": s.tokens.Tokens()})
 }
 
 func (s *server) agents(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
