@@ -12,8 +12,8 @@
 | 終わった | complete / fail(`state=succeeded`、または再試行・`dead`) |
 | 合格した | 別ベンダーのレビューで approved(ルートジョブの `review_status=approved`) |
 
-> 状態: フェーズ1(API・ワーカーの骨組み・自動テスト)。実機の Windows での検証はフェーズ2です。
-> 未検証の前提は [docs/open-questions.md](docs/open-questions.md) にまとめています。
+> 状態: フェーズ2の途中。Linux のサーバー + Windows のワーカーの構成で、produce → review → fix の一周と、
+> サインイン時の自動起動まで実機で確認しました。残りの検証項目と未検証の前提は [docs/open-questions.md](docs/open-questions.md) にまとめています。
 
 ## 手法
 

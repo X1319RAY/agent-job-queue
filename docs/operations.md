@@ -4,7 +4,7 @@
 > このページは、その手順書が参照する詳細です。
 >
 > このページの systemd と Tailscale の設定は**例**です。実際の適用はリポジトリの持ち主が行います。
-> Windows 側の手順はフェーズ2で検証します(未検証)。
+> Windows のワーカーの手順は、基本の流れと自動起動まで実機で確認済みです(docs/open-questions.md の C4〜C7)。残りの検証項目も同じページにあります。
 
 ## ビルド
 
@@ -101,7 +101,7 @@ tailnet が自分の端末だけなら、絞らなくてかまいません(tailn
 - Tailscale Funnel / Serve でインターネットに公開しないでください(このフェーズの条件)。
 - 追加の防御として、Ubuntu のファイアウォールで `tailscale0` 以外からの 8080 番を拒否してもかまいません(例: `ufw allow in on tailscale0 to any port 8080`)。
 
-## ワーカー(Windows、フェーズ2で検証)
+## ワーカー(Windows)
 
 1. ワーカーは普段使いのユーザーで動かします(専用ユーザーは作りません。[ADR-0005](adr/0005-worker-runs-as-everyday-user.md))。そのユーザーで Claude Code CLI と Codex CLI にログインしておきます。
 2. `C:\ajq\` に `ajq.exe`、`worker.json`(`examples/worker.example.json` が元)、`worker.token` を置きます。`worker.token` は、そのユーザーだけが読めるようにします。
