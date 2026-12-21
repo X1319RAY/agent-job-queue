@@ -107,7 +107,7 @@ codex --version
 
 ### W3. ajq.exe を置く
 GitHub の Releases から `ajq_<版>_windows_amd64.exe` を取り、`<install_dir>\ajq.exe` として置きます(取り方は S1 と同じ)。
-更新するときは、ワーカーを止めてから置き換えます。
+更新するときは、新しい版を `<install_dir>\ajq-new.exe` として置き、`scripts/update-worker.ps1 -Dir <install_dir>` を実行します(待機・停止・置き換え・起動・失敗時の巻き戻しをまとめて行います。[operations.md](../docs/operations.md#ワーカーwindows))。サーバーを先に更新します。
 確認: `<install_dir>\ajq.exe version`
 
 ### W4. ディレクトリとトークンファイル

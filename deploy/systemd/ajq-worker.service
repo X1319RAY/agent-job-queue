@@ -1,0 +1,24 @@
+# systemd user unit for a Linux worker: runs as your everyday user, no sudo needed,
+# so claude / codex find their logins in your home directory.
+#   cp ajq-worker.service ~/.config/systemd/user/
+#   systemctl --user edit ajq-worker      # override the binary and config paths
+#   systemctl --user enable --now ajq-worker
+#   loginctl enable-linger                # keep it running while you are logged out (once)
+# scripts/redeploy-server.sh restarts this unit too, once it is idle.
+[Unit]
+Description=agent-job-queue worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/ajq worker --config %h/.config/ajq/worker.json
+# Stopping sends SIGTERM: the worker kills a running CLI and reports the
+# attempt as worker_shutdown, which the server retries.
+Restart=always
+RestartSec=10
+# No NoNewPrivileges here: the agent CLIs set up their own sandboxes, and the
+# worker should run them exactly as they run from your shell.
+
+[Install]
+WantedBy=default.target

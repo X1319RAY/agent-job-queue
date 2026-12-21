@@ -91,6 +91,8 @@ sudo loginctl enable-linger "$USER"   # ログアウト中や再起動後も動�
   2. サービスを再起動し、`/healthz` を確かめます。
   3. 応答が無ければ、前のバイナリに戻して再起動します。
 
+  4. 同じマシンのワーカーを `ajq-worker.service` で動かしていれば、それも再起動して新しいバイナリにします。ジョブを実行中なら、終わるまで待ちます(最大 `AJQ_WORKER_WAIT` 秒、既定 1800。過ぎたら再起動せずに警告を出します)。
+
   ジョブの状態は SQLite に残るので、実行中のジョブは失われません。ワーカーは、数秒の停止中も再試行を続けます。
 - Tailscale のIPがまだ無いうちは待ち受けに失敗します。`Restart=on-failure` で 10 秒ごとに再試行します。
 - `ajq-reap.timer` は 1 分ごとに、期限切れリースを回収します(claim の中でも同じ回収を行うので、止まっていても正しさは保たれます。ワーカーが claim に来ないときに `dead` へ移すためと、状態を見えるようにするための処理です)。
@@ -106,7 +108,9 @@ gh release create v0.1.0 dist/release/v0.1.0/* --title v0.1.0 --notes "..."
 ```
 
 - 版は `ajq version` に出ます。
-- 更新するときは、ワーカーとサーバーを止めてから置き換えます。サーバーは `systemctl --user restart ajq-server`。
+- 更新の順番: サーバー → 各ワーカー。サーバーは動いたまま `scripts/redeploy-server.sh` で入れ替えます(ワーカーは止めなくてかまいません。数秒の停止中は再試行します)。
+  同じマシンのワーカー(`ajq-worker.service`)は、このスクリプトが一緒に再起動します。Windows のワーカーは、そのマシンで `scripts/update-worker.ps1` を使います([ワーカー(Windows)](#ワーカーwindows))。
+  新しいワーカーを古いサーバーにつなぐと、claim が 400 で拒まれることがあるので、サーバーを先にします。
 
 ## Tailscale ACL(任意)
 
@@ -153,6 +157,18 @@ $lnk.Save()
 
 - タスクスケジューラーの `schtasks /Create /SC ONLOGON` は、管理者でない PowerShell では `Access is denied` になります。
 - 起動はサインインから 1〜2 分遅れます。ワーカーのウィンドウは出ず、ログは `C:\ajq\data\worker-<起動日時>.log` に出ます(起動のたびに新しいファイルができます)。止めるときは `Stop-Process -Name ajq` を使います。
+- **更新:** 新しい `ajq.exe` を `C:\ajq\ajq-new.exe` として置き、`scripts/update-worker.ps1` を `C:\ajq\` に置いて実行します。
+
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File C:\ajq\update-worker.ps1
+  ```
+
+  1. 新しいバイナリが動くか(`version`)を確かめます。
+  2. ワーカーがジョブを実行中(claude などの子プロセスがある)なら、終わるまで待ちます(最大 `-WaitSeconds`、既定 1800 秒。過ぎたら何も変えずに止まります。`-Force` で中断して進めます)。
+  3. ワーカーを止め、`ajq.exe` を `ajq.exe.old` に残して置き換え、上のショートカットと同じ方法で起動します。
+  4. 起動しなければ、`ajq.exe.old` に戻して起動し直します。
+
+  `ajq.exe` をマシンに運ぶ作業は別です(例: DW の `scripts/build-release.sh` の出力や、`GOOS=windows go build` の結果をコピーする)。
 - `ajq.exe worker` をコンソールで直接動かしている場合、ウィンドウの中をクリックすると選択モードになり、ログを書く時点でワーカーが止まります。Esc で解除します。
 
 - `claude` が `.cmd` のシム(npm で入れた場合)だと、引数の扱いで問題が起きることがあります。ネイティブの `claude.exe` を `command` に絶対パスで指定することを勧めます([open-questions.md](open-questions.md) を参照)。
@@ -169,7 +185,18 @@ $lnk.Save()
 - `allowed_workdirs` には、そのマシンの作業ディレクトリだけを書きます。
 - `server_url` は、サーバーの `--listen` のアドレスにします。Tailscale のアドレスだけで待ち受けているときは、同じマシンでも `127.0.0.1` ではつながりません。
 - `claude.command` と `codex.command` は絶対パスで書きます(`which claude`)。systemd や cron から起動すると、`PATH` に `~/.local/bin` が入らないことがあるためです。
-- 起動: `ajq worker --config ~/ajq-trial/worker-dw.json`。トークンの `display_name` を `DW` にしておくと、画面で「Claude@DW」と出ます。
+- トークンの `display_name` を `DW` にしておくと、画面で「Claude@DW」と出ます。
+- 常駐させるときは、systemd のユーザーサービスにします(ログイン中でなくても、再起動後も動きます)。
+
+  ```bash
+  cp deploy/systemd/ajq-worker.service ~/.config/systemd/user/
+  systemctl --user edit ajq-worker   # [Service] ExecStart= と ExecStart=%h/ajq-trial/ajq worker --config %h/ajq-trial/worker-dw.json
+  systemctl --user enable --now ajq-worker
+  ```
+
+  状態とログ: `systemctl --user status ajq-worker`、`journalctl --user -u ajq-worker`。
+  サーバーと同じバイナリを使うなら、`scripts/redeploy-server.sh` がワーカーも再起動します。
+- 試しに手で動かすだけなら: `ajq worker --config ~/ajq-trial/worker-dw.json`。
 
 ## 実行環境(ワーカー)を指定する
 
