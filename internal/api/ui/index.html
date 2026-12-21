@@ -1,135 +1,140 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#3f51b5" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#24242b" media="(prefers-color-scheme: dark)">
-<title>ajq キュー</title>
+<title>ajq queue</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="stylesheet" href="style.css">
+<script src="i18n.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
 <header class="appbar">
   <img src="favicon.svg" alt="" class="logo">
-  <h1>ajq キュー</h1>
-  <div id="agents" aria-label="エージェントとワーカーの状態"><span id="agent-list"></span><button id="workers" type="button" class="workers-btn" title="ワーカーの設定と状態"></button></div>
+  <h1 data-i18n="app.title">ajq queue</h1>
+  <div id="agents" aria-label="Agent and worker status" data-i18n-aria-label="app.agents"><span id="agent-list"></span><button id="workers" type="button" class="workers-btn" title="Worker configuration and status" data-i18n-title="app.workers"></button></div>
   <span id="whoami" class="user" hidden></span>
-  <button id="logout" type="button" class="btn text on-primary" hidden title="トークンを消す">ログアウト</button>
+  <select id="app-lang" class="language" aria-label="Language" data-i18n-aria-label="language.label"><option value="ja">日本語</option><option value="en" selected>English</option></select>
+  <button id="logout" type="button" class="btn text on-primary" hidden title="Clear token" data-i18n-title="app.logout_title" data-i18n="app.logout">Log out</button>
 </header>
 
 <section id="login" hidden>
   <form id="login-form" class="card login-card">
-    <h2>トークンでログイン</h2>
-    <p class="muted">読み取りスコープ(<code>jobs:read</code>)を持つトークンを入力してください。
-      <code>jobs:approve</code> / <code>jobs:cancel</code> があれば承認と取り消し、
-      <code>jobs:create</code> / <code>jobs:propose</code> があればジョブの登録ができます。</p>
-    <label class="field">トークン
+    <select id="login-lang" class="language" aria-label="Language" data-i18n-aria-label="language.label"><option value="ja">日本語</option><option value="en" selected>English</option></select>
+    <h2 data-i18n="login.title">Sign in with a token</h2>
+    <p class="muted"><span data-i18n="login.intro1">Enter a token with read scope (</span><code>jobs:read</code><span data-i18n="login.intro2">).</span>
+      <code>jobs:approve</code> / <code>jobs:cancel</code> <span data-i18n="login.intro3"> allow approval and cancellation, and </span>
+      <code>jobs:create</code> / <code>jobs:propose</code> <span data-i18n="login.intro4"> allow job submission.</span></p>
+    <label class="field"><span data-i18n="login.token">Token</span>
       <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="ajq_..." required></label>
-    <label class="check"><input id="remember" type="checkbox"> このブラウザに記憶する
-      <span class="muted">(オフならタブを閉じると消えます。共用の PC ではオフにしてください)</span></label>
+    <label class="check"><input id="remember" type="checkbox"> <span data-i18n="login.remember">Remember in this browser</span>
+      <span class="muted" data-i18n="login.remember_note">(If unchecked, the token is cleared when the tab closes. Leave unchecked on shared PCs.)</span></label>
     <p id="login-error" class="error" role="alert"></p>
-    <div class="actions end"><button type="submit" class="btn filled">表示</button></div>
+    <div class="actions end"><button type="submit" class="btn filled" data-i18n="login.submit">Sign in</button></div>
   </form>
 </section>
 
 <main id="app" hidden>
   <div class="toolbar">
-    <div id="filters" class="chips" role="group" aria-label="状態で絞り込み">
-      <button type="button" class="chip" data-state="">すべて</button>
-      <button type="button" class="chip" data-state="awaiting_approval" id="pending">承認待ち <span class="count">0</span></button>
-      <button type="button" class="chip" data-state="queued">実行待ち</button>
-      <button type="button" class="chip" data-state="running">実行中</button>
-      <button type="button" class="chip" data-state="succeeded">成功</button>
-      <button type="button" class="chip" data-state="dead">失敗</button>
-      <button type="button" class="chip" data-state="cancelled">取り消し</button>
+    <div id="filters" class="chips" role="group" aria-label="Filter by state" data-i18n-aria-label="filter.state">
+      <button type="button" class="chip" data-state="" data-i18n="filter.all">All</button>
+      <button type="button" class="chip" data-state="awaiting_approval" id="pending"><span data-i18n="state.awaiting_approval">Awaiting approval</span> <span class="count">0</span></button>
+      <button type="button" class="chip" data-state="queued" data-i18n="state.queued">Queued</button>
+      <button type="button" class="chip" data-state="running" data-i18n="state.running">Running</button>
+      <button type="button" class="chip" data-state="succeeded" data-i18n="state.succeeded">Succeeded</button>
+      <button type="button" class="chip" data-state="dead" data-i18n="state.dead">Failed</button>
+      <button type="button" class="chip" data-state="cancelled" data-i18n="state.cancelled">Cancelled</button>
     </div>
-    <span id="root-filter" class="chip active" hidden>ワークフロー <code id="root-id"></code>
-      <button id="root-clear" type="button" class="chip-x" aria-label="ワークフローの絞り込みを解除">×</button></span>
-    <select id="worker-filter" class="select-pill" aria-label="実行環境(ワーカー)で絞り込み"><option value="*">すべての環境</option></select>
-    <input id="search" class="search" type="search" placeholder="検索 ( / )" aria-label="タイトル・プロンプト・ID・作業ディレクトリなどで絞り込み">
-    <label class="switch"><input id="auto" type="checkbox" checked><span></span> 自動更新</label>
-    <button id="refresh" type="button" class="btn text" title="r キー">更新</button>
+    <span id="root-filter" class="chip active" hidden><span data-i18n="filter.workflow">Workflow</span> <code id="root-id"></code>
+      <button id="root-clear" type="button" class="chip-x" aria-label="Clear workflow filter" data-i18n-aria-label="filter.clear">×</button></span>
+    <select id="worker-filter" class="select-pill" aria-label="Filter by worker" data-i18n-aria-label="filter.worker"><option value="*" data-i18n="worker.all">All environments</option></select>
+    <input id="search" class="search" type="search" placeholder="Search ( / )" data-i18n-placeholder="filter.search" aria-label="Filter by title, prompt, ID, working directory, etc." data-i18n-aria-label="filter.search_label">
+    <label class="switch"><input id="auto" type="checkbox" checked><span class="switch-track"></span> <span data-i18n="filter.auto">Auto refresh</span></label>
+    <button id="refresh" type="button" class="btn text" title="r key" data-i18n-title="filter.refresh_key" data-i18n="filter.refresh">Refresh</button>
     <span id="status" class="muted small" role="status"></span>
-    <button id="help-btn" type="button" class="btn text small" title="? キー">キー操作</button>
+    <button id="help-btn" type="button" class="btn text small" title="? key" data-i18n-title="filter.help_key" data-i18n="filter.help">Keyboard shortcuts</button>
   </div>
-  <p id="help" class="help" hidden><kbd>j</kbd>/<kbd>k</kbd>・<kbd>↓</kbd>/<kbd>↑</kbd> 選択の移動 ・
-    <kbd>Esc</kbd> 詳細を閉じる ・ <kbd>/</kbd> 検索 ・ <kbd>r</kbd> 更新 ・ <kbd>n</kbd> 新規ジョブ ・
-    <kbd>a</kbd> 承認(確認あり) ・ <kbd>?</kbd> この説明</p>
+  <p id="help" class="help" hidden><kbd>j</kbd>/<kbd>k</kbd><span data-i18n="help.separator"> · </span><kbd>↓</kbd>/<kbd>↑</kbd> <span data-i18n="help.move">Move selection</span> <span data-i18n="help.separator"> · </span>
+    <kbd>Esc</kbd> <span data-i18n="help.close">Close details</span> <span data-i18n="help.separator"> · </span> <kbd>/</kbd> <span data-i18n="help.search">Search</span> <span data-i18n="help.separator"> · </span> <kbd>r</kbd> <span data-i18n="filter.refresh">Refresh</span> <span data-i18n="help.separator"> · </span> <kbd>n</kbd> <span data-i18n="job.new">New job</span> <span data-i18n="help.separator"> · </span>
+    <kbd>a</kbd> <span data-i18n="help.approve">Approve (with confirmation)</span> <span data-i18n="help.separator"> · </span> <kbd>?</kbd> <span data-i18n="help.help">Show shortcuts</span></p>
   <div class="split">
-    <section class="list card" aria-label="ジョブ一覧">
+    <section class="list card" aria-label="Job list" data-i18n-aria-label="jobs.list">
       <ul id="jobs" class="jobs"></ul>
-      <p id="empty" class="muted empty" hidden>ジョブはありません。</p>
+      <p id="empty" class="muted empty" hidden data-i18n="jobs.empty">No jobs.</p>
     </section>
     <aside id="detail" class="card detail" hidden></aside>
   </div>
-  <button id="new-job" type="button" class="fab" hidden title="n キー"><span aria-hidden="true">＋</span> 新規ジョブ</button>
+  <button id="new-job" type="button" class="fab" hidden title="n key" data-i18n-title="job.new_key"><span aria-hidden="true">＋</span> <span data-i18n="job.new">New job</span></button>
 </main>
 
 <div id="snackbar" class="snackbar" role="status" aria-live="polite" hidden></div>
 
 <dialog id="job-dialog" aria-labelledby="job-form-title">
   <form id="job-form" autocomplete="off">
-    <h2 id="job-form-title">新規ジョブ</h2>
-    <p id="resume-note" class="note" hidden>セッション <code id="resume-session"></code> を再開します。
-      セッションは作ったマシンにしか無いので、実行環境はそのジョブを実行したワーカーにしてあります。</p>
+    <select id="job-lang" class="language" aria-label="Language" data-i18n-aria-label="language.label"><option value="ja">日本語</option><option value="en" selected>English</option></select>
+    <h2 id="job-form-title" data-i18n="job.new">New job</h2>
+    <p id="resume-note" class="note" hidden><span data-i18n="detail.session">Session</span> <code id="resume-session"></code> <span data-i18n="job.resume_note2">will be resumed.</span>
+      <span data-i18n="job.resume_note3">Sessions exist only on the machine where they were created, so the original worker is selected.</span></p>
     <div class="grid">
-      <label class="field wide">タイトル(一覧に出る短い説明。空なら本文の先頭から作ります)
-        <input name="title" maxlength="200" placeholder="例: 第5幕の差分を集計して報告書を書く"></label>
-      <label class="field">担当 <select name="agent"></select></label>
-      <label class="field">実行環境(ワーカー) <select name="target_worker"></select></label>
+      <label class="field wide"><span data-i18n="job.title_label">Title (short description for the list, defaults to the start of the prompt)</span>
+        <input name="title" maxlength="200" placeholder="e.g. Summarize Act 5 changes and write a report" data-i18n-placeholder="job.title_example"></label>
+      <label class="field"><span data-i18n="detail.agent">Agent</span> <select name="agent"></select></label>
+      <label class="field"><span data-i18n="job.worker_label">Environment (worker)</span> <select name="target_worker"></select></label>
       <p id="target-hint" class="hint wide" role="status"></p>
       <label class="field">Tier <select name="tier">
         <option>light</option><option selected>standard</option><option>deep</option>
       </select></label>
-      <label class="field">権限 <select name="permission">
-        <option value="read_only">読むだけ(read_only)</option>
-        <option value="workspace_write">作業ディレクトリに書き込み可(workspace_write)</option>
+      <label class="field"><span data-i18n="job.permission">Permissions</span> <select name="permission">
+        <option value="read_only" data-i18n="job.read_only">Read only (read_only)</option>
+        <option value="workspace_write" data-i18n="job.workspace_write">Write to working directory (workspace_write)</option>
       </select></label>
-      <label class="field wide">作業ディレクトリ(ワーカー上の絶対パス)
+      <label class="field wide"><span data-i18n="job.workdir">Working directory (absolute path on worker)</span>
         <input name="workdir" list="workdirs" required spellcheck="false"></label>
       <datalist id="workdirs"></datalist>
-      <label class="field wide">プロンプト <textarea name="prompt" rows="10" required></textarea></label>
-      <label class="check wide"><input name="auto_review" type="checkbox"> 自動レビュー(別ベンダーの CLI がレビューし、必要なら修正させる)</label>
-      <label class="check wide"><input name="require_approval" type="checkbox"> 承認待ちで登録する(承認するまで動きません)</label>
-      <p class="note wide" id="approval-note" hidden>承認待ちを解除するには jobs:create 権限が必要です（現在のトークンにはありません）</p>
+      <label class="field wide"><span data-i18n="detail.prompt">Prompt</span> <textarea name="prompt" rows="10" required></textarea></label>
+      <label class="check wide"><input name="auto_review" type="checkbox"> <span data-i18n="job.auto_review">Auto-review (another vendor's CLI reviews and requests fixes if needed)</span></label>
+      <label class="check wide"><input name="require_approval" type="checkbox"> <span data-i18n="job.require_approval">Require approval before running</span></label>
+      <p class="note wide" id="approval-note" hidden data-i18n="job.approval_note">Submitting without approval requires jobs:create (missing from current token)</p>
     </div>
     <details>
-      <summary>詳細設定</summary>
+      <summary data-i18n="job.advanced">Advanced settings</summary>
       <div class="grid">
-        <label class="field">モデル直接指定(Tier より優先) <input name="model" maxlength="256" spellcheck="false"></label>
-        <label class="field">レビュー担当(空なら自動) <input name="review_agent" spellcheck="false"></label>
-        <label class="field">最大試行回数 <input name="max_attempts" type="number" min="1" max="20"></label>
-        <label class="field">最大レビュー回数 <input name="max_review_rounds" type="number" min="1" max="10"></label>
-        <label class="field wide">期待する成果物(1行に1つ、成果物ディレクトリからの相対パス)
+        <label class="field"><span data-i18n="job.model">Model override (takes priority over tier)</span> <input name="model" maxlength="256" spellcheck="false"></label>
+        <label class="field"><span data-i18n="job.reviewer">Reviewer (blank for automatic)</span> <input name="review_agent" spellcheck="false"></label>
+        <label class="field"><span data-i18n="job.attempts">Maximum attempts</span> <input name="max_attempts" type="number" min="1" max="20"></label>
+        <label class="field"><span data-i18n="job.review_rounds">Maximum review rounds</span> <input name="max_review_rounds" type="number" min="1" max="10"></label>
+        <label class="field wide"><span data-i18n="job.artifacts">Expected artifacts (one relative path per line)</span>
           <textarea name="expected_artifacts" rows="2" spellcheck="false"></textarea></label>
-        <label class="field wide">出力スキーマ(JSON、空ならなし)
+        <label class="field wide"><span data-i18n="job.schema">Output schema (JSON, optional)</span>
           <textarea name="output_schema" rows="3" spellcheck="false"></textarea></label>
       </div>
     </details>
     <p id="job-form-error" class="error" role="alert"></p>
     <div class="actions end">
-      <button id="job-cancel" type="button" class="btn text">やめる</button>
-      <button name="submit_btn" type="submit" class="btn filled">登録</button>
+      <button id="job-cancel" type="button" class="btn text" data-i18n="job.cancel">Cancel</button>
+      <button name="submit_btn" type="submit" class="btn filled" data-i18n="job.submit">Submit</button>
     </div>
   </form>
 </dialog>
 
 <dialog id="workers-dialog" aria-labelledby="workers-title">
-  <h2 id="workers-title">ワーカー</h2>
-  <p class="muted small">ジョブは、登録時に選んだワーカー(<code>target_worker</code>)だけが実行します。
-    <code>allowed_workdirs</code> は各マシンの設定ファイルにあり、ワーカーが実行を許すフォルダーです。変えるときは、そのマシンで設定を直してワーカーを再起動します。</p>
+  <select id="workers-lang" class="language" aria-label="Language" data-i18n-aria-label="language.label"><option value="ja">日本語</option><option value="en" selected>English</option></select>
+  <h2 id="workers-title" data-i18n="workers.title">Workers</h2>
+  <p class="muted small"><span data-i18n="workers.intro1">Only the selected worker (</span><code>target_worker</code><span data-i18n="workers.intro2">) runs a job.</span>
+    <code>allowed_workdirs</code> <span data-i18n="workers.intro3"> in each machine's configuration lists allowed working directories. To change it, edit the configuration on that machine and restart the worker.</span></p>
   <div id="worker-cards"></div>
   <details>
-    <summary>モデル対応表</summary>
-    <p class="muted small">空欄は CLI 既定。保存後にワーカーが取得するジョブから適用します。</p>
+    <summary data-i18n="workers.models">Model mappings</summary>
+    <p class="muted small" data-i18n="workers.model_note">Blank uses the CLI default. Changes apply to jobs fetched after saving.</p>
     <form id="models-form"></form>
   </details>
   <div class="actions end">
-    <button id="workers-close" type="button" class="btn text">閉じる</button>
+    <button id="workers-close" type="button" class="btn text" data-i18n="action.close">Close</button>
   </div>
 </dialog>
 <!-- 候補が古くなっても、対応表と新規ジョブのどちらにもモデル名を自由入力できる。 -->

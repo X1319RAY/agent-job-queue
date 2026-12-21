@@ -25,6 +25,9 @@ test("refresh preserves list position and selected job after fetching", async ()
   const jobs = { scrollTop: 85, replaceChildren() { page.scrollTop = this.scrollTop = 0; } };
   const document = { scrollingElement: page, addEventListener() {}, getElementById: id => id === "jobs" ? jobs : {} };
   const context = vm.createContext({ document, URLSearchParams });
+  context.localStorage = { getItem: () => "ja" };
+  context.navigator = { language: "ja" };
+  vm.runInContext(read("i18n.js").toString(), context);
   vm.runInContext(read("app.js").toString(), context);
   vm.runInContext(`
     view.me = {};
@@ -46,13 +49,16 @@ test("tier and direct model inputs share agent suggestions and allow custom name
   const form = { model, agent: {}, target_worker: {} };
   const document = { addEventListener() {}, getElementById: id => id === "job-form" ? form : { replaceChildren() {} } };
   const context = vm.createContext({ document });
+  context.localStorage = { getItem: () => "ja" };
+  context.navigator = { language: "ja" };
+  vm.runInContext(read("i18n.js").toString(), context);
   vm.runInContext(read("app.js").toString(), context);
   const inputs = {};
   context.can = () => false;
   context.whoCanRun = () => ({});
   context.el = (tag, attrs) => {
     if (tag === "input") inputs[attrs.name] = attrs;
-    return { append() {} };
+    return { dataset: {}, append() {} };
   };
   context.renderModels({ claude: { deep: "custom-model" } });
   assert.equal(inputs["claude/deep"].value, "custom-model");
@@ -77,8 +83,11 @@ test("model form explains read-only access only without models:write", () => {
   };
   const document = { addEventListener() {}, getElementById: () => form };
   const context = vm.createContext({ document });
+  context.localStorage = { getItem: () => "ja" };
+  context.navigator = { language: "ja" };
+  vm.runInContext(read("i18n.js").toString(), context);
   vm.runInContext(read("app.js").toString(), context);
-  context.el = (tag, attrs, ...children) => ({ tag, attrs, children, append(node) { children.push(node); } });
+  context.el = (tag, attrs, ...children) => ({ tag, attrs, children, dataset: {}, append(node) { children.push(node); } });
   for (const editable of [false, true, false]) {
     context.can = scope => editable && scope === "models:write";
     context.renderModels({});
@@ -89,10 +98,13 @@ test("model form explains read-only access only without models:write", () => {
 });
 
 test("propose-only users see why approval is mandatory", async () => {
-  assert.match(read("index.html").toString(), /id="approval-note" hidden>承認待ちを解除するには jobs:create 権限が必要です/);
+  assert.match(read("index.html").toString(), /id="approval-note" hidden data-i18n="job.approval_note">Submitting without approval requires jobs:create/);
   const note = {};
   const document = { scrollingElement: {}, addEventListener() {}, getElementById: id => id === "approval-note" ? note : {} };
   const context = vm.createContext({ document, URLSearchParams });
+  context.localStorage = { getItem: () => "ja" };
+  context.navigator = { language: "ja" };
+  vm.runInContext(read("i18n.js").toString(), context);
   vm.runInContext(read("app.js").toString(), context);
   vm.runInContext("renderWorkers = renderWorkerFilter = renderAgents = renderPending = renderJobs = setStatus = scheduleTimer = () => {}", context);
   context.handleError = err => { throw err; };
@@ -102,4 +114,122 @@ test("propose-only users see why approval is mandatory", async () => {
     await context.refresh();
     assert.equal(note.hidden, scope === "jobs:create");
   }
+});
+
+function translations(language = "en-US", stored = null) {
+  const context = vm.createContext({
+    navigator: { language },
+    localStorage: { getItem: key => key === "ajq.lang" ? stored : null },
+    document: { addEventListener() {} },
+  });
+  vm.runInContext(read("i18n.js").toString(), context);
+  return context;
+}
+
+test("translation dictionaries cover all UI keys", () => {
+  const context = translations();
+  const messages = vm.runInContext("MESSAGES", context);
+  assert.deepEqual(Object.keys(messages.ja).sort(), Object.keys(messages.en).sort());
+  const html = read("index.html").toString();
+  const js = read("app.js").toString();
+  vm.runInContext(js, context);
+  const keys = [
+    ...Array.from(html.matchAll(/data-i18n(?:-title|-placeholder|-aria-label)?="([^"]+)"/g), m => m[1]),
+    ...Array.from(js.matchAll(/\bt\(["']([^"']+)["']/g), m => m[1]),
+    ...Object.values(vm.runInContext("STATE", context)).map(state => state.label),
+    ...Object.values(vm.runInContext("KIND", context)),
+    ...Object.values(vm.runInContext("REVIEW", context)),
+  ];
+  assert.ok(keys.length > 20);
+  for (const key of keys) for (const lang of ["ja", "en"]) assert.ok(Object.hasOwn(messages[lang], key), lang + ": " + key);
+});
+
+test("UI source uses English defaults and translation keys", () => {
+  const html = read("index.html").toString().replace(/<!--[\s\S]*?-->/g, "").replaceAll('<option value="ja">日本語</option>', "");
+  const js = read("app.js").toString().replace(/^\s*\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const source of [html, js]) assert.doesNotMatch(source, /[\u3040-\u30ff\u3400-\u9fff]/);
+  assert.match(html, /<script src="i18n.js" defer><\/script>\s*<script src="app.js" defer>/);
+});
+
+test("language preference and translation fallback", () => {
+  for (const [browser, stored, expected] of [["ja-JP", null, "ja"], ["fr", null, "en"], ["ja", "en", "en"], ["en", "ja", "ja"], ["ja", "invalid", "ja"]]) {
+    const context = translations(browser, stored);
+    const messages = vm.runInContext("MESSAGES", context);
+    assert.equal(context.t("login.title"), messages[expected]["login.title"]);
+    messages[expected]["test.substitution"] = "Hello {name}";
+    assert.equal(context.t("test.substitution", { name: "Ada" }), "Hello Ada");
+    messages.en["test.fallback"] = "Hello {name}";
+    assert.equal(context.t("test.fallback", { name: "Ada" }), "Hello Ada");
+    assert.equal(context.t("missing.key"), "missing.key");
+  }
+});
+
+
+test("setLang saves preference and reapplies translated attributes", () => {
+  const context = translations("ja-JP");
+  const attributes = {};
+  const node = { getAttribute: () => "login.title", setAttribute: (key, value) => { attributes[key] = value; } };
+  const selectors = ["app-lang", "login-lang", "job-lang", "workers-lang"].map(() => ({}));
+  const ids = ["app-lang", "login-lang", "job-lang", "workers-lang"];
+  const saved = {};
+  context.document = {
+    documentElement: {}, querySelectorAll: () => [node],
+    getElementById: id => selectors[ids.indexOf(id)],
+  };
+  context.localStorage.setItem = (key, value) => { saved[key] = value; };
+  context.setLang("en");
+  assert.equal(saved["ajq.lang"], "en");
+  assert.equal(context.document.documentElement.lang, "en");
+  assert.equal(node.textContent, "Sign in with a token");
+  for (const attr of ["title", "placeholder", "aria-label"]) assert.equal(attributes[attr], node.textContent);
+  assert.ok(selectors.every(select => select.value === "en"));
+  context.setLang("ja");
+  assert.equal(node.textContent, "トークンでログイン");
+  assert.ok(selectors.every(select => select.value === "ja"));
+});
+
+test("switching languages redraws the current view without resetting forms", () => {
+  const context = translations("ja");
+  const page = { scrollTop: 620 };
+  const list = { scrollTop: 85 };
+  const dialog = { open: true, scrollTop: 45 };
+  const nodes = {
+    jobs: list, app: { hidden: false }, "job-dialog": dialog,
+    "workers-dialog": { open: false }, "job-form": { prompt: { value: "draft" } },
+  };
+  context.document = {
+    scrollingElement: page, querySelector: () => dialog,
+    addEventListener() {}, getElementById: id => nodes[id] || {},
+  };
+  vm.runInContext(read("app.js").toString(), context);
+  vm.runInContext(`
+    view.selected = "job1";
+    view.detail = { id: "job1", j: {}, ev: {} };
+    setLang = lang => { currentLang = lang; };
+    renderWorkers = renderWorkerFilter = renderAgents = renderPending = () => {};
+    renderJobs = () => { document.scrollingElement.scrollTop = $("jobs").scrollTop = 0; };
+    drawDetail = id => { globalThis.detail = id; };
+    updateTargetHint = () => { globalThis.updatedHint = true; };
+  `, context);
+  context.changeLanguage("en");
+  assert.equal(page.scrollTop, 620);
+  assert.equal(list.scrollTop, 85);
+  assert.equal(dialog.scrollTop, 45);
+  assert.equal(context.detail, "job1");
+  assert.equal(context.updatedHint, true);
+  assert.equal(nodes["job-form"].prompt.value, "draft");
+});
+
+test("tab title shows the number of jobs awaiting approval", () => {
+  const chip = { classList: { toggle() {} }, querySelector: () => ({}) };
+  const document = { addEventListener() {}, getElementById: () => chip, title: "" };
+  const context = vm.createContext({ document });
+  context.localStorage = { getItem: () => "en" };
+  context.navigator = { language: "en" };
+  vm.runInContext(read("i18n.js").toString(), context);
+  vm.runInContext(read("app.js").toString(), context);
+  context.renderPending(3);
+  assert.equal(document.title, "(3) ajq queue");
+  context.renderPending(0);
+  assert.equal(document.title, "ajq queue");
 });

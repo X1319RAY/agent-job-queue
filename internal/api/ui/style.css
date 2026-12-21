@@ -86,7 +86,7 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .icon-btn:hover { background: var(--surface-2); color: var(--on-surface); }
 .fab { position: fixed; right: 24px; bottom: 24px; z-index: 6; border: none; border-radius: 16px; padding: 16px 20px;
   background: var(--primary-container); color: var(--on-primary-container); font-weight: 500; box-shadow: var(--shadow-3); cursor: pointer; }
-.fab span { font-size: 18px; margin-right: 6px; }
+.fab span[aria-hidden] { font-size: 18px; margin-right: 6px; }
 .fab:hover { filter: brightness(.97); }
 
 /* --- toolbar, chips, fields --- */
@@ -104,8 +104,8 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .search:focus, .field input:focus, .field select:focus, .field textarea:focus { outline: 2px solid var(--primary); outline-offset: -1px; border-color: transparent; }
 .switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; }
 .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
-.switch span { width: 36px; height: 20px; border-radius: 10px; background: var(--outline); position: relative; transition: background .15s; }
-.switch span::after { content: ""; position: absolute; left: 3px; top: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: left .15s; }
+.switch .switch-track { width: 36px; height: 20px; border-radius: 10px; background: var(--outline); position: relative; transition: background .15s; }
+.switch .switch-track::after { content: ""; position: absolute; left: 3px; top: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: left .15s; }
 .switch input:checked + span { background: var(--primary); }
 .switch input:checked + span::after { left: 19px; background: var(--on-primary); }
 .switch input:focus-visible + span { outline: 2px solid var(--primary); outline-offset: 2px; }
@@ -296,4 +296,14 @@ dialog .wide { grid-column: 1 / -1; }
   dt { margin-top: 8px; font-size: 12px; }
   .detail-head h2 { font-size: 18px; }
   #status { display: none; }
+}
+
+.language { font: inherit; font-size: 13px; border: 1px solid var(--outline); border-radius: 8px; padding: 5px; background: var(--card); color: var(--on-surface); }
+.appbar .language { flex: none; }
+#login-lang { align-self: end; }
+@media (max-width: 600px) {
+  .appbar { gap: 6px; flex-wrap: wrap; }
+  .appbar #agents { order: 1; flex-basis: 100%; }
+  #logout { padding-inline: 8px; white-space: nowrap; }
+  .appbar .language { margin-left: auto; }
 }

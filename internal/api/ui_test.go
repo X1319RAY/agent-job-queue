@@ -44,6 +44,13 @@ func TestUIServedWithoutToken(t *testing.T) {
 	}
 }
 
+func TestUITranslationsServed(t *testing.T) {
+	srv := newTestServer(t)
+	if code := get(t, srv.URL+"/ui/i18n.js").StatusCode; code != 200 {
+		t.Errorf("GET /ui/i18n.js = %d, want 200", code)
+	}
+}
+
 func TestUISecurityHeaders(t *testing.T) {
 	srv := newTestServer(t)
 	resp := get(t, srv.URL+"/ui/")

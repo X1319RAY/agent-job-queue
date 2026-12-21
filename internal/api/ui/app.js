@@ -10,15 +10,15 @@ const view = { state: "", root: "", search: "", selected: "", timer: null, busy:
 const TERMINAL = new Set(["succeeded", "dead", "cancelled"]);
 const KNOWN_AGENTS = ["claude", "codex"];
 const STATE = {
-  awaiting_approval: { label: "承認待ち", icon: "!" },
-  queued: { label: "実行待ち", icon: "…" },
-  running: { label: "実行中", icon: "▶" },
-  succeeded: { label: "成功", icon: "✓" },
-  dead: { label: "失敗", icon: "✕" },
-  cancelled: { label: "取り消し", icon: "–" },
+  awaiting_approval: { label: "state.awaiting_approval", icon: "!" },
+  queued: { label: "state.queued", icon: "…" },
+  running: { label: "state.running", icon: "▶" },
+  succeeded: { label: "state.succeeded", icon: "✓" },
+  dead: { label: "state.dead", icon: "✕" },
+  cancelled: { label: "state.cancelled", icon: "–" },
 };
-const KIND = { produce: "作業", review: "レビュー", fix: "修正" };
-const REVIEW = { pending: "レビュー中", changes_requested: "修正依頼", approved: "レビュー OK", escalated: "要判断" };
+const KIND = { produce: "kind.produce", review: "kind.review", fix: "kind.fix" };
+const REVIEW = { pending: "review.pending", changes_requested: "review.changes_requested", approved: "review.approved", escalated: "review.escalated" };
 
 function el(tag, attrs, ...children) {
   const e = document.createElement(tag);
@@ -46,17 +46,19 @@ function setToken(t, remember) {
 }
 function clearToken() { sessionStorage.removeItem(TOKEN_KEY); localStorage.removeItem(TOKEN_KEY); }
 
-class Unauthorized extends Error {}
+class Unauthorized extends Error {
+  constructor(key) { super(t(key)); this.key = key; }
+}
 
 async function api(path, method, body) {
   const headers = { Authorization: "Bearer " + getToken() };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const resp = await fetch(path, { method: method || "GET", headers, cache: "no-store",
     body: body === undefined ? undefined : JSON.stringify(body) });
-  if (resp.status === 401) throw new Unauthorized("トークンが正しくありません");
+  if (resp.status === 401) throw new Unauthorized("login.invalid");
   // A read that is refused means the token is useless here; a refused action
   // only means this token may not take it.
-  if (resp.status === 403 && !method) throw new Unauthorized("jobs:read スコープがありません");
+  if (resp.status === 403 && !method) throw new Unauthorized("login.scope");
   if (!resp.ok) {
     let msg = resp.status + " " + resp.statusText;
     try { const b = await resp.json(); if (b.message) msg = b.message; } catch (_) { /* not JSON */ }
@@ -73,6 +75,7 @@ function fmtTime(s) {
   if (!s) return "";
   const d = new Date(s);
   if (isNaN(d)) return s;
+  if (currentLang === "en") return d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
   return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
@@ -81,6 +84,7 @@ function fmtFull(s) {
   if (!s) return "";
   const d = new Date(s);
   if (isNaN(d)) return s;
+  if (currentLang === "en") return d.toLocaleString("en-US", { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
@@ -93,19 +97,20 @@ function fmtAgo(s) {
   const d = new Date(s);
   if (!s || isNaN(d)) return "";
   const m = Math.floor((Date.now() - d) / 60000);
-  if (m < 1) return "たった今";
-  if (m < 60) return `${m}分前`;
-  if (m < 24 * 60) return `${Math.floor(m / 60)}時間前`;
+  if (m < 1) return t("time.now");
+  if (m < 60) return t("time.minutes", { m });
+  if (m < 24 * 60) return t("time.hours", { hours: Math.floor(m / 60) });
+  if (currentLang === "en") return d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 function fmtDur(ms) {
   if (!(ms >= 0)) return "";
   const s = Math.round(ms / 1000);
-  if (s < 60) return `${s}秒`;
+  if (s < 60) return t("time.seconds", { s });
   const m = Math.floor(s / 60);
-  if (m < 60) return `${m}分${pad(s % 60)}秒`;
-  return `${Math.floor(m / 60)}時間${pad(m % 60)}分`;
+  if (m < 60) return t("time.duration_minutes", { m, seconds: pad(s % 60) });
+  return t("time.duration_hours", { hours: Math.floor(m / 60), minutes: pad(m % 60) });
 }
 
 // How long the job ran, or has been running so far.
@@ -133,7 +138,7 @@ function guessTitle(prompt) {
   const line = firstLine(text).replace(/^#+\s*/, "").replace(/（[^）]*）|\([^)]*\)/g, "").trim();
   const sentences = line.split(/(?<=[。．！？])|(?<=[.!?])\s+/).map((x) => x.trim()).filter(Boolean);
   let t = sentences[0] || "";
-  if (t.length < 24 && sentences[1]) t = t.replace(/[。．.]$/, "") + " — " + sentences[1].replace(/^あなたの役割は/, "");
+  if (t.length < 24 && sentences[1]) t = t.replace(/[。．.]$/, "") + " — " + sentences[1].replace(/^\u3042\u306a\u305f\u306e\u5f79\u5272\u306f/, "");
   t = t.replace(/[。．]$/, "");
   return t.length > 90 ? t.slice(0, 89) + "…" : t;
 }
@@ -147,14 +152,14 @@ function jobTitle(j) {
     if (root) return jobTitle(root);
     const m = (j.prompt || "").match(/## Original task\n([\s\S]*?)(?:\n## |$)/);
     if (m) return guessTitle(m[1]);
-    return `ジョブ ${shortID(j.root_id)} の${KIND[j.kind] || j.kind}`;
+    return t("job.fallback", { id: shortID(j.root_id), kind: t(KIND[j.kind] || j.kind) });
   }
-  return guessTitle(j.prompt) || "(本文なし)";
+  return guessTitle(j.prompt) || t("job.empty_body");
 }
 
 function kindLabel(j) {
   if (j.kind === "produce") return "";
-  return `${KIND[j.kind] || j.kind}${j.review_round ? " " + j.review_round + "回目" : ""}`;
+  return t(KIND[j.kind] || j.kind) + (j.review_round ? t("job.round", { round: j.review_round }) : "");
 }
 
 // --- environments (agent@worker) ---
@@ -176,9 +181,9 @@ function envLabel(j) {
 }
 
 function envTitle(j) {
-  if (j.lease_owner) return `実行したワーカー: ${j.lease_owner}` + (j.target_worker ? `(指定: ${j.target_worker})` : "");
-  if (j.target_worker) return `実行先の指定: ${j.target_worker}`;
-  return `実行先は未定: ${j.agent} を持つどのワーカーでも実行できます`;
+  if (j.lease_owner) return t("worker.ran", { worker: j.lease_owner }) + (j.target_worker ? t("worker.target", { worker: j.target_worker }) : "");
+  if (j.target_worker) return t("worker.assigned", { worker: j.target_worker });
+  return t("worker.any_agent", { agent: j.agent });
 }
 
 // whoCanRun says whether a connected worker can run a job for agent, aimed at
@@ -190,26 +195,26 @@ function whoCanRun(agent, target, isNew) {
   const label = (w) => w.display_name;
   if (target) {
     const w = view.workers.find((x) => x.name === target);
-    if (!w || !w.online) return { ok: false, text: `${w ? label(w) : target} は今つながっていません。つながるまで実行されません。` };
-    if (!w.agents.includes(agent)) return { ok: false, text: `${label(w)} は ${agent} を受け付けていません(設定の agents に無い)。このままでは実行されません。` };
-    return { ok: true, text: `${label(w)} で実行できます。` };
+    if (!w || !w.online) return { ok: false, text: t("worker.disconnected", { worker: w ? label(w) : target }) };
+    if (!w.agents.includes(agent)) return { ok: false, text: t("worker.unsupported", { worker: label(w), agent }) };
+    return { ok: true, text: t("worker.can_run", { worker: label(w) }) };
   }
   const able = view.workers.filter((w) => w.online && w.agents.includes(agent));
-  if (isNew && view.workers.length > 1) return { ok: false, text: "実行環境が決まっていません。ワーカーが複数あるので、どれかを選んでください" +
-    (able.length ? `(${agent} を受け付けて接続中: ${able.map(label).join("、")})。` : "。") };
-  if (!able.length) return { ok: false, text: `${agent} を受け付けている、つながっているワーカーがありません。` };
-  return { ok: true, text: `${agent} を受け付けて接続中: ${able.map(label).join("、")}` };
+  if (isNew && view.workers.length > 1) return { ok: false, text: t("worker.multiple") +
+    (able.length ? t("worker.connected_list", { agent, workers: able.map(label).join(t("list.separator")) }) : t("sentence.end")) };
+  if (!able.length) return { ok: false, text: t("worker.no_agent", { agent }) };
+  return { ok: true, text: t("worker.available", { agent, workers: able.map(label).join(t("list.separator")) }) };
 }
 
 function renderWorkers() {
   const box = $("workers");
   box.replaceChildren(...view.workers.map((w) => el("span", {
     class: "agent " + (w.online ? "ok" : "off"),
-    title: (w.online ? "接続中" : "未接続") + `(${w.name})` + (w.agents.length ? ` 担当: ${w.agents.join("・")}` : "") +
-      (w.last_seen ? ` 最終 ${fmtTime(w.last_seen)}` : "") },
+    title: (w.online ? t("worker.online") : t("worker.offline")) + `(${w.name})` + (w.agents.length ? t("worker.agents_tooltip", { agents: w.agents.join(t("agent.separator")) }) : "") +
+      (w.last_seen ? t("worker.last_tooltip", { time: fmtTime(w.last_seen) }) : "") },
   machine(w.name, true),
   // On phones only the badge and the ●/○ mark show (CSS hides .agent-text), so the bar fits.
-  el("span", { class: "agent-text" }, w.online ? ` ${w.agents.join("・") || "—"}` : " 未接続"))));
+  el("span", { class: "agent-text" }, w.online ? ` ${w.agents.join(t("agent.separator")) || "—"}` : t("worker.offline_space")))));
   updateFades();
 }
 
@@ -244,11 +249,11 @@ function workerCard(w) {
   return el("section", { class: "worker-card", "data-worker": w.name },
     el("div", { class: "worker-head" }, machine(w.name, true),
       el("span", { class: "muted" }, w.name),
-      el("span", { class: "tag" }, w.online ? "接続中" : "未接続"),
-      w.last_seen ? el("span", { class: "muted small" }, "最終 " + fmtTime(w.last_seen)) : "",
-      w.agents.length ? el("span", { class: "muted small" }, "担当: " + w.agents.join("・")) : ""),
-    el("h3", null, "allowed_workdirs(ワーカーの設定ファイル。最後の問い合わせで報告された値)"),
-    pathList(w.allowed_workdirs, "未報告: ワーカーが古い版か、サーバーの再起動後にまだ問い合わせが来ていません。"));
+      el("span", { class: "tag" }, w.online ? t("worker.online") : t("worker.offline")),
+      w.last_seen ? el("span", { class: "muted small" }, t("worker.last") + fmtTime(w.last_seen)) : "",
+      w.agents.length ? el("span", { class: "muted small" }, t("worker.agent") + w.agents.join(t("agent.separator"))) : ""),
+    el("h3", null, t("worker.paths")),
+    pathList(w.allowed_workdirs, t("worker.unreported")));
 }
 
 function renderModels(models) {
@@ -260,17 +265,18 @@ function renderModels(models) {
       fields.append(el("label", { class: "field" }, agentName(agent) + " / " + tier,
         el("input", { name: agent + "/" + tier, list: "models-" + agent,
           value: models[agent]?.[tier] || "",
-          readonly: !editable, maxlength: 256, placeholder: "CLI 既定", spellcheck: "false" })));
+          readonly: !editable, maxlength: 256, placeholder: t("models.default"), "data-i18n-placeholder": "models.default", spellcheck: "false" })));
     }
   }
   const status = el("p", { role: "status" });
   form.replaceChildren(fields, status);
   if (!editable) {
     form.onsubmit = null;
-    status.textContent = "編集には models:write 権限が必要です（現在のトークンにはありません）";
+    status.dataset.i18n = "models.readonly";
+    status.textContent = t("models.readonly");
     return;
   }
-  const save = el("button", { type: "submit", class: "btn filled" }, "対応表を保存");
+  const save = el("button", { type: "submit", class: "btn filled", "data-i18n": "models.save" }, t("models.save"));
   form.append(save);
   form.onsubmit = async (event) => {
     event.preventDefault();
@@ -282,8 +288,10 @@ function renderModels(models) {
     save.disabled = true;
     try {
       await api("/models", "PUT", table);
-      status.textContent = "保存しました";
+      status.dataset.i18n = "models.saved";
+      status.textContent = t("models.saved");
     } catch (err) {
+      delete status.dataset.i18n;
       status.textContent = err.message;
     } finally {
       save.disabled = false;
@@ -331,7 +339,7 @@ function colorFor(name) {
 // Two letters for agents (claude and codex share a first letter), one for people.
 function initials(name, isAgent) {
   if (name === "system") return "⚙";
-  const s = (name || "?").replace(/[^A-Za-z0-9぀-ヿ一-鿿]/g, "");
+  const s = (name || "?").replace(/[^A-Za-z0-9\u3040-\u30ff\u4e00-\u9fff]/g, "");
   return isAgent ? s.charAt(0).toUpperCase() + s.charAt(1).toLowerCase() : s.charAt(0).toUpperCase();
 }
 
@@ -349,7 +357,7 @@ function machineColor(name) {
 
 // machine(name) is the badge for a worker; "" means not decided yet.
 function machine(name, solid) {
-  if (!name) return el("span", { class: "mach unset", title: "実行先は未定" }, "未定");
+  if (!name) return el("span", { class: "mach unset", title: t("worker.undecided_title") }, t("worker.undecided"));
   const e = el("span", { class: "mach" + (solid ? " solid" : ""), title: name }, workerName(name));
   e.style.setProperty("--c", machineColor(name));
   return e;
@@ -362,47 +370,53 @@ function mini(name, isAgent) {
 }
 
 // flow shows "requester → agent@worker". Review and fix jobs are made by ajq
-// itself, so their requester reads "自動".
+// itself, so their requester reads t("flow.auto").
 function flow(j, big) {
   const who = j.created_by || "?";
   const w = jobWorker(j);
-  return el("span", { class: "flow" + (big ? " big" : ""), title: `${who === "system" ? "ajq(自動)" : who} から ${envLabel(j)} へ。${envTitle(j)}` },
-    el("span", { class: "who" }, mini(who, false), who === "system" ? "自動" : who),
-    el("span", { class: "arrow", "aria-label": "から" }, "→"),
+  return el("span", { class: "flow" + (big ? " big" : ""), title: t("flow.tooltip", { who: who === "system" ? t("flow.system") : who, env: envLabel(j), title: envTitle(j) }) },
+    el("span", { class: "who" }, mini(who, false), who === "system" ? t("flow.auto") : who),
+    el("span", { class: "arrow", "aria-label": t("flow.from") }, "→"),
     el("span", { class: "env" + (w ? "" : " unset") }, mini(j.agent, true), agentName(j.agent), machine(w)));
 }
 
 function statePill(state) {
   const s = STATE[state] || { label: state };
-  return el("span", { class: `pill st-${state}` }, s.label);
+  return el("span", { class: `pill st-${state}` }, t(s.label));
 }
 
 function reviewPill(status) {
-  return status ? el("span", { class: `pill rv-${status}` }, REVIEW[status] || status) : "";
+  return status ? el("span", { class: `pill rv-${status}` }, t(REVIEW[status] || status)) : "";
 }
 
 function permTag(p) {
-  return p === "workspace_write" ? el("span", { class: "tag write", title: "workspace_write" }, "書き込みあり")
-    : el("span", { class: "tag read", title: "read_only" }, "読むだけ");
+  return p === "workspace_write" ? el("span", { class: "tag write", title: "workspace_write" }, t("permission.write"))
+    : el("span", { class: "tag read", title: "read_only" }, t("permission.read"));
 }
 
 function avatar(state) {
   const s = STATE[state] || { icon: "?", label: state };
-  return el("span", { class: `avatar st-${state}`, title: s.label, "aria-label": s.label }, s.icon);
+  return el("span", { class: `avatar st-${state}`, title: t(s.label), "aria-label": t(s.label) }, s.icon);
 }
 
 let snackTimer = null;
-function toast(text, isError) {
+// Keep the renderer for transient UI messages so a language switch can update them.
+function message(node, render) {
+  node.renderMessage = render;
+  node.textContent = render();
+}
+
+function toast(render, isError) {
   const s = $("snackbar");
-  s.textContent = text;
+  message(s, render);
   s.classList.toggle("error", !!isError);
   s.hidden = false;
   clearTimeout(snackTimer);
   snackTimer = setTimeout(() => { s.hidden = true; }, isError ? 6000 : 3000);
 }
 
-function setStatus(text, isError) {
-  $("status").textContent = text;
+function setStatus(render, isError) {
+  message($("status"), render);
   $("status").classList.toggle("error", !!isError);
 }
 
@@ -421,26 +435,27 @@ async function copyText(text) {
       ta.remove();
       if (!ok) throw new Error("copy refused");
     }
-    toast("コピーしました");
+    toast(() => t("copy.success"));
   } catch (_) {
-    toast("コピーできませんでした", true);
+    toast(() => t("copy.failure"), true);
   }
 }
 
 function copyButton(text, label) {
-  return el("button", { type: "button", class: "icon-btn", title: "クリップボードにコピー", onclick: () => copyText(text) }, label || "コピー");
+  return el("button", { type: "button", class: "icon-btn", title: t("copy.title"), onclick: () => copyText(text) }, label || t("copy.button"));
 }
 
 // --- login -----------------------------------------------------------------
 
-function showLogin(message) {
+function showLogin(key) {
   stopTimer();
   $("app").hidden = true;
   $("logout").hidden = true;
+  $("app-lang").hidden = true;
   $("whoami").hidden = true;
   $("login").hidden = false;
-  $("login-error").textContent = message || "";
-  document.title = "ajq キュー";
+  message($("login-error"), () => key ? t(key) : "");
+  document.title = "ajq queue";
   $("token").focus();
 }
 
@@ -452,6 +467,7 @@ function showApp() {
   $("login").hidden = true;
   $("app").hidden = false;
   $("logout").hidden = false;
+  $("app-lang").hidden = false;
   renderFilters();
   refresh();
 }
@@ -459,10 +475,10 @@ function showApp() {
 function handleError(err) {
   if (err instanceof Unauthorized) {
     clearToken();
-    showLogin(err.message);
+    showLogin(err.key);
     return;
   }
-  setStatus("取得に失敗しました: " + err.message, true);
+  setStatus(() => t("status.fetch_error") + err.message, true);
 }
 
 // --- list ------------------------------------------------------------------
@@ -499,7 +515,8 @@ async function refresh() {
     $("jobs").scrollTop = listTop;
     page.scrollTop = pageTop;
     if (view.selected) await renderDetail(view.selected);
-    setStatus("最終更新 " + fmtTime(new Date().toISOString()).slice(6));
+    const updated = new Date();
+    setStatus(() => t("status.updated") + updated.toLocaleTimeString(currentLang === "ja" ? "ja-JP" : "en-US"));
   } catch (err) {
     handleError(err);
   } finally {
@@ -516,18 +533,17 @@ function renderAgents(agents) {
     const paused = a.paused_until && new Date(a.paused_until).getTime() > now;
     // "稼働可" is hidden on phones (.agent-text); a pause stays visible.
     box.append(el("span", { class: "agent " + (paused ? "paused" : "ok"), title: a.reason || "" },
-      a.agent, paused ? ` 一時停止〜${fmtTime(a.paused_until)}` : el("span", { class: "agent-text" }, " 稼働可")));
+      a.agent, paused ? t("agent.paused", { time: fmtTime(a.paused_until) }) : el("span", { class: "agent-text" }, t("agent.available"))));
   }
   updateFades();
 }
 
-// The count of jobs waiting for a human is kept in the tab title too, so it
-// can be seen from another tab.
+// Show the number of jobs waiting for approval on the filter chip and the tab title.
 function renderPending(n) {
   view.pending = n;
   $("pending").querySelector(".count").textContent = n;
   $("pending").classList.toggle("attention", n > 0);
-  document.title = (n > 0 ? `(${n}) ` : "") + "ajq キュー";
+  document.title = (n > 0 ? `(${n}) ` : "") + "ajq queue";
 }
 
 function renderFilters() {
@@ -542,11 +558,11 @@ function renderFilters() {
 function renderWorkerFilter() {
   const sel = $("worker-filter");
   const names = [...new Set([...view.workers.map((w) => w.name), ...view.jobs.map(jobWorker).filter(Boolean)])].sort();
-  const want = ["*", ...names, ""].join("\n");
+  const want = [currentLang, "*", ...names, ""].join("\n");
   if (sel.dataset.options !== want) {
-    sel.replaceChildren(el("option", { value: "*" }, "すべての環境"),
+    sel.replaceChildren(el("option", { value: "*" }, t("worker.all")),
       ...names.map((n) => el("option", { value: n }, workerName(n) === n ? n : `${workerName(n)} (${n})`)),
-      el("option", { value: "" }, "未定(どこでも)"));
+      el("option", { value: "" }, t("worker.any")));
     sel.dataset.options = want;
   }
   sel.value = view.worker;
@@ -591,8 +607,8 @@ function visibleJobs() {
 function errorTag(j) {
   if (j.state !== "dead" || !(j.error_class || j.error_message)) return "";
   const msg = (j.error_message || "").slice(0, 300);
-  return el("span", { class: "tag err", title: msg ? `${j.error_class || "エラー"}: ${msg}` : j.error_class },
-    j.error_class || "エラー");
+  return el("span", { class: "tag err", title: msg ? `${j.error_class || t("detail.error")}: ${msg}` : j.error_class },
+    j.error_class || t("detail.error"));
 }
 
 function jobRow(j, child) {
@@ -603,16 +619,16 @@ function jobRow(j, child) {
     flow(j),
     j.tier && j.tier !== "standard" ? el("span", { class: "tag" }, j.tier) : "",
     permTag(j.permission),
-    el("span", { class: "tag mono", title: "作業ディレクトリ: " + j.workdir }, project(j.workdir)),
-    j.mode === "resume" && j.kind === "produce" ? el("span", { class: "tag" }, "続き") : "",
-    j.attempt > 1 || j.state === "dead" ? el("span", { class: "tag" }, `試行 ${j.attempt}/${j.max_attempts}`) : "",
+    el("span", { class: "tag mono", title: t("detail.workdir_prefix") + j.workdir }, project(j.workdir)),
+    j.mode === "resume" && j.kind === "produce" ? el("span", { class: "tag" }, t("job.resume")) : "",
+    j.attempt > 1 || j.state === "dead" ? el("span", { class: "tag" }, t("detail.attempt_count", { attempt: j.attempt, max: j.max_attempts })) : "",
     errorTag(j));
   const side = el("div", { class: "side" },
-    ago(j.created_at, "作成 "),
-    duration(j) ? el("span", {}, "所要 " + duration(j)) : "");
+    ago(j.created_at, t("detail.created_prefix")),
+    duration(j) ? el("span", {}, t("detail.duration_prefix") + duration(j)) : "");
   if (j.state === "awaiting_approval" && can("jobs:approve")) {
     side.append(el("button", { type: "button", class: "btn approve small",
-      onclick: (e) => { e.stopPropagation(); act(j, "approve"); } }, "承認"));
+      onclick: (e) => { e.stopPropagation(); act(j, "approve"); } }, t("action.approve")));
   }
   const li = el("li", { class: "job" + (child ? " child" : "") + (j.id === view.selected ? " selected" : ""),
     tabindex: "0", "data-id": j.id, title: (j.prompt || "").slice(0, 400) },
@@ -631,7 +647,7 @@ function renderJobs() {
   const rows = visibleJobs();
   list.replaceChildren(...rows.map(([j, child]) => jobRow(j, child)));
   $("empty").hidden = rows.length > 0;
-  $("empty").textContent = view.jobs.length ? "検索に一致するジョブはありません。" : "ジョブはありません。";
+  $("empty").textContent = view.jobs.length ? t("jobs.no_match") : t("jobs.empty");
 }
 
 // --- detail ----------------------------------------------------------------
@@ -756,6 +772,12 @@ function markdown(src) {
 
 async function renderDetail(id) {
   const [j, ev] = await Promise.all([api("/jobs/" + encodeURIComponent(id)), api("/jobs/" + encodeURIComponent(id) + "/events")]);
+  if (view.selected !== id) return;
+  view.detail = { id, j, ev };
+  drawDetail(id, j, ev);
+}
+
+function drawDetail(id, j, ev) {
   if (view.selected !== id) return; // the user picked another job meanwhile
   // Keep the reader's place when the auto refresh redraws the panel.
   const box = $("detail");
@@ -769,83 +791,83 @@ async function renderDetail(id) {
   const rows = [
     ["ID", el("span", {}, el("span", { class: "mono" }, j.id), " ", copyButton(j.id))],
     ["Tier", j.tier || "standard"],
-    ["モデル直接指定", j.model || ""],
-    ["実行モデル", j.result_json?.model
-      ? j.result_json.model + (j.result_json.model_source === "cli" ? " (CLI 報告)" : " (指定値)")
-      : j.resolved_model ? j.resolved_model + " (指定値)" : j.attempt ? "CLI 既定 (報告なし)" : "未取得"],
-    ["種類", `${j.kind} / ${j.mode} / ${j.permission}` + (j.kind === "produce" ? (j.auto_review ? "(自動レビューあり)" : "(自動レビューなし)") : "")],
-    ["実行環境", `${envLabel(j)}(${envTitle(j)})`],
-    ["担当", j.agent + (j.review_agent ? ` (レビュー: ${j.review_agent})` : "")],
-    ["レビュー", j.review_status ? `${REVIEW[j.review_status] || j.review_status}(${j.review_round}/${j.max_review_rounds} 回)` : ""],
-    ["試行", `${j.attempt}/${j.max_attempts}`],
-    ["リース", j.state === "running" && j.lease_until ? `${j.lease_owner} 〜${fmtTime(j.lease_until)}` : ""],
-    ["作業ディレクトリ", el("span", { class: "mono" }, j.workdir)],
-    ["セッション", j.agent_session_id ? el("span", {}, el("span", { class: "mono" }, j.agent_session_id), " ", copyButton(j.agent_session_id)) : ""],
-    ["キー", el("span", { class: "mono" }, j.idempotency_key)],
-    ["作成", `${fmtTime(j.created_at)}(${j.created_by})`],
-    ["開始", fmtTime(j.started_at)],
-    ["終了", fmtTime(j.finished_at)],
-    ["所要時間", duration(j)],
-    ["次の実行", fmtTime(j.not_before)],
+    [t("detail.model"), j.model || ""],
+    [t("detail.actual_model"), j.result_json?.model
+      ? j.result_json.model + (j.result_json.model_source === "cli" ? t("detail.reported") : t("detail.requested"))
+      : j.resolved_model ? j.resolved_model + t("detail.requested") : j.attempt ? t("detail.default") : t("detail.unavailable")],
+    [t("detail.kind"), `${j.kind} / ${j.mode} / ${j.permission}` + (j.kind === "produce" ? (j.auto_review ? t("detail.auto_review") : t("detail.no_review")) : "")],
+    [t("detail.environment"), `${envLabel(j)}(${envTitle(j)})`],
+    [t("detail.agent"), j.agent + (j.review_agent ? t("detail.reviewer", { agent: j.review_agent }) : "")],
+    [t("detail.review"), j.review_status ? t("detail.review_count", { status: t(REVIEW[j.review_status] || j.review_status), round: j.review_round, max: j.max_review_rounds }) : ""],
+    [t("detail.attempt"), `${j.attempt}/${j.max_attempts}`],
+    [t("detail.lease"), j.state === "running" && j.lease_until ? `${j.lease_owner} 〜${fmtTime(j.lease_until)}` : ""],
+    [t("detail.workdir"), el("span", { class: "mono" }, j.workdir)],
+    [t("detail.session"), j.agent_session_id ? el("span", {}, el("span", { class: "mono" }, j.agent_session_id), " ", copyButton(j.agent_session_id)) : ""],
+    [t("detail.key"), el("span", { class: "mono" }, j.idempotency_key)],
+    [t("detail.created"), `${fmtTime(j.created_at)}(${j.created_by})`],
+    [t("detail.started"), fmtTime(j.started_at)],
+    [t("detail.finished"), fmtTime(j.finished_at)],
+    [t("detail.duration"), duration(j)],
+    [t("detail.next"), fmtTime(j.not_before)],
   ];
   const dl = el("dl");
   for (const [k, v] of rows) if (v) dl.append(el("dt", {}, k), el("dd", {}, v));
 
   const actions = el("div", { class: "actions" },
     j.state === "awaiting_approval" && can("jobs:approve")
-      ? el("button", { type: "button", class: "btn approve", title: "a キー", onclick: () => act(j, "approve") }, "✓ 承認して実行") : "",
+      ? el("button", { type: "button", class: "btn approve", title: t("action.approve_key"), onclick: () => act(j, "approve") }, t("action.approve_run")) : "",
     !TERMINAL.has(j.state) && can("jobs:cancel")
-      ? el("button", { type: "button", class: "btn danger", onclick: () => act(j, "cancel") }, "取り消し") : "",
+      ? el("button", { type: "button", class: "btn danger", onclick: () => act(j, "cancel") }, t("action.cancel")) : "",
     j.agent_session_id && TERMINAL.has(j.state) && canSubmit()
-      ? el("button", { type: "button", class: "btn tonal", title: "同じセッションを再開して、続きの指示を出します", onclick: () => openNewJob(j, true) }, "続きを依頼") : "",
+      ? el("button", { type: "button", class: "btn tonal", title: t("action.resume_title"), onclick: () => openNewJob(j, true) }, t("action.resume")) : "",
     j.kind === "produce" && canSubmit()
-      ? el("button", { type: "button", class: "btn outlined", onclick: () => openNewJob(j, false) }, "複製して新規") : "");
+      ? el("button", { type: "button", class: "btn outlined", onclick: () => openNewJob(j, false) }, t("action.duplicate")) : "");
 
   const parts = [
     el("div", { class: "detail-head" },
       avatar(j.state),
       // Clamped to two lines by CSS; the full text is in the tooltip and the prompt below.
       el("h2", { title: (kind ? kind + " · " : "") + jobTitle(j) }, kind ? kind + " · " : "", jobTitle(j)),
-      el("button", { type: "button", class: "icon-btn", title: "閉じる(Esc)", "aria-label": "閉じる", onclick: closeDetail }, "✕")),
+      el("button", { type: "button", class: "icon-btn", title: t("action.close_key"), "aria-label": t("action.close"), onclick: closeDetail }, "✕")),
     el("div", { class: "detail-sub" },
       statePill(j.state), reviewPill(j.review_status),
       flow(j, true), permTag(j.permission),
-      el("span", { class: "tag mono", title: "作業ディレクトリ: " + j.workdir }, project(j.workdir)),
-      el("span", { class: "muted small" }, ago(j.created_at, "作成 ", "に登録"))),
+      el("span", { class: "tag mono", title: t("detail.workdir_prefix") + j.workdir }, project(j.workdir)),
+      el("span", { class: "muted small" }, ago(j.created_at, t("detail.created_prefix"), t("detail.registered")))),
     el("div", { class: "detail-nav" },
-      el("button", { type: "button", class: "btn text small", onclick: () => setRoot(root) }, "このワークフローだけ表示"),
-      j.parent_id ? el("button", { type: "button", class: "btn text small", onclick: () => select(j.parent_id) }, "親ジョブへ") : ""),
+      el("button", { type: "button", class: "btn text small", onclick: () => setRoot(root) }, t("detail.workflow")),
+      j.parent_id ? el("button", { type: "button", class: "btn text small", onclick: () => select(j.parent_id) }, t("detail.parent")) : ""),
   ];
   if (actions.childElementCount) parts.push(actions);
   if (j.state === "awaiting_approval") {
-    parts.push(el("p", { class: "note" }, "承認すると、このプロンプトでエージェントが動き出します。下のプロンプトと権限を確かめてください。"));
+    parts.push(el("p", { class: "note" }, t("detail.approval_note")));
   }
   if (j.state === "awaiting_approval" || j.state === "queued") {
     const r = whoCanRun(j.agent, j.target_worker);
     parts.push(el("p", { class: "hint " + (r.ok ? "ok" : "warn") }, (r.ok ? "✓ " : "⚠ ") + r.text));
   }
   if (j.error_class || j.error_message) {
-    parts.push(el("h3", {}, "エラー"), el("pre", { class: "error" }, [j.error_class, j.error_message].filter(Boolean).join(": ")));
+    parts.push(el("h3", {}, t("detail.error")), el("pre", { class: "error" }, [j.error_class, j.error_message].filter(Boolean).join(": ")));
   }
   const result = parseResult(j.result_json);
   const answer = result && typeof result === "object" ? result.text : "";
   if (answer) {
-    parts.push(el("h3", {}, "回答", copyButton(answer)), el("div", { class: "answer md" }, ...markdown(answer)));
+    parts.push(el("h3", {}, t("detail.answer"), copyButton(answer)), el("div", { class: "answer md" }, ...markdown(answer)));
   }
   if (result && typeof result === "object" && Array.isArray(result.artifacts) && result.artifacts.length) {
     const list = el("ul", { class: "artifacts" });
-    for (const a of result.artifacts) list.append(el("li", {}, el("span", { class: "mono" }, a.path), a.bytes !== undefined ? ` (${a.bytes} バイト)` : ""));
-    parts.push(el("h3", {}, "成果物"), list);
+    for (const a of result.artifacts) list.append(el("li", {}, el("span", { class: "mono" }, a.path), a.bytes !== undefined ? t("detail.bytes", { bytes: a.bytes }) : ""));
+    parts.push(el("h3", {}, t("detail.artifacts")), list);
     if (result.artifact_dir) parts.push(el("p", { class: "muted mono" }, result.artifact_dir));
   }
-  parts.push(el("h3", {}, "プロンプト", copyButton(j.prompt)), el("pre", {}, j.prompt));
+  parts.push(el("h3", {}, t("detail.prompt"), copyButton(j.prompt)), el("pre", {}, j.prompt));
   if (j.expected_artifacts && j.expected_artifacts.length) {
-    parts.push(el("h3", {}, "期待する成果物"), el("pre", {}, j.expected_artifacts.join("\n")));
+    parts.push(el("h3", {}, t("detail.expected")), el("pre", {}, j.expected_artifacts.join("\n")));
   }
-  parts.push(el("h3", {}, "詳細"), dl);
+  parts.push(el("h3", {}, t("detail.details")), dl);
   if (j.result_json) {
     parts.push(el("details", { "data-key": "result", open: openDetails.has("result") },
-      el("summary", {}, "結果の JSON 全体"), el("pre", {}, pretty(j.result_json))));
+      el("summary", {}, t("detail.result_json")), el("pre", {}, pretty(j.result_json))));
   }
 
   const evList = el("ol", { class: "events" });
@@ -854,11 +876,11 @@ async function renderDetail(id) {
     const li = el("li", {},
       el("span", { class: "muted" }, fmtTime(e.at)), " ",
       el("strong", {}, e.type), trans,
-      e.attempt ? ` (試行 ${e.attempt})` : "", ` — ${e.actor}`);
+      e.attempt ? t("detail.event_attempt", { attempt: e.attempt }) : "", ` — ${e.actor}`);
     if (e.detail) li.append(el("pre", {}, pretty(e.detail)));
     evList.append(li);
   }
-  parts.push(el("h3", {}, `イベント(${(ev.events || []).length})`), evList);
+  parts.push(el("h3", {}, t("detail.events", { count: (ev.events || []).length })), evList);
 
   box.replaceChildren(...parts);
   box.dataset.id = id;
@@ -872,21 +894,21 @@ async function renderDetail(id) {
 
 // The confirmation repeats what will run, because approving starts an agent.
 async function act(j, action) {
-  const where = jobWorker(j) ? `${envLabel(j)}(${jobWorker(j)})` : `${envLabel(j)}(未定: ${j.agent} を持つどのワーカーでも)`;
+  const where = jobWorker(j) ? `${envLabel(j)}(${jobWorker(j)})` : t("action.any_worker", { env: envLabel(j), agent: j.agent });
   const run = whoCanRun(j.agent, j.target_worker);
-  const what = `「${jobTitle(j)}」\n\n実行環境: ${where}\n${run.ok ? "" : "⚠ "}${run.text}\n${j.kind} / ${j.mode} / ${j.permission}\n作業ディレクトリ: ${j.workdir}\nID: ${j.id}`;
+  const what = t("action.summary", { title: jobTitle(j), where, warning: run.ok ? "" : "⚠ ", run: run.text, kind: j.kind, mode: j.mode, permission: j.permission, workdir: j.workdir, id: j.id });
   const question = action === "approve"
-    ? `このジョブを承認して実行待ちにしますか?\n\n${what}\n\nプロンプトの先頭: ${firstLine(j.prompt).slice(0, 200)}\n\nプロンプト全体は詳細欄で確認できます。`
-    : `このジョブを取り消しますか? 元に戻せません。\n\n${what}` +
-      (j.root_id ? "\n\nワークフローの途中のジョブなので、ワークフローはエスカレーションになります。"
-                 : "\n\n終わっていないレビューや修正のジョブも一緒に取り消されます。");
+    ? t("action.confirm_approve", { what, prompt: firstLine(j.prompt).slice(0, 200) })
+    : t("action.confirm_cancel", { what }) +
+      (j.root_id ? t("action.escalate")
+                 : t("action.cancel_children"));
   if (!confirm(question)) return;
   try {
     await api("/jobs/" + encodeURIComponent(j.id) + "/" + action, "POST");
-    toast((action === "approve" ? "承認しました: " : "取り消しました: ") + jobTitle(j));
+    toast(() => (action === "approve" ? t("action.approved") : t("action.cancelled")) + jobTitle(j));
   } catch (err) {
     if (err instanceof Unauthorized) return handleError(err);
-    toast((action === "approve" ? "承認" : "取り消し") + "に失敗しました: " + err.message, true);
+    toast(() => (action === "approve" ? t("action.approve") : t("action.cancel")) + t("action.failed") + err.message, true);
     return;
   }
   refresh();
@@ -925,14 +947,17 @@ function openNewJob(src, resume) {
   // One registered worker: it is the only choice (the server would fill it in
   // anyway). Two or more: the user must pick one, as the server requires.
   const opts = names.map((n) => el("option", { value: n }, workerName(n) === n ? n : `${workerName(n)} (${n})`));
-  if (names.length !== 1) opts.unshift(el("option", { value: "", disabled: true }, names.length ? "選んでください" : "ワーカーが登録されていません"));
+  if (names.length !== 1) {
+    const key = names.length ? "job.choose_worker" : "job.no_workers";
+    opts.unshift(el("option", { value: "", disabled: true, "data-i18n": key }, t(key)));
+  }
   f.target_worker.replaceChildren(...opts);
   f.target_worker.required = names.length > 1;
   f.target_worker.value = target || (names.length === 1 ? names[0] : "");
   updateTargetHint();
   f.workdir.value = base.workdir || "";
   $("workdirs").replaceChildren(...[...new Set(view.jobs.map((j) => j.workdir))].map((w) => el("option", { value: w })));
-  f.elements.title.value = src ? (resume ? "続き: " + jobTitle(src) : jobTitle(src)).slice(0, 200) : "";
+  f.elements.title.value = src ? (resume ? t("job.continue_prefix") + jobTitle(src) : jobTitle(src)).slice(0, 200) : "";
   f.prompt.value = src && !resume ? src.prompt : "";
   f.auto_review.checked = src ? !!src.auto_review : true;
   f.require_approval.checked = true;
@@ -944,10 +969,12 @@ function openNewJob(src, resume) {
   f.output_schema.value = src && src.output_schema ? pretty(src.output_schema) : "";
   f.dataset.key = newKey();
   f.dataset.session = resume ? src.agent_session_id : "";
-  $("job-form-title").textContent = resume ? "続きを依頼(セッションを再開)" : (src ? "複製して新規ジョブ" : "新規ジョブ");
+  const title = $("job-form-title");
+  title.dataset.i18n = resume ? "job.resume_title" : (src ? "job.duplicate_title" : "job.new");
+  title.textContent = t(title.dataset.i18n);
   $("resume-note").hidden = !resume;
   $("resume-session").textContent = resume ? src.agent_session_id : "";
-  $("job-form-error").textContent = "";
+  message($("job-form-error"), () => "");
   $("job-dialog").showModal();
   (src ? f.prompt : f.elements.title).focus();
 }
@@ -985,7 +1012,7 @@ function readJobForm() {
   const arts = f.expected_artifacts.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
   if (arts.length) job.expected_artifacts = arts;
   if (f.output_schema.value.trim()) {
-    try { job.output_schema = JSON.parse(f.output_schema.value); } catch (_) { throw new Error("出力スキーマが JSON として読めません"); }
+    try { job.output_schema = JSON.parse(f.output_schema.value); } catch (_) { throw new SyntaxError("job.bad_schema"); }
   }
   return job;
 }
@@ -994,20 +1021,20 @@ async function submitJob(e) {
   e.preventDefault();
   const f = $("job-form");
   let job;
-  try { job = readJobForm(); } catch (err) { $("job-form-error").textContent = err.message; return; }
-  const what = `実行環境: ${agentName(job.agent)}@${job.target_worker ? workerName(job.target_worker) : "—(どこでも)"}\n${job.mode} / ${job.permission}\n作業ディレクトリ: ${job.workdir}\n` +
-    "承認なしで、すぐに実行待ちになります。";
-  if (!job.require_approval && !confirm("このジョブを登録しますか?\n\n" + what)) return;
+  try { job = readJobForm(); } catch (err) { message($("job-form-error"), () => err instanceof SyntaxError ? t(err.message) : err.message); return; }
+  const what = t("job.summary", { agent: agentName(job.agent), worker: job.target_worker ? workerName(job.target_worker) : t("job.anywhere"), mode: job.mode, permission: job.permission, workdir: job.workdir }) +
+    t("job.immediate");
+  if (!job.require_approval && !confirm(t("job.confirm") + what)) return;
   f.submit_btn.disabled = true;
   try {
     const j = await api("/jobs", "POST", job);
     $("job-dialog").close();
-    toast(`登録しました(${(STATE[j.state] || {}).label || j.state}): ${jobTitle(j)}`);
+    toast(() => t("job.submitted", { state: t((STATE[j.state] || {}).label || j.state), title: jobTitle(j) }));
     select(j.id);
     refresh();
   } catch (err) {
     if (err instanceof Unauthorized) { $("job-dialog").close(); return handleError(err); }
-    $("job-form-error").textContent = "登録できませんでした: " + err.message;
+    message($("job-form-error"), () => t("job.submit_error") + err.message);
   } finally {
     f.submit_btn.disabled = false;
   }
@@ -1045,9 +1072,40 @@ function scheduleTimer() {
   if ($("auto").checked && !$("app").hidden && !document.hidden) view.timer = setTimeout(refresh, 5000);
 }
 
+function changeLanguage(lang) {
+  const page = document.scrollingElement;
+  const pageTop = page.scrollTop;
+  const listTop = $("jobs").scrollTop;
+  const dialog = document.querySelector("dialog[open]");
+  const dialogTop = dialog?.scrollTop;
+  setLang(lang);
+  for (const id of ["login-error", "status", "snackbar", "job-form-error"]) {
+    const node = $(id);
+    if (node.renderMessage) node.textContent = node.renderMessage();
+  }
+  if (!$("app").hidden) {
+    renderWorkers();
+    renderWorkerFilter();
+    renderAgents(view.agents);
+    renderPending(view.pending);
+    renderJobs();
+    if ($("job-dialog").open) updateTargetHint();
+    if ($("workers-dialog").open) {
+      $("worker-cards").replaceChildren(...view.workers.map(workerCard));
+    }
+    if (view.detail?.id === view.selected) drawDetail(view.selected, view.detail.j, view.detail.ev);
+    $("jobs").scrollTop = listTop;
+    page.scrollTop = pageTop;
+    if (dialog) dialog.scrollTop = dialogTop;
+  }
+}
+
 // --- start -----------------------------------------------------------------
 
 document.addEventListener("DOMContentLoaded", () => {
+  for (const id of ["app-lang", "login-lang", "job-lang", "workers-lang"]) {
+    $(id).addEventListener("change", e => changeLanguage(e.target.value));
+  }
   $("login-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const t = $("token").value.trim();

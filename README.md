@@ -96,6 +96,7 @@ export AJQ_URL=http://127.0.0.1:8080 AJQ_TOKEN_FILE=~/.config/ajq/me.token
 ```
 
 ブラウザでは `http://127.0.0.1:8080/ui/` を開き、トークンファイルの中身を入力すると、キューを確認できます。トークンに権限があれば、承認・取り消し・ジョブの登録もできます。
+画面の言語はブラウザの設定が既定で、言語選択から日本語と English を切り替えられます。選択はブラウザに記憶されます。
 
 ワーカーは `examples/worker.example.json` を元に設定ファイルを作り、`ajq worker --config worker.json` で起動します。
 本番の構成(systemd、Tailscale ACL、Windows のサインイン時の起動)は [docs/operations.md](docs/operations.md) を参照してください。
