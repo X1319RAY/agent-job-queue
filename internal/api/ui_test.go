@@ -102,3 +102,19 @@ func TestWhoAmIReturnsNameAndScopes(t *testing.T) {
 		t.Errorf("GET /whoami without token = %d, want 401", code)
 	}
 }
+
+// The tab icon is served from the embedded files, so browsers do not log a 404.
+func TestUIServesFavicon(t *testing.T) {
+	srv := newTestServer(t)
+	resp := get(t, srv.URL+"/ui/favicon.svg")
+	if resp.StatusCode != 200 {
+		t.Fatalf("GET /ui/favicon.svg = %d, want 200", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "image/svg+xml") {
+		t.Errorf("Content-Type = %q, want image/svg+xml", ct)
+	}
+	body, _ := io.ReadAll(get(t, srv.URL+"/ui/").Body)
+	if !strings.Contains(string(body), `href="favicon.svg"`) {
+		t.Errorf("index.html does not link favicon.svg")
+	}
+}

@@ -22,11 +22,18 @@ h3 { font-size: 13px; margin: 16px 0 6px; color: var(--muted); }
 .agent.paused::before { content: "● "; color: var(--warn); }
 button, select, input { font: inherit; color: inherit; }
 button { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
-select, input[type=password] { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+select, input[type=password], input[type=search], input:not([type]), input[type=number], textarea { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
 #login { padding: 40px 16px; display: flex; justify-content: center; }
 #login form { max-width: 480px; display: flex; flex-wrap: wrap; gap: 8px; }
 #login input { flex: 1; min-width: 240px; }
 .toolbar { display: flex; align-items: center; gap: 16px; padding: 8px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+#login .remember { flex-basis: 100%; }
+#search { width: 220px; }
+#pending.attention { border-color: var(--warn); color: var(--warn); font-weight: 600; }
+#pending[aria-pressed=true] { background: var(--sel); }
+#help { padding: 6px 16px; margin: 0; border-bottom: 1px solid var(--line); }
+.keyhint { margin-left: auto; font-size: 12px; }
+kbd { font-family: ui-monospace, Consolas, monospace; font-size: 11px; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
 .split { display: flex; align-items: flex-start; }
 .list { flex: 1; min-width: 0; overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; }
@@ -35,6 +42,8 @@ th { font-weight: 600; color: var(--muted); font-size: 12px; position: sticky; t
 tbody tr { cursor: pointer; }
 tbody tr:hover { background: var(--panel); }
 tbody tr.selected { background: var(--sel); }
+tbody tr.needs-approval td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
+td.summary { max-width: 420px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 #detail { width: min(560px, 45vw); flex: none; border-left: 1px solid var(--line); padding: 12px 16px;
   max-height: calc(100vh - 90px); overflow-y: auto; position: sticky; top: 0; }
 .detail-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -42,6 +51,23 @@ tbody tr.selected { background: var(--sel); }
 .actions { display: flex; gap: 8px; margin: 4px 0 8px; }
 button.primary { background: var(--ok); border-color: var(--ok); color: #fff; }
 button.danger { border-color: var(--bad); color: var(--bad); }
+button.small { font-size: 11px; padding: 0 6px; }
+button:disabled { opacity: .5; cursor: default; }
+pre.answer { max-height: 480px; }
+.artifacts { margin: 0; padding-left: 20px; }
+details { margin-top: 12px; }
+summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.offscreen { position: fixed; left: -9999px; top: 0; }
+dialog { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px;
+  width: min(720px, 94vw); max-height: 92vh; overflow-y: auto; }
+dialog::backdrop { background: rgb(0 0 0 / .4); }
+dialog .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; margin-top: 12px; }
+dialog label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+dialog label.wide, dialog label.check { grid-column: 1 / -1; }
+dialog label.check { flex-direction: row; align-items: center; color: var(--fg); }
+dialog input:not([type=checkbox]), dialog select, dialog textarea { color: var(--fg); width: 100%; }
+dialog textarea { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; resize: vertical; }
+dialog .actions { margin-top: 12px; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 12px 0; }
 dt { color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; }
@@ -63,5 +89,6 @@ pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6p
 .review-changes_requested { color: var(--warn); }
 @media (max-width: 800px) {
   .split { flex-direction: column; }
+  dialog .grid { grid-template-columns: 1fr; }
   #detail { width: 100%; border-left: none; border-top: 1px solid var(--line); max-height: none; position: static; }
 }

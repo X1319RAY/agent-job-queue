@@ -38,7 +38,7 @@
 
 ### `GET /ui/`(認証なし)、`GET /`(`/ui/` へリダイレクト)
 ブラウザ画面(HTML / JS / CSS をバイナリに埋め込み)。ページ自体はデータを持たず、
-画面で入力したトークンで下の API を呼ぶ(一覧と詳細は `GET`、承認と取り消しは `POST /jobs/{id}/approve`・`cancel`)。詳細は [operations.md](operations.md#ブラウザで確認する) と [ADR-0006](adr/0006-browser-ui.md)。
+画面で入力したトークンで下の API を呼ぶ(一覧と詳細は `GET`、承認と取り消しは `POST /jobs/{id}/approve`・`cancel`、登録は `POST /jobs`)。詳細は [operations.md](operations.md#ブラウザで確認する) と [ADR-0006](adr/0006-browser-ui.md)。
 
 ### `POST /jobs`
 ```json

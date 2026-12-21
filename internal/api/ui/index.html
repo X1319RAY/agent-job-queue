@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ajq キュー</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 <script src="app.js" defer></script>
 </head>
@@ -19,15 +20,18 @@
   <form id="login-form">
     <p>読み取りスコープ(<code>jobs:read</code>)を持つトークンを入力してください。
       <code>jobs:approve</code> / <code>jobs:cancel</code> があれば、詳細欄に承認・取り消しのボタンが出ます。
-      このタブを閉じると消えます(<code>sessionStorage</code>)。</p>
+      <code>jobs:create</code> / <code>jobs:propose</code> があれば、ジョブを登録できます。</p>
     <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="ajq_..." required>
     <button type="submit">表示</button>
+    <label class="remember"><input id="remember" type="checkbox"> このブラウザに記憶する
+      <span class="muted">(オフならタブを閉じると消えます。共用の PC ではオフにしてください)</span></label>
     <p id="login-error" class="error" role="alert"></p>
   </form>
 </section>
 
 <main id="app" hidden>
   <div class="toolbar">
+    <button id="pending" type="button" aria-pressed="false" title="承認待ちだけを表示 / 解除">承認待ち 0</button>
     <label>状態
       <select id="state">
         <option value="">すべて</option>
@@ -41,16 +45,21 @@
     </label>
     <span id="root-filter" hidden>ワークフロー <code id="root-id"></code>
       <button id="root-clear" type="button">解除</button></span>
+    <input id="search" type="search" placeholder="検索(/)" aria-label="プロンプト・ID・作業ディレクトリなどで絞り込み">
     <label><input id="auto" type="checkbox" checked> 5 秒ごとに更新</label>
     <button id="refresh" type="button">更新</button>
+    <button id="new-job" type="button" class="primary" hidden title="n キー">新規ジョブ</button>
     <span id="status" class="muted" role="status"></span>
+    <span class="muted keyhint">? でキー操作</span>
   </div>
+  <p id="help" class="muted" hidden>キー操作: <kbd>j</kbd>/<kbd>k</kbd> または <kbd>↓</kbd>/<kbd>↑</kbd> 選択の移動、
+    <kbd>Esc</kbd> 詳細を閉じる、<kbd>/</kbd> 検索、<kbd>r</kbd> 更新、<kbd>n</kbd> 新規ジョブ、<kbd>a</kbd> 承認(確認あり)、<kbd>?</kbd> この説明</p>
   <div class="split">
     <div class="list">
       <table>
         <thead><tr>
           <th>作成</th><th>ID</th><th>種類</th><th>担当</th><th>状態</th>
-          <th>レビュー</th><th>試行</th><th>ワーカー</th><th>更新</th>
+          <th>レビュー</th><th>試行</th><th>ワーカー</th><th>所要</th><th>依頼</th><th>内容</th>
         </tr></thead>
         <tbody id="jobs"></tbody>
       </table>
@@ -59,5 +68,43 @@
     <aside id="detail" hidden></aside>
   </div>
 </main>
+
+<dialog id="job-dialog" aria-labelledby="job-form-title">
+  <form id="job-form" autocomplete="off">
+    <h2 id="job-form-title">新規ジョブ</h2>
+    <p id="resume-note" class="muted" hidden>セッション <code id="resume-session"></code> を再開します。
+      セッションは作ったマシンにしか無いので、別のマシンのワーカーが受け取ると失敗します。</p>
+    <div class="grid">
+      <label>担当 <select name="agent"></select></label>
+      <label>権限 <select name="permission">
+        <option value="read_only">read_only(読み取りのみ)</option>
+        <option value="workspace_write">workspace_write(作業ディレクトリに書き込み可)</option>
+      </select></label>
+      <label class="wide">作業ディレクトリ(ワーカー上の絶対パス)
+        <input name="workdir" list="workdirs" required spellcheck="false"></label>
+      <datalist id="workdirs"></datalist>
+      <label class="wide">プロンプト <textarea name="prompt" rows="10" required></textarea></label>
+      <label class="check"><input name="auto_review" type="checkbox"> 自動レビュー(別ベンダーの CLI がレビューし、必要なら修正させる)</label>
+      <label class="check"><input name="require_approval" type="checkbox"> 承認待ちで登録する(承認するまで動きません)</label>
+    </div>
+    <details>
+      <summary>詳細設定</summary>
+      <div class="grid">
+        <label>レビュー担当(空なら自動) <input name="review_agent" spellcheck="false"></label>
+        <label>最大試行回数 <input name="max_attempts" type="number" min="1" max="20"></label>
+        <label>最大レビュー回数 <input name="max_review_rounds" type="number" min="1" max="10"></label>
+        <label class="wide">期待する成果物(1行に1つ、成果物ディレクトリからの相対パス)
+          <textarea name="expected_artifacts" rows="2" spellcheck="false"></textarea></label>
+        <label class="wide">出力スキーマ(JSON、空ならなし)
+          <textarea name="output_schema" rows="3" spellcheck="false"></textarea></label>
+      </div>
+    </details>
+    <p id="job-form-error" class="error" role="alert"></p>
+    <div class="actions">
+      <button name="submit_btn" type="submit" class="primary">登録</button>
+      <button id="job-cancel" type="button">やめる</button>
+    </div>
+  </form>
+</dialog>
 </body>
 </html>

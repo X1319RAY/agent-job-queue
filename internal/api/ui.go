@@ -6,8 +6,8 @@ import (
 	"net/http"
 )
 
-// The browser UI is a static, read-only page. It holds no data: it calls the
-// API with a bearer token the user enters, so the page itself needs no auth.
+// The browser UI is a static page. It holds no data: it calls the API with a
+// bearer token the user enters, so the page itself needs no auth.
 //
 //go:embed ui
 var uiFiles embed.FS
