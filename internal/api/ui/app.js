@@ -371,14 +371,27 @@ function renderJobs() {
 
 // --- detail ----------------------------------------------------------------
 
-function select(id) {
+// Opening a job from the list pushes a history entry, so the back button (or
+// the back gesture on a phone, where the detail covers the screen) closes it.
+function select(id, fromHistory) {
+  const prev = view.selected;
   view.selected = id;
-  history.replaceState(null, "", id ? "#job=" + encodeURIComponent(id) : "#");
+  if (!fromHistory) {
+    const url = id ? "#job=" + encodeURIComponent(id) : location.pathname + location.search;
+    if (id && !prev) history.pushState({ ajqDetail: true }, "", url);
+    else history.replaceState(id ? history.state : null, "", url);
+  }
   for (const li of $("jobs").children) li.classList.toggle("selected", li.dataset.id === id);
+  document.body.classList.toggle("sheet-open", !!id);
   if (!id) { $("detail").hidden = true; return; }
   const row = $("jobs").querySelector(`li[data-id="${CSS.escape(id)}"]`);
   if (row) row.scrollIntoView({ block: "nearest" });
   renderDetail(id).catch(handleError);
+}
+
+function closeDetail() {
+  if (history.state && history.state.ajqDetail) history.back(); // popstate closes it
+  else select("");
 }
 
 // Moves the selection up or down the visible list (keyboard j/k).
@@ -458,7 +471,7 @@ async function renderDetail(id) {
     el("div", { class: "detail-head" },
       avatar(j.state),
       el("h2", {}, kind ? kind + " · " : "", jobTitle(j)),
-      el("button", { type: "button", class: "icon-btn", title: "閉じる(Esc)", "aria-label": "閉じる", onclick: () => select("") }, "✕")),
+      el("button", { type: "button", class: "icon-btn", title: "閉じる(Esc)", "aria-label": "閉じる", onclick: closeDetail }, "✕")),
     el("div", { class: "detail-sub" },
       statePill(j.state), reviewPill(j.review_status),
       el("span", { class: "tag" }, j.agent), permTag(j.permission),
@@ -621,8 +634,7 @@ async function submitJob(e) {
     const j = await api("/jobs", "POST", job);
     $("job-dialog").close();
     toast(`登録しました(${(STATE[j.state] || {}).label || j.state}): ${jobTitle(j)}`);
-    view.selected = j.id;
-    history.replaceState(null, "", "#job=" + encodeURIComponent(j.id));
+    select(j.id);
     refresh();
   } catch (err) {
     if (err instanceof Unauthorized) { $("job-dialog").close(); return handleError(err); }
@@ -644,7 +656,7 @@ function onKey(e) {
   const keys = {
     j: () => step(1), ArrowDown: () => step(1),
     k: () => step(-1), ArrowUp: () => step(-1),
-    Escape: () => select(""),
+    Escape: () => closeDetail(),
     "/": () => $("search").focus(),
     r: () => refresh(),
     n: () => { if (canSubmit()) openNewJob(null, false); },
@@ -688,9 +700,13 @@ document.addEventListener("DOMContentLoaded", () => {
   $("job-form").addEventListener("submit", submitJob);
   $("job-cancel").addEventListener("click", () => $("job-dialog").close());
   document.addEventListener("keydown", onKey);
+  window.addEventListener("popstate", () => {
+    const h = location.hash.match(/^#job=(.+)$/);
+    select(h ? decodeURIComponent(h[1]) : "", true);
+  });
   document.addEventListener("visibilitychange", () => { if (!document.hidden && !$("app").hidden) refresh(); else stopTimer(); });
 
   const m = location.hash.match(/^#job=(.+)$/);
-  if (m) view.selected = decodeURIComponent(m[1]);
+  if (m) { view.selected = decodeURIComponent(m[1]); document.body.classList.add("sheet-open"); }
   if (getToken()) showApp(); else showLogin("");
 });

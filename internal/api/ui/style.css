@@ -26,7 +26,7 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; background: var(--surface); color: var(--on-surface); }
+body { margin: 0; background: var(--surface); color: var(--on-surface); -webkit-tap-highlight-color: transparent; }
 h1 { font-size: 20px; font-weight: 500; margin: 0; letter-spacing: .01em; }
 h2 { font-size: 18px; font-weight: 500; margin: 0; }
 h3 { font-size: 12px; font-weight: 600; margin: 20px 0 8px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em;
@@ -174,8 +174,8 @@ summary { cursor: pointer; color: var(--primary); font-size: 13px; font-weight: 
 .field input, .field select, .field textarea { border: 1px solid var(--outline); border-radius: 8px; padding: 9px 12px; background: var(--card);
   color: var(--on-surface); font-size: 14px; font-weight: 400; width: 100%; }
 .field textarea { font-family: "Roboto Mono", ui-monospace, Consolas, monospace; font-size: 13px; resize: vertical; }
-.check { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
-.check input { width: 18px; height: 18px; accent-color: var(--primary); }
+.check { display: block; font-size: 13px; line-height: 1.6; }
+.check input { width: 18px; height: 18px; margin: 0 8px 0 0; vertical-align: -4px; accent-color: var(--primary); }
 dialog { background: var(--surface-1); color: var(--on-surface); border: none; border-radius: 28px; padding: 24px 28px;
   width: min(760px, 94vw); max-height: 92vh; overflow-y: auto; box-shadow: var(--shadow-3); }
 dialog::backdrop { background: rgb(0 0 0 / .45); }
@@ -184,12 +184,51 @@ dialog .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 18px; ma
 dialog .wide { grid-column: 1 / -1; }
 .note { background: var(--warn-bg); color: var(--warn); padding: 10px 14px; border-radius: 8px; margin: 12px 0 0; font-size: 13px; }
 
+/* --- tablets and phones: the list takes the width, the detail is a full-screen sheet --- */
 @media (max-width: 900px) {
-  .split { flex-direction: column; padding: 8px 10px 96px; }
-  .detail { width: 100%; position: static; max-height: none; }
-  .toolbar { padding: 12px 10px 6px; }
-  .search { width: 100%; }
-  #status { margin-left: 0; }
+  .appbar { gap: 10px; padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); }
+  .appbar h1 { font-size: 17px; white-space: nowrap; }
+  #agents { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  #agents::-webkit-scrollbar { display: none; }
+  .agent { flex: none; }
+  .btn.on-primary { padding: 6px 10px; }
+  .toolbar { padding: 10px 12px 4px; gap: 8px; }
+  .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; width: calc(100% + 24px); margin: 0 -12px; padding: 0 12px 4px; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip { flex: none; min-height: 36px; }
+  .search { width: 100%; min-height: 42px; font-size: 16px; } /* 16px keeps phones from zooming in */
+  #help-btn, .help { display: none !important; } /* key shortcuts need a keyboard */
+  #status { margin-left: auto; }
+  .split { padding: 4px 8px calc(96px + env(safe-area-inset-bottom)); }
+  .detail { position: fixed; inset: 0; z-index: 30; width: auto; max-height: none; border-radius: 0; box-shadow: none;
+    padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    overscroll-behavior: contain; }
+  .detail-head .icon-btn { font-size: 20px; padding: 6px 12px; }
+  .detail .actions .btn { flex: 1 1 auto; min-height: 44px; }
+  body.sheet-open { overflow: hidden; }
+  body.sheet-open .fab { display: none; }
+  .fab { right: max(16px, env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); }
+  .snackbar { bottom: calc(92px + env(safe-area-inset-bottom)); }
+  dialog { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0;
+    padding: max(20px, env(safe-area-inset-top)) 16px calc(20px + env(safe-area-inset-bottom)); }
   dialog .grid { grid-template-columns: 1fr; }
-  .appbar { flex-wrap: wrap; padding: 10px 12px; }
+  dialog .actions.end { position: sticky; bottom: calc(-20px - env(safe-area-inset-bottom)); margin: 12px -16px calc(-20px - env(safe-area-inset-bottom));
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); background: var(--surface-1); border-top: 1px solid var(--outline-soft); }
+  dialog .actions.end .btn { flex: 1; min-height: 44px; }
+  .field input, .field select, .field textarea { font-size: 16px; }
+  #login { padding: 24px 12px; }
+}
+/* phones: two-line titles, and the times and the approve button move under the tags */
+@media (max-width: 600px) {
+  .user { display: none; }
+  .job { grid-template-columns: 34px minmax(0, 1fr); gap: 6px 12px; padding: 12px; align-items: start; }
+  .job.child { padding-left: 24px; }
+  .avatar { width: 34px; height: 34px; margin-top: 2px; }
+  .title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.35; }
+  .side { grid-column: 2; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 4px 10px; text-align: left; }
+  .side .btn.approve { margin-left: auto; padding: 8px 20px; font-size: 14px; min-height: 40px; }
+  dl { grid-template-columns: 1fr; gap: 0; }
+  dt { margin-top: 8px; font-size: 12px; }
+  .detail-head h2 { font-size: 18px; }
+  #status { display: none; }
 }
