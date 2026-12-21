@@ -14,7 +14,7 @@
 <header class="appbar">
   <img src="favicon.svg" alt="" class="logo">
   <h1>ajq キュー</h1>
-  <div id="agents" aria-label="エージェントとワーカーの状態"><span id="agent-list"></span><span id="workers"></span></div>
+  <div id="agents" aria-label="エージェントとワーカーの状態"><span id="agent-list"></span><button id="workers" type="button" class="workers-btn" title="ワーカーの設定と状態"></button></div>
   <span id="whoami" class="user" hidden></span>
   <button id="logout" type="button" class="btn text on-primary" hidden title="トークンを消す">ログアウト</button>
 </header>
@@ -109,6 +109,16 @@
       <button name="submit_btn" type="submit" class="btn filled">登録</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="workers-dialog" aria-labelledby="workers-title">
+  <h2 id="workers-title">ワーカー</h2>
+  <p class="muted small">サーバーの <code>workdirs</code>(tokens.json)は、ジョブをどのマシンに振り分けるかに使います。
+    ワーカーの <code>allowed_workdirs</code> は各マシンの設定ファイルにあり、ワーカーが実行を許す最後の確認です。ここからは変えられません。</p>
+  <div id="worker-cards"></div>
+  <div class="actions end">
+    <button id="workers-close" type="button" class="btn text">閉じる</button>
+  </div>
 </dialog>
 </body>
 </html>

@@ -23,7 +23,7 @@ GitHub の Releases から、OS に合うファイル(`ajq_<版>_<os>_<arch>`、
 ajq token new --out ~/.config/ajq/<client name>.token   # 人用。ajq job は AJQ_TOKEN_FILE で使う
 ajq token new --out <token_file>                        # worker 用
 ```
-表示された2つの sha256 から、AI が tokens.json を作ります(人: `jobs:read, jobs:create, jobs:approve, jobs:cancel`、worker: `worker` と、`allowed_workdirs` と同じ `workdirs`)。
+表示された2つの sha256 から、AI が tokens.json を作ります(人: `jobs:read, jobs:create, jobs:approve, jobs:cancel`、画面からワーカーの設定も変えるなら `admin` も、worker: `worker` と、`allowed_workdirs` と同じ `workdirs`)。
 
 確認: tokens.json にトークンの値そのものが無い。2つのトークンファイルが本人だけ読める(Linux / macOS は 0600)。
 

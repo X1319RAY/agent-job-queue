@@ -9,11 +9,16 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/X1319RAY/agent-job-queue/internal/workpath"
 )
@@ -25,11 +30,12 @@ const (
 	ScopeApprove = "jobs:approve" // POST /jobs/{id}/approve
 	ScopeCancel  = "jobs:cancel"  // POST /jobs/{id}/cancel
 	ScopeWorker  = "worker"       // claim, heartbeat, complete, fail
+	ScopeAdmin   = "admin"        // PUT /workers/{name}: edit worker settings in the tokens file
 )
 
 var knownScopes = map[string]bool{
 	ScopeRead: true, ScopeCreate: true, ScopePropose: true,
-	ScopeApprove: true, ScopeCancel: true, ScopeWorker: true,
+	ScopeApprove: true, ScopeCancel: true, ScopeWorker: true, ScopeAdmin: true,
 }
 
 var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
@@ -43,6 +49,7 @@ func (p Principal) Has(scope string) bool { return p.Scopes[scope] }
 
 type entry struct {
 	principal   Principal
+	scopes      []string // as written in the file, to save them back unchanged
 	displayName string
 	workdirs    []string // folders this worker may run in; empty means not declared
 	hash        []byte
@@ -51,11 +58,18 @@ type entry struct {
 // Worker is a token with the worker scope. DisplayName is the short name
 // people know the machine by (e.g. "MV"); it defaults to Name.
 type Worker struct {
-	Name        string `json:"name"`
-	DisplayName string `json:"display_name"`
+	Name        string   `json:"name"`
+	DisplayName string   `json:"display_name"`
+	Workdirs    []string `json:"workdirs"` // where jobs are routed to this worker; empty: not declared
 }
 
-type TokenStore struct{ entries []entry }
+// TokenStore is safe for concurrent use. Worker settings can change at run
+// time (SetWorker); tokens and scopes cannot.
+type TokenStore struct {
+	mu      sync.RWMutex
+	entries []entry
+	path    string // the file to save to; "" when parsed from bytes
+}
 
 type fileFormat struct {
 	Tokens []struct {
@@ -72,7 +86,12 @@ func LoadFile(path string) (*TokenStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	return Parse(b)
+	ts, err := Parse(b)
+	if err != nil {
+		return nil, err
+	}
+	ts.path = path
+	return ts, nil
 }
 
 func Parse(b []byte) (*TokenStore, error) {
@@ -107,8 +126,8 @@ func Parse(b []byte) (*TokenStore, error) {
 			}
 			p.Scopes[s] = true
 		}
-		if len([]rune(t.DisplayName)) > 32 || strings.ContainsAny(t.DisplayName, "\r\n") {
-			return nil, fmt.Errorf("tokens file: %s: display_name must be one line of at most 32 characters", t.Name)
+		if err := checkDisplayName(t.DisplayName); err != nil {
+			return nil, fmt.Errorf("tokens file: %s: %w", t.Name, err)
 		}
 		if len(t.Workdirs) > 0 && !p.Has(ScopeWorker) {
 			return nil, fmt.Errorf("tokens file: %s: workdirs is only for tokens with the worker scope", t.Name)
@@ -118,7 +137,7 @@ func Parse(b []byte) (*TokenStore, error) {
 				return nil, fmt.Errorf("tokens file: %s: workdirs entries must be absolute paths: %q", t.Name, wd)
 			}
 		}
-		ts.entries = append(ts.entries, entry{principal: p, displayName: strings.TrimSpace(t.DisplayName),
+		ts.entries = append(ts.entries, entry{principal: p, scopes: t.Scopes, displayName: strings.TrimSpace(t.DisplayName),
 			workdirs: t.Workdirs, hash: h})
 	}
 	return ts, nil
@@ -130,6 +149,8 @@ func (ts *TokenStore) Authenticate(token string) (Principal, bool) {
 		return Principal{}, false
 	}
 	sum := sha256.Sum256([]byte(token))
+	ts.mu.RLock()
+	defer ts.mu.RUnlock()
 	var found Principal
 	ok := false
 	for _, e := range ts.entries {
@@ -180,6 +201,8 @@ func WriteNewToken(path string) (string, error) {
 
 // Workers lists the tokens with the worker scope, sorted by name.
 func (ts *TokenStore) Workers() []Worker {
+	ts.mu.RLock()
+	defer ts.mu.RUnlock()
 	out := []Worker{}
 	for _, e := range ts.entries {
 		if e.principal.Has(ScopeWorker) {
@@ -187,7 +210,7 @@ func (ts *TokenStore) Workers() []Worker {
 			if dn == "" {
 				dn = e.principal.Name
 			}
-			out = append(out, Worker{Name: e.principal.Name, DisplayName: dn})
+			out = append(out, Worker{Name: e.principal.Name, DisplayName: dn, Workdirs: append([]string{}, e.workdirs...)})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -196,6 +219,8 @@ func (ts *TokenStore) Workers() []Worker {
 
 // IsWorker reports whether name is a token with the worker scope.
 func (ts *TokenStore) IsWorker(name string) bool {
+	ts.mu.RLock()
+	defer ts.mu.RUnlock()
 	for _, e := range ts.entries {
 		if e.principal.Name == name && e.principal.Has(ScopeWorker) {
 			return true
@@ -211,6 +236,8 @@ func (ts *TokenStore) IsWorker(name string) bool {
 // If no worker holds workdir but some declare no workdirs (older tokens
 // files), the job is left open ("") as before.
 func (ts *TokenStore) Route(target, workdir string) (string, error) {
+	ts.mu.RLock()
+	defer ts.mu.RUnlock()
 	if target != "" {
 		for _, e := range ts.entries {
 			if e.principal.Name != target || !e.principal.Has(ScopeWorker) {
@@ -246,4 +273,112 @@ func (ts *TokenStore) Route(target, workdir string) (string, error) {
 	default:
 		return "", fmt.Errorf("no worker has workdir %q in its workdirs", workdir)
 	}
+}
+
+func checkDisplayName(dn string) error {
+	if len([]rune(dn)) > 32 || strings.ContainsAny(dn, "\r\n") {
+		return fmt.Errorf("display_name must be one line of at most 32 characters")
+	}
+	return nil
+}
+
+// ErrNotWorker is returned by SetWorker for a name that is not a worker token.
+var ErrNotWorker = errors.New("not a worker")
+
+// ErrInvalid wraps SetWorker's errors about the values given.
+var ErrInvalid = errors.New("invalid worker settings")
+
+// maxWorkdirs bounds one worker's workdirs list.
+const maxWorkdirs = 64
+
+// SetWorker replaces a worker's display name and workdirs. Entries are
+// trimmed, empty ones dropped and duplicates removed; each must be an
+// absolute path. The tokens file (if the store was loaded from one) is
+// rewritten first, so memory and file never disagree. Token hashes and
+// scopes cannot be changed here.
+func (ts *TokenStore) SetWorker(name, displayName string, workdirs []string) (Worker, error) {
+	displayName = strings.TrimSpace(displayName)
+	if err := checkDisplayName(displayName); err != nil {
+		return Worker{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	clean := []string{}
+	seen := map[string]bool{}
+	for _, wd := range workdirs {
+		wd = strings.TrimSpace(wd)
+		if wd == "" || seen[wd] {
+			continue
+		}
+		if !workpath.IsAbs(wd) {
+			return Worker{}, fmt.Errorf("%w: workdirs entries must be absolute paths: %q", ErrInvalid, wd)
+		}
+		seen[wd] = true
+		clean = append(clean, wd)
+	}
+	if len(clean) > maxWorkdirs {
+		return Worker{}, fmt.Errorf("%w: at most %d workdirs", ErrInvalid, maxWorkdirs)
+	}
+
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	i := slices.IndexFunc(ts.entries, func(e entry) bool { return e.principal.Name == name })
+	if i < 0 || !ts.entries[i].principal.Has(ScopeWorker) {
+		return Worker{}, fmt.Errorf("%w: %q", ErrNotWorker, name)
+	}
+	next := slices.Clone(ts.entries)
+	next[i].displayName, next[i].workdirs = displayName, clean
+	if ts.path != "" {
+		if err := saveFile(ts.path, next); err != nil {
+			return Worker{}, err
+		}
+	}
+	ts.entries = next
+	dn := displayName
+	if dn == "" {
+		dn = name
+	}
+	return Worker{Name: name, DisplayName: dn, Workdirs: append([]string{}, clean...)}, nil
+}
+
+// saveFile writes the tokens file through a temporary file and a rename, so a
+// crash leaves either the old or the new file, never half of one.
+func saveFile(path string, entries []entry) error {
+	type token struct {
+		Name        string   `json:"name"`
+		DisplayName string   `json:"display_name,omitempty"`
+		Workdirs    []string `json:"workdirs,omitempty"`
+		SHA256      string   `json:"sha256"`
+		Scopes      []string `json:"scopes"`
+	}
+	var f struct {
+		Tokens []token `json:"tokens"`
+	}
+	for _, e := range entries {
+		f.Tokens = append(f.Tokens, token{Name: e.principal.Name, DisplayName: e.displayName, Workdirs: e.workdirs,
+			SHA256: hex.EncodeToString(e.hash), Scopes: e.scopes})
+	}
+	b, err := json.MarshalIndent(f, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tokens-*.json")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(0o600); err != nil && runtime.GOOS != "windows" {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(append(b, '\n')); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }

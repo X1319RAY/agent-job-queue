@@ -188,8 +188,82 @@ function renderWorkers() {
   const box = $("workers");
   box.replaceChildren(...view.workers.map((w) => el("span", {
     class: "agent " + (w.online ? "ok" : "off"),
-    title: (w.online ? "接続中" : "未接続") + `(${w.name})` + (w.last_seen ? ` 最終 ${fmtTime(w.last_seen)}` : "") },
-  machine(w.name, true), w.online ? ` ${w.agents.join("・") || "—"}` : " 未接続")));
+    title: (w.online ? "接続中" : "未接続") + `(${w.name})` + (w.last_seen ? ` 最終 ${fmtTime(w.last_seen)}` : "") +
+      (w.workdirs_mismatch ? " ⚠ workdirs がずれています" : "") },
+  machine(w.name, true), w.online ? ` ${w.agents.join("・") || "—"}` : " 未接続",
+  w.workdirs_mismatch ? el("span", { class: "warn-dot", "aria-label": "workdirs がずれています" }, " ⚠") : "")));
+}
+
+// --- workers dialog: server workdirs vs the worker's allowed_workdirs ---
+
+function pathList(paths, empty) {
+  if (!paths || !paths.length) return el("p", { class: "muted small" }, empty);
+  return el("ul", { class: "paths" }, ...paths.map((p) => el("li", null, el("code", null, p))));
+}
+
+function workerCard(w) {
+  const m = w.workdirs_mismatch;
+  const card = el("section", { class: "worker-card", "data-worker": w.name },
+    el("div", { class: "worker-head" }, machine(w.name, true),
+      el("span", { class: "muted" }, w.name),
+      el("span", { class: "tag " + (w.online ? "ok" : "") }, w.online ? "接続中" : "未接続"),
+      w.last_seen ? el("span", { class: "muted small" }, "最終 " + fmtTime(w.last_seen)) : "",
+      w.agents.length ? el("span", { class: "muted small" }, "担当: " + w.agents.join("・")) : ""),
+    el("div", { class: "two" },
+      el("div", null, el("h3", null, "サーバーの workdirs(振り分け先)"),
+        pathList(w.workdirs, "未設定: このワーカーには、ほかのどのワーカーにも当てはまらないジョブが振り分けられないまま渡ります(移行用の動き)。")),
+      el("div", null, el("h3", null, "ワーカーの allowed_workdirs(報告)"),
+        pathList(w.allowed_workdirs, "未報告: ワーカーが古い版か、サーバーの再起動後にまだ問い合わせが来ていません。"))));
+  if (m && m.not_allowed.length) {
+    card.append(el("p", { class: "hint warn" }, "⚠ ワーカーが許可していないので、振り分けても実行されず待ち続けます: ", m.not_allowed.join("、")));
+  }
+  if (m && m.not_routed.length) {
+    card.append(el("p", { class: "hint warn" }, "⚠ ワーカーは許可していますが、サーバーが振り分けません(登録が 400 になります): ", m.not_routed.join("、")));
+  }
+  if (!m && w.workdirs.length && w.allowed_workdirs) card.append(el("p", { class: "hint ok" }, "✓ 一致しています"));
+  if (can("admin")) card.append(workerEditForm(w));
+  return card;
+}
+
+function workerEditForm(w) {
+  const dn = el("input", { name: "display_name", maxlength: "32", value: w.display_name === w.name ? "" : w.display_name, placeholder: w.name });
+  const wd = el("textarea", { name: "workdirs", rows: "3", spellcheck: "false" });
+  wd.value = (w.workdirs || []).join("\n");
+  const err = el("p", { class: "error", role: "alert" });
+  const form = el("form", { class: "worker-edit" },
+    el("h3", null, "サーバー側の設定を変える(管理者)"),
+    el("label", { class: "field" }, "表示名(空ならトークン名)", dn),
+    el("label", { class: "field" }, "workdirs(1行に1つ、絶対パス)", wd),
+    err,
+    el("div", { class: "actions" },
+      w.allowed_workdirs ? el("button", { type: "button", class: "btn text", onclick: () => { wd.value = w.allowed_workdirs.join("\n"); } },
+        "allowed_workdirs を写す") : "",
+      el("button", { type: "submit", class: "btn filled" }, "保存")));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    err.textContent = "";
+    const body = { display_name: dn.value.trim(), workdirs: wd.value.split("\n").map((s) => s.trim()).filter(Boolean) };
+    try {
+      await api("/workers/" + encodeURIComponent(w.name), "PUT", body);
+      toast(`${body.display_name || w.name} の設定を保存しました`);
+      await openWorkers();
+    } catch (ex) {
+      if (ex instanceof Unauthorized) { $("workers-dialog").close(); return handleError(ex); }
+      err.textContent = "保存できませんでした: " + ex.message;
+    }
+  });
+  return form;
+}
+
+async function openWorkers() {
+  try {
+    view.workers = (await api("/workers")).workers || [];
+  } catch (ex) {
+    return handleError(ex);
+  }
+  renderWorkers();
+  $("worker-cards").replaceChildren(...view.workers.map(workerCard));
+  if (!$("workers-dialog").open) $("workers-dialog").showModal();
 }
 
 function envTag(j) {
@@ -796,7 +870,7 @@ async function submitJob(e) {
 // --- keyboard --------------------------------------------------------------
 
 function onKey(e) {
-  if ($("app").hidden || $("job-dialog").open || e.ctrlKey || e.metaKey || e.altKey) return;
+  if ($("app").hidden || document.querySelector("dialog[open]") || e.ctrlKey || e.metaKey || e.altKey) return;
   const t = e.target;
   if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) {
     if (e.key === "Escape" && t.id === "search") { t.value = ""; view.search = ""; renderJobs(); t.blur(); }
@@ -851,6 +925,8 @@ document.addEventListener("DOMContentLoaded", () => {
   $("job-form").agent.addEventListener("change", updateTargetHint);
   $("job-form").target_worker.addEventListener("change", updateTargetHint);
   $("job-cancel").addEventListener("click", () => $("job-dialog").close());
+  $("workers").addEventListener("click", openWorkers);
+  $("workers-close").addEventListener("click", () => $("workers-dialog").close());
   document.addEventListener("keydown", onKey);
   window.addEventListener("popstate", () => {
     const h = location.hash.match(/^#job=(.+)$/);

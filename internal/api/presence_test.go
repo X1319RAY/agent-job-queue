@@ -13,7 +13,7 @@ func TestPresenceGoesOfflineAfterWindow(t *testing.T) {
 	p.now = func() time.Time { return now }
 	ws := []auth.Worker{{Name: "dw", DisplayName: "DW"}}
 
-	p.polled("dw", []string{"codex"})
+	p.polled("dw", []string{"codex"}, nil)
 	now = now.Add(onlineWindow)
 	if v := p.view(ws)[0]; !v.Online {
 		t.Fatalf("at the edge of the window: %+v", v)

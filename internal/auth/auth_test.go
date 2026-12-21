@@ -2,6 +2,7 @@ package auth
 
 import (
 	"os"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -97,8 +98,8 @@ func TestWorkers(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := ts.Workers()
-	want := []Worker{{Name: "ubuntu-worker", DisplayName: "ubuntu-worker"}, {Name: "win-worker", DisplayName: "MV"}}
-	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+	want := []Worker{{Name: "ubuntu-worker", DisplayName: "ubuntu-worker", Workdirs: []string{}}, {Name: "win-worker", DisplayName: "MV", Workdirs: []string{}}}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Workers() = %+v, want %+v (sorted, name as fallback)", got, want)
 	}
 	if !ts.IsWorker("win-worker") || ts.IsWorker("reed") || ts.IsWorker("nobody") {
@@ -175,5 +176,63 @@ func TestWorkdirsMustBeAbsolute(t *testing.T) {
 	}
 	if _, err := Parse([]byte(`{"tokens":[{"name":"r","sha256":"` + HashToken("b") + `","scopes":["jobs:read"],"workdirs":["/x"]}]}`)); err == nil {
 		t.Fatal("workdirs on a non-worker token accepted")
+	}
+}
+
+// SetWorker changes a worker's display name and workdirs, takes effect at
+// once, and rewrites the tokens file so the change survives a restart.
+func TestSetWorkerUpdatesAndSaves(t *testing.T) {
+	path := t.TempDir() + "/tokens.json"
+	cfg := `{"tokens":[{"name":"reed","sha256":"` + HashToken("a") + `","scopes":["jobs:read","admin"]},` +
+		workerJSON("mv", "b", `["C:\\ajq\\work"]`) + `]}`
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ts, err := LoadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := ts.SetWorker("mv", " MV ", []string{` C:\ajq\work `, `D:\data`, `C:\ajq\work`, ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.DisplayName != "MV" || strings.Join(w.Workdirs, "|") != `C:\ajq\work|D:\data` {
+		t.Fatalf("SetWorker = %+v (want trimmed, deduplicated, empty lines dropped)", w)
+	}
+	if got, err := ts.Route("", `D:\data\x`); err != nil || got != "mv" {
+		t.Fatalf("Route after edit = %q, %v", got, err)
+	}
+	again, err := LoadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := again.Route("", `D:\data\x`); err != nil || got != "mv" {
+		t.Fatalf("Route after reload = %q, %v", got, err)
+	}
+	if _, ok := again.Authenticate("a"); !ok {
+		t.Fatal("other tokens lost on save")
+	}
+	if p, _ := again.Authenticate("a"); !p.Has(ScopeAdmin) || !p.Has(ScopeRead) {
+		t.Fatalf("scopes lost on save: %v", p.Scopes)
+	}
+	if runtime.GOOS != "windows" {
+		if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
+			t.Fatalf("mode = %v, want 0600", fi.Mode().Perm())
+		}
+	}
+
+	for _, bad := range [][]string{{"relative"}, {"C:x"}} {
+		if _, err := ts.SetWorker("mv", "MV", bad); err == nil {
+			t.Errorf("workdirs %q accepted", bad)
+		}
+	}
+	if _, err := ts.SetWorker("mv", "two\nlines", nil); err == nil {
+		t.Error("multi-line display_name accepted")
+	}
+	if _, err := ts.SetWorker("reed", "R", nil); err == nil {
+		t.Error("a non-worker token was edited")
+	}
+	if _, err := ts.SetWorker("nobody", "N", nil); err == nil {
+		t.Error("an unknown name was edited")
 	}
 }

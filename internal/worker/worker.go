@@ -121,7 +121,7 @@ func (w *Worker) Run(ctx context.Context) error {
 // RunOnce flushes the outbox, then claims and runs at most one job.
 func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	w.FlushOutbox(ctx)
-	j, err := w.cfg.Client.Claim(ctx, w.agents, claimRoots(w.cfg.AllowedWorkdirs))
+	j, err := w.cfg.Client.Claim(ctx, w.agents, claimRoots(w.cfg.AllowedWorkdirs), w.cfg.AllowedWorkdirs)
 	if err != nil || j == nil {
 		return false, err
 	}

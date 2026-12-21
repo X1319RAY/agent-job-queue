@@ -84,12 +84,16 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any) (in
 }
 
 // Claim returns nil, nil when there is no job. Non-empty workdirs asks the
-// server for jobs inside those roots only.
-func (c *Client) Claim(ctx context.Context, agents, workdirs []string) (*store.Job, error) {
+// server for jobs inside those roots only; allowed is the worker's configured
+// allowed_workdirs, reported so people can compare it with the server's.
+func (c *Client) Claim(ctx context.Context, agents, workdirs, allowed []string) (*store.Job, error) {
 	var j store.Job
 	body := map[string]any{"agents": agents}
 	if len(workdirs) > 0 {
 		body["workdirs"] = workdirs
+	}
+	if len(allowed) > 0 {
+		body["allowed_workdirs"] = allowed
 	}
 	code, err := c.Do(ctx, http.MethodPost, "/jobs/claim", body, &j)
 	if err != nil {

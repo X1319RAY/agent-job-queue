@@ -1,9 +1,11 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -31,7 +33,8 @@ type env struct {
 	artDir   string
 	dataDir  string
 	argsFile string
-	failRep  atomic.Bool // make complete/fail requests answer 503
+	failRep  atomic.Bool  // make complete/fail requests answer 503
+	claim    atomic.Value // last claim request body (string)
 }
 
 func setup(t *testing.T) *env {
@@ -51,6 +54,11 @@ func setup(t *testing.T) *env {
 	}
 	h := api.New(e.st, ts, nil)
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/jobs/claim") {
+			b, _ := io.ReadAll(r.Body)
+			e.claim.Store(string(b))
+			r.Body = io.NopCloser(bytes.NewReader(b))
+		}
 		if e.failRep.Load() && (strings.HasSuffix(r.URL.Path, "/complete") || strings.HasSuffix(r.URL.Path, "/fail")) {
 			http.Error(rw, "unavailable", http.StatusServiceUnavailable)
 			return
@@ -352,5 +360,21 @@ func TestClaimSkipsJobOutsideAllowedWorkdirs(t *testing.T) {
 	}
 	if got := e.get(t, j.ID); got.State != store.StateQueued {
 		t.Fatalf("state = %s, want queued", got.State)
+	}
+}
+
+// The worker reports its configured allowed_workdirs as written, so people
+// can compare them with the server's workdirs.
+func TestClaimReportsAllowedWorkdirs(t *testing.T) {
+	e := setup(t)
+	if _, err := e.w.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var body struct {
+		Allowed []string `json:"allowed_workdirs"`
+	}
+	raw, _ := e.claim.Load().(string)
+	if err := json.Unmarshal([]byte(raw), &body); err != nil || !slices.Equal(body.Allowed, []string{e.workdir}) {
+		t.Fatalf("claim body %s: allowed_workdirs = %v, want [%s]", raw, body.Allowed, e.workdir)
 	}
 }

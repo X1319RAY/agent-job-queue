@@ -49,6 +49,7 @@ func New(st *store.Store, tokens *auth.TokenStore, logger *slog.Logger) http.Han
 	mux.HandleFunc("GET /agents", s.authed(s.agents, auth.ScopeRead))
 	mux.HandleFunc("GET /whoami", s.authed(s.whoami, auth.ScopeRead))
 	mux.HandleFunc("GET /workers", s.authed(s.workers, auth.ScopeRead))
+	mux.HandleFunc("PUT /workers/{name}", s.authed(s.updateWorker, auth.ScopeAdmin))
 	return mux
 }
 
@@ -137,6 +138,9 @@ type claimRequest struct {
 	// Workdirs, when given, limits the claim to jobs whose workdir lies inside
 	// one of these roots (the worker's allowed_workdirs).
 	Workdirs []string `json:"workdirs,omitempty"`
+	// AllowedWorkdirs is the worker's allowed_workdirs as configured, shown
+	// to people next to the server's workdirs. It does not affect the claim.
+	AllowedWorkdirs []string `json:"allowed_workdirs,omitempty"`
 }
 
 func (s *server) claim(w http.ResponseWriter, r *http.Request, p auth.Principal) {
@@ -144,7 +148,11 @@ func (s *server) claim(w http.ResponseWriter, r *http.Request, p auth.Principal)
 	if !decode(w, r, &req) {
 		return
 	}
-	s.seen.polled(p.Name, req.Agents)
+	reported := req.AllowedWorkdirs
+	if reported == nil {
+		reported = req.Workdirs // workers from before allowed_workdirs was sent
+	}
+	s.seen.polled(p.Name, req.Agents, reported)
 	// The lease owner is the authenticated principal, so one worker cannot
 	// report on another worker's lease.
 	j, err := s.st.ClaimIn(r.Context(), p.Name, req.Agents, req.Workdirs)
@@ -264,6 +272,58 @@ func (s *server) whoami(w http.ResponseWriter, _ *http.Request, p auth.Principal
 // agents it last asked for.
 func (s *server) workers(w http.ResponseWriter, _ *http.Request, _ auth.Principal) {
 	writeJSON(w, http.StatusOK, map[string]any{"workers": s.seen.view(s.tokens.Workers())})
+}
+
+type workerUpdate struct {
+	DisplayName *string   `json:"display_name"`
+	Workdirs    *[]string `json:"workdirs"`
+}
+
+// updateWorker changes a worker's server-side settings (tokens file). A field
+// left out keeps its value. The worker's own allowed_workdirs is not touched:
+// it stays the worker's last check.
+func (s *server) updateWorker(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	name := r.PathValue("name")
+	var req workerUpdate
+	if !decode(w, r, &req) {
+		return
+	}
+	var cur *auth.Worker
+	for _, wk := range s.tokens.Workers() {
+		if wk.Name == name {
+			cur = &wk
+			break
+		}
+	}
+	if cur == nil {
+		writeErr(w, http.StatusNotFound, "not_found", "no worker named "+name)
+		return
+	}
+	dn, wds := cur.DisplayName, cur.Workdirs
+	if dn == name {
+		dn = "" // the name is only the fallback; do not write it into the file
+	}
+	if req.DisplayName != nil {
+		dn = *req.DisplayName
+	}
+	if req.Workdirs != nil {
+		wds = *req.Workdirs
+	}
+	updated, err := s.tokens.SetWorker(name, dn, wds)
+	switch {
+	case errors.Is(err, auth.ErrNotWorker):
+		writeErr(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	case errors.Is(err, auth.ErrInvalid):
+		writeErr(w, http.StatusBadRequest, "validation", err.Error())
+		return
+	case err != nil:
+		s.log.Error("saving worker settings", "worker", name, "err", err)
+		writeErr(w, http.StatusInternalServerError, "internal", "could not save the tokens file")
+		return
+	}
+	s.log.Info("worker settings changed", "worker", name, "by", p.Name, "display_name", updated.DisplayName, "workdirs", updated.Workdirs)
+	writeJSON(w, http.StatusOK, s.seen.view([]auth.Worker{updated})[0])
 }
 
 func (s *server) agents(w http.ResponseWriter, r *http.Request, _ auth.Principal) {

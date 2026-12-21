@@ -7,7 +7,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -349,4 +351,98 @@ func TestCreateRoutesByWorkerWorkdirs(t *testing.T) {
 	if code, j := call(t, srv, tokReed, "POST", "/jobs", body); code != 201 || j["target_worker"] != "pc1" {
 		t.Fatalf("with target = %d %v", code, j["target_worker"])
 	}
+}
+
+// GET /workers shows the server's workdirs for each worker next to the
+// allowed_workdirs the worker reported, and what does not line up.
+func TestWorkersShowWorkdirMismatch(t *testing.T) {
+	srv, _ := newAdminServer(t)
+	worker := func() map[string]any {
+		_, body := call(t, srv, tokReed, "GET", "/workers", nil)
+		return body["workers"].([]any)[0].(map[string]any)
+	}
+	w := worker()
+	if fmt.Sprint(w["workdirs"]) != `[C:\ajq\work D:\data]` || w["allowed_workdirs"] != nil {
+		t.Fatalf("before a poll: %v", w)
+	}
+	call(t, srv, tokWorker, "POST", "/jobs/claim", map[string]any{"agents": []string{"codex"},
+		"workdirs": []string{`C:\ajq\work`, `E:\x`, `E:\real\x`}, "allowed_workdirs": []string{`c:\AJQ\work`, `E:\x`}})
+	w = worker()
+	if fmt.Sprint(w["allowed_workdirs"]) != `[c:\AJQ\work E:\x]` {
+		t.Fatalf("allowed_workdirs = %v, want what the worker's config says", w["allowed_workdirs"])
+	}
+	m, _ := w["workdirs_mismatch"].(map[string]any)
+	if fmt.Sprint(m["not_allowed"]) != `[D:\data]` || fmt.Sprint(m["not_routed"]) != `[E:\x]` {
+		t.Fatalf("workdirs_mismatch = %v", w["workdirs_mismatch"])
+	}
+
+	// Workers from before allowed_workdirs was added report their claim roots.
+	call(t, srv, tokWorker, "POST", "/jobs/claim", map[string]any{"agents": []string{"codex"},
+		"workdirs": []string{`C:\ajq\work`, `D:\data`}})
+	if w = worker(); w["workdirs_mismatch"] != nil || fmt.Sprint(w["allowed_workdirs"]) != `[C:\ajq\work D:\data]` {
+		t.Fatalf("matching lists: %v", w)
+	}
+}
+
+// Only a token with the admin scope may change a worker's server-side
+// settings; the change applies to routing at once.
+func TestUpdateWorkerNeedsAdmin(t *testing.T) {
+	srv, path := newAdminServer(t)
+	body := map[string]any{"display_name": "Main", "workdirs": []string{`C:\ajq\work`, `F:\new`}}
+	if code, _ := call(t, srv, tokReed, "PUT", "/workers/win-worker", body); code != 403 {
+		t.Fatalf("PUT without admin = %d, want 403", code)
+	}
+	code, w := call(t, srv, tokAdmin, "PUT", "/workers/win-worker", body)
+	if code != 200 || w["display_name"] != "Main" || fmt.Sprint(w["workdirs"]) != `[C:\ajq\work F:\new]` {
+		t.Fatalf("PUT = %d %v", code, w)
+	}
+	nb := newJobBody("routed")
+	nb["workdir"] = `F:\new\repo`
+	if code, j := call(t, srv, tokAdmin, "POST", "/jobs", nb); code != 201 || j["target_worker"] != "win-worker" {
+		t.Fatalf("job after edit = %d %v", code, j["target_worker"])
+	}
+	if b, _ := os.ReadFile(path); !strings.Contains(string(b), `F:\\new`) {
+		t.Fatalf("tokens file not updated:\n%s", b)
+	}
+	if code, _ := call(t, srv, tokAdmin, "PUT", "/workers/win-worker", map[string]any{"workdirs": []string{"relative"}}); code != 400 {
+		t.Errorf("relative workdir = %d, want 400", code)
+	}
+	if code, _ := call(t, srv, tokAdmin, "PUT", "/workers/reed", body); code != 404 {
+		t.Errorf("PUT on a non-worker = %d, want 404", code)
+	}
+	if code, _ := call(t, srv, tokAdmin, "PUT", "/workers/win-worker", map[string]any{"display_name": "Only"}); code != 200 {
+		t.Errorf("display_name alone = %d", code)
+	}
+	if _, w := call(t, srv, tokAdmin, "GET", "/workers", nil); fmt.Sprint(w["workers"].([]any)[0].(map[string]any)["workdirs"]) != `[C:\ajq\work F:\new]` {
+		t.Errorf("omitted workdirs changed: %v", w)
+	}
+}
+
+const tokAdmin = "test-admin"
+
+// newAdminServer is newTestServer with workdirs for the worker and an admin
+// token, backed by a real tokens file so saving can be checked.
+func newAdminServer(t *testing.T) (*httptest.Server, string) {
+	t.Helper()
+	cfg := fmt.Sprintf(`{"tokens":[
+		{"name":"reed","sha256":"%s","scopes":["jobs:read","jobs:create","jobs:approve","jobs:cancel"]},
+		{"name":"boss","sha256":"%s","scopes":["jobs:read","jobs:create","admin"]},
+		{"name":"win-worker","display_name":"MV","sha256":"%s","scopes":["worker"],"workdirs":["C:\\ajq\\work","D:\\data"]}]}`,
+		auth.HashToken(tokReed), auth.HashToken(tokAdmin), auth.HashToken(tokWorker))
+	path := filepath.Join(t.TempDir(), "tokens.json")
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ts, err := auth.LoadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(filepath.Join(t.TempDir(), "jobs.db"), store.Options{IsWorker: ts.IsWorker, Route: ts.Route})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	srv := httptest.NewServer(New(st, ts, nil))
+	t.Cleanup(srv.Close)
+	return srv, path
 }
