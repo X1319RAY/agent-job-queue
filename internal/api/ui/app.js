@@ -258,7 +258,8 @@ function renderModels(models) {
   for (const tier of ["light", "standard", "deep"]) {
     for (const agent of KNOWN_AGENTS) {
       fields.append(el("label", { class: "field" }, agentName(agent) + " / " + tier,
-        el("input", { name: agent + "/" + tier, value: models[agent]?.[tier] || "",
+        el("input", { name: agent + "/" + tier, list: "models-" + agent,
+          value: models[agent]?.[tier] || "",
           readonly: !editable, maxlength: 256, placeholder: "CLI 既定", spellcheck: "false" })));
     }
   }
@@ -948,6 +949,7 @@ function openNewJob(src, resume) {
 
 function updateTargetHint() {
   const f = $("job-form");
+  f.model.setAttribute("list", "models-" + f.agent.value);
   const r = whoCanRun(f.agent.value, f.target_worker.value, true);
   const h = $("target-hint");
   h.textContent = (r.ok ? "✓ " : "⚠ ") + r.text;

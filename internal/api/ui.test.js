@@ -39,3 +39,33 @@ test("refresh preserves list position and selected job after fetching", async ()
   assert.equal(jobs.scrollTop, 85);
   assert.equal(context.detail, "job1");
 });
+
+test("tier and direct model inputs share agent suggestions and allow custom names", () => {
+  const html = read("index.html").toString();
+  const model = { value: "custom-model", setAttribute(k, v) { this[k] = v; } };
+  const form = { model, agent: {}, target_worker: {} };
+  const document = { addEventListener() {}, getElementById: id => id === "job-form" ? form : { replaceChildren() {} } };
+  const context = vm.createContext({ document });
+  vm.runInContext(read("app.js").toString(), context);
+  const inputs = {};
+  context.can = () => false;
+  context.whoCanRun = () => ({});
+  context.el = (tag, attrs) => {
+    if (tag === "input") inputs[attrs.name] = attrs;
+    return { append() {} };
+  };
+  context.renderModels({ claude: { deep: "custom-model" } });
+  assert.equal(inputs["claude/deep"].value, "custom-model");
+  for (const [agent, names] of Object.entries({
+    claude: ["haiku", "sonnet", "opus", "fable"],
+    codex: ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra"],
+  })) {
+    form.agent.value = agent;
+    context.updateTargetHint();
+    assert.equal(model.value, "custom-model");
+    const list = html.match(new RegExp(`<datalist id="${model.list}">([\\s\\S]*?)</datalist>`));
+    assert.ok(list, agent);
+    assert.deepEqual([...list[1].matchAll(/<option value="([^"]+)"/g)].map(m => m[1]), names);
+    for (const tier of ["light", "standard", "deep"]) assert.equal(inputs[agent + "/" + tier].list, model.list);
+  }
+});
