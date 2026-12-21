@@ -21,7 +21,7 @@
 | --- | --- |
 | Ubuntu サーバー(常時稼働) | `ajq server` と SQLite |
 | Windows 11 PC | `ajq worker`。Codex CLI と Claude Code CLI がログイン済み。Windows ネイティブ(WSL なし) |
-| Muse(クラウド) | 指示と報告。Tailscale の内側には直接届かない |
+| Muse(クラウド) | 指示と報告。Tailscale 経由でサーバーに SSH し、`ajq job` でジョブを登録・確認する([muse-integration.md](muse-integration.md)) |
 
 端末間は Tailscale。成果物はローカルのファイルシステム(場合によっては Google Drive)。
 OSS としては、1台構成や他の OS の組み合わせも取れるようにする。

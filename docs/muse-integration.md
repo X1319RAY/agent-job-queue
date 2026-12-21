@@ -13,15 +13,15 @@ API の詳細は [api.md](api.md)、状態の意味は [state-machine.md](state-
 
 ```text
 [Muse(クラウド)]
-     │ SSH(コマンドを実行するだけ)
+     │ SSH(Tailscale 経由。コマンドを実行するだけ)
      ▼
 [サーバー: ajq server + ajq CLI]  ← Tailscale の内側だけで待ち受け(例: 100.x.y.z:8080)
      ▲ claim / heartbeat / complete
 [ワーカー: 作業用 PC]  ajq worker → claude -p / codex exec
 ```
 
-- Muse は Tailscale の内側に直接入れないので、**サーバーに SSH して `ajq job ...` を実行**します。
-  API をインターネットに公開する必要はありません。
+- Muse は Tailscale のネットワーク(tailnet)に入り、**サーバーに SSH して `ajq job ...` を実行**します。
+  API を直接呼ぶのではなく、サーバー上の `ajq` CLI を使います。API をインターネットに公開する必要はありません。
 - Muse は**ジョブを作って読むだけ**です。承認と取り消しは人間に残します(Muse が試すと 403)。
 - 完了の判定はキューとワーカーが行います。Muse は結果を読んで、次の工程と報告を決めます。
 
@@ -46,7 +46,9 @@ ajq token new --out ~/.config/ajq/muse.token
 
 ## 2. SSH の入口を用意する(人間)
 
-Muse がサーバーにログインして、次のように実行できるようにします。
+Muse の実行環境を tailnet に参加させ、Tailscale 経由でサーバーに SSH できるようにします
+(サーバーの sshd に Tailscale の IP で接続しても、Tailscale SSH を使ってもかまいません)。
+ログインした後に、次のように実行できるようにします。
 
 ```bash
 export AJQ_URL=http://<サーバーの Tailscale IP>:8080
@@ -56,6 +58,8 @@ ajq job list
 
 - Muse 用の SSH 鍵は、Muse 専用にします。必要がなくなったら、その鍵を外すだけで連携を止められます。
 - Muse はこの入口でサーバーのシェルを持ちます。サーバーには、Muse に見られて困るものを置かないでください。
+- Tailscale ACL を使っている場合、Muse の端末に要るのはサーバーへの SSH(22 番)だけです。
+  API のポートやワーカーへの通信は許可しなくてかまいません(ACL の書き方は [operations.md](operations.md))。
 
 ## 3. ワーカーとプロジェクトの権限を用意する(人間)
 
