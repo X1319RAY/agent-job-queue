@@ -314,3 +314,39 @@ func TestClaimHonoursWorkdirs(t *testing.T) {
 		t.Fatalf("claim inside workdirs = %d %v", code, j["workdir"])
 	}
 }
+
+// With workdirs in tokens.json, a job without target_worker is given the one
+// worker that holds its folder; a folder two workers hold needs a target.
+func TestCreateRoutesByWorkerWorkdirs(t *testing.T) {
+	cfg := fmt.Sprintf(`{"tokens":[
+		{"name":"reed","sha256":"%s","scopes":["jobs:read","jobs:create"]},
+		{"name":"pc1","sha256":"%s","scopes":["worker"],"workdirs":["C:\\ajq\\work"]},
+		{"name":"pc2","sha256":"%s","scopes":["worker"],"workdirs":["C:\\ajq\\work","/srv/x"]}]}`,
+		auth.HashToken(tokReed), auth.HashToken("p1"), auth.HashToken("p2"))
+	ts, err := auth.Parse([]byte(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(filepath.Join(t.TempDir(), "jobs.db"), store.Options{IsWorker: ts.IsWorker, Route: ts.Route})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	srv := httptest.NewServer(New(st, ts, nil))
+	t.Cleanup(srv.Close)
+
+	body := newJobBody("one")
+	body["workdir"] = "/srv/x/repo"
+	if code, j := call(t, srv, tokReed, "POST", "/jobs", body); code != 201 || j["target_worker"] != "pc2" {
+		t.Fatalf("POST /jobs = %d target_worker=%v, want pc2", code, j["target_worker"])
+	}
+	body = newJobBody("both")
+	body["workdir"] = `C:\ajq\work`
+	if code, j := call(t, srv, tokReed, "POST", "/jobs", body); code != 400 {
+		t.Fatalf("ambiguous folder = %d %v, want 400", code, j)
+	}
+	body["target_worker"] = "pc1"
+	if code, j := call(t, srv, tokReed, "POST", "/jobs", body); code != 201 || j["target_worker"] != "pc1" {
+		t.Fatalf("with target = %d %v", code, j["target_worker"])
+	}
+}

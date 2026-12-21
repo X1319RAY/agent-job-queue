@@ -109,3 +109,71 @@ func TestWorkers(t *testing.T) {
 		t.Fatalf("multi-line display_name accepted")
 	}
 }
+
+func routeTokens(t *testing.T, workers string) *TokenStore {
+	t.Helper()
+	ts, err := Parse([]byte(`{"tokens":[{"name":"reed","sha256":"` + HashToken("a") + `","scopes":["jobs:read"]},` + workers + `]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ts
+}
+
+func workerJSON(name, hashOf, workdirs string) string {
+	return `{"name":"` + name + `","sha256":"` + HashToken(hashOf) + `","scopes":["worker"],"workdirs":` + workdirs + `}`
+}
+
+// A job without target_worker goes to the one worker whose workdirs hold its
+// workdir; two candidates, or none, is an error rather than a race.
+func TestRoute(t *testing.T) {
+	ts := routeTokens(t, workerJSON("mv", "b", `["C:\\ajq\\work"]`)+","+
+		workerJSON("dw", "c", `["/home/me/work"]`)+","+
+		workerJSON("mv2", "d", `["D:\\other"]`))
+	cases := []struct {
+		target, workdir, want string
+		ok                    bool
+	}{
+		{"", `c:\AJQ\work\repo`, "mv", true},
+		{"", "/home/me/work", "dw", true},
+		{"", "/srv/elsewhere", "", false},
+		{"mv", `C:\ajq\work`, "mv", true},
+		{"dw", `C:\ajq\work`, "", false}, // aimed at a machine that cannot see the folder
+		{"nobody", `C:\ajq\work`, "", false},
+		{"reed", `C:\ajq\work`, "", false},
+	}
+	for _, c := range cases {
+		got, err := ts.Route(c.target, c.workdir)
+		if (err == nil) != c.ok || got != c.want {
+			t.Errorf("Route(%q, %q) = %q, %v; want %q ok=%v", c.target, c.workdir, got, err, c.want, c.ok)
+		}
+	}
+
+	same := routeTokens(t, workerJSON("pc1", "b", `["C:\\ajq\\work"]`)+","+workerJSON("pc2", "c", `["C:\\ajq"]`))
+	if got, err := same.Route("", `C:\ajq\work\x`); err == nil {
+		t.Errorf("two workers with the same folder: routed to %q, want an error", got)
+	}
+	if got, err := same.Route("pc2", `C:\ajq\work\x`); err != nil || got != "pc2" {
+		t.Errorf("explicit target among equals = %q, %v", got, err)
+	}
+}
+
+// Workers without workdirs (older tokens files) leave unmatched jobs open,
+// as before, so existing setups keep working.
+func TestRouteWithoutWorkdirsStaysOpen(t *testing.T) {
+	ts := routeTokens(t, `{"name":"w","sha256":"`+HashToken("b")+`","scopes":["worker"]}`)
+	if got, err := ts.Route("", `C:\anything`); err != nil || got != "" {
+		t.Fatalf("Route = %q, %v; want open", got, err)
+	}
+	if got, err := ts.Route("w", `C:\anything`); err != nil || got != "w" {
+		t.Fatalf("Route(w) = %q, %v", got, err)
+	}
+}
+
+func TestWorkdirsMustBeAbsolute(t *testing.T) {
+	if _, err := Parse([]byte(`{"tokens":[` + workerJSON("w", "b", `["work"]`) + `]}`)); err == nil {
+		t.Fatal("relative workdir accepted")
+	}
+	if _, err := Parse([]byte(`{"tokens":[{"name":"r","sha256":"` + HashToken("b") + `","scopes":["jobs:read"],"workdirs":["/x"]}]}`)); err == nil {
+		t.Fatal("workdirs on a non-worker token accepted")
+	}
+}

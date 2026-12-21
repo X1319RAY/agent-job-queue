@@ -35,7 +35,7 @@ ajq worker ── adapter ── claude / codex(子プロセス)
 | `root_id` | ワークフロー(produce とその review / fix)のまとまり |
 | `review_agent` | レビュー担当の明示指定(省略時は claude⇔codex) |
 | `not_before` | 再試行のバックオフ、一時停止明けまでの待ち |
-| `target_worker` | このジョブを claim できるワーカー(NULL ならどのワーカーでも)。登録時に `target_worker` で指定する。ワークフローの子ジョブには、ルートの `target_worker`、無ければルートを実行したワーカーが入る(作業ディレクトリとセッションファイルがそのマシンにあるため)。以前の `pin_worker` を改名して一本化した(マイグレーション 0003) |
+| `target_worker` | このジョブを claim できるワーカー(NULL ならどのワーカーでも)。登録時に `target_worker` で指定するか、省けばサーバーが `workdir`(tokens.json の `workdirs`)や resume のセッションから1つに決める。ワークフローの子ジョブには、ルートの `target_worker`、無ければルートを実行したワーカーが入る(作業ディレクトリとセッションファイルがそのマシンにあるため)。以前の `pin_worker` を改名して一本化した(マイグレーション 0003) |
 | `title` | 一覧に出る1行の説明(任意)。子ジョブはルートのものを引き継ぐ |
 | `error_message` | エラーの詳細 |
 | `auto_review` | produce の後にレビューを自動で行うか(既定 true) |
@@ -90,7 +90,7 @@ review と fix のジョブは、ルートの `title`(一覧に出る1行の説�
 
 1 回の試行の流れ(`internal/worker/worker.go`):
 
-1. outbox を送り直してから claim する。claim には `allowed_workdirs`(とシンボリックリンクを解決した形)を付け、サーバーはその中に `workdir` があるジョブだけを渡す(パスの文字列で比較)。
+1. outbox を送り直してから claim する。(実行先は、登録時に `target_worker` として決まっている。省かれたときは、サーバーが tokens.json の `workdirs` から1つに決める。)claim には `allowed_workdirs`(とシンボリックリンクを解決した形)を付け、サーバーはその中に `workdir` があるジョブだけを渡す(パスの文字列で比較)。
 2. 作業ディレクトリを確認する: 絶対パスで、存在し、シンボリックリンクを解決した後で `allowed_workdirs` の中にあること。
 3. `workspace_write` のときだけ、成果物ディレクトリ `<artifacts_dir>/<job_id>/attempt-<n>/` を作る。
 4. セッションID: resume ならジョブの値。Claude の new ならワーカーが UUID を決める。Codex の new は出力の `thread.started` から読む。

@@ -16,7 +16,10 @@
       "scopes": [
         "worker"
       ],
-      "display_name": "MV"
+      "display_name": "MV",
+      "workdirs": [
+        "C:\\ajq\\work"
+      ]
     },
     {
       "name": "muse",

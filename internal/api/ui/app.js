@@ -181,7 +181,7 @@ function whoCanRun(agent, target) {
   }
   const able = view.workers.filter((w) => w.online && w.agents.includes(agent));
   if (!able.length) return { ok: false, text: `${agent} を受け付けている、つながっているワーカーがありません。` };
-  return { ok: true, text: `つながっているワーカーのどれかが実行します: ${able.map(label).join("、")}` };
+  return { ok: true, text: `実行先は登録時に作業ディレクトリから決まります(決まらなければ登録でエラーになります)。${agent} を受け付けて接続中: ${able.map(label).join("、")}` };
 }
 
 function renderWorkers() {
@@ -690,7 +690,7 @@ function openNewJob(src, resume) {
   // defaults to the worker that ran the original.
   const target = src ? (src.target_worker || src.lease_owner || "") : "";
   const names = [...new Set([...view.workers.map((w) => w.name), target].filter(Boolean))];
-  f.target_worker.replaceChildren(el("option", { value: "" }, "指定しない(条件に合うどのワーカーでも)"),
+  f.target_worker.replaceChildren(el("option", { value: "" }, "自動(作業ディレクトリから決める)"),
     ...names.map((n) => el("option", { value: n }, workerName(n) === n ? n : `${workerName(n)} (${n})`)));
   f.target_worker.value = target;
   updateTargetHint();

@@ -121,7 +121,7 @@ func cmdServer(args []string, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	st, err := store.Open(*db, store.Options{Lease: *lease, IsWorker: ts.IsWorker})
+	st, err := store.Open(*db, store.Options{Lease: *lease, IsWorker: ts.IsWorker, Route: ts.Route})
 	if err != nil {
 		return err
 	}

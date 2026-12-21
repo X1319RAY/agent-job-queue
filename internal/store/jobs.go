@@ -12,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+
+	"github.com/X1319RAY/agent-job-queue/internal/workpath"
 )
 
 var agentNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
@@ -112,6 +114,21 @@ func (s *Store) CreateJob(ctx context.Context, nj NewJob, actor string, requireA
 	}
 	if nj.TargetWorker != "" && s.opts.IsWorker != nil && !s.opts.IsWorker(nj.TargetWorker) {
 		return Job{}, false, validationErr("target_worker %q is not a registered worker (a token with the worker scope)", nj.TargetWorker)
+	}
+	if nj.TargetWorker == "" && nj.Mode == ModeResume && nj.AgentSessionID != "" {
+		// A session lives on the machine that ran it.
+		w, err := s.sessionWorker(ctx, nj.AgentSessionID)
+		if err != nil {
+			return Job{}, false, err
+		}
+		nj.TargetWorker = w
+	}
+	if s.opts.Route != nil {
+		w, err := s.opts.Route(nj.TargetWorker, nj.Workdir)
+		if err != nil {
+			return Job{}, false, validationErr("%v", err)
+		}
+		nj.TargetWorker = w
 	}
 	state := StateQueued
 	if requireApproval {
@@ -271,6 +288,19 @@ func setState(ctx context.Context, tx *sql.Tx, now int64, j Job, to, event, acto
 	return addEvent(ctx, tx, now, j.ID, event, j.State, to, j.Attempt, actor, detail)
 }
 
+// sessionWorker returns the worker that last ran (or was aimed at) the
+// session, or "" if none is known.
+func (s *Store) sessionWorker(ctx context.Context, session string) (string, error) {
+	var w string
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(lease_owner, target_worker) FROM jobs
+		WHERE agent_session_id = ? AND COALESCE(lease_owner, target_worker) IS NOT NULL
+		ORDER BY created_at DESC, id DESC LIMIT 1`, session).Scan(&w)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return w, err
+}
+
 // Claim hands out at most one queued job to worker, inside one write transaction.
 // It first returns expired leases to the queue, so correctness does not depend on
 // the separate reaper process running.
@@ -340,7 +370,7 @@ func nextClaimable(ctx context.Context, tx *sql.Tx, now int64, worker string, ag
 		if err := rows.Scan(&id, &wd); err != nil {
 			return "", err
 		}
-		if len(roots) == 0 || workdirWithin(wd, roots) {
+		if len(roots) == 0 || workpath.Within(wd, roots) {
 			return id, rows.Err()
 		}
 	}

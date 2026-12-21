@@ -38,6 +38,7 @@ install -D -m 0755 ajq_<版>_linux_amd64 <server.install_path>
    以後、`ajq job` は `AJQ_TOKEN_FILE=~/.config/ajq/<client name>.token` で使う。
 2. worker のトークンは、W4 で worker のマシンの上で作り、sha256 だけをここに持ってくる。
 3. AI が、name・sha256・scopes から tokens.json を作る(worker は `["worker"]`、clients は environment.yaml の scopes)。
+   worker には `workdirs` に worker の `allowed_workdirs` と同じフォルダーを書く(実行先を決めるのに使う。[operations.md](../docs/operations.md))。
    worker の sha256 が後から届いたら、追記してサーバーを再起動する。
 4. `<server.tokens_file>` に置き、本人だけが読めるようにする(`chmod 600`)。
 確認: ファイルに `sha256` 以外の秘密が無いこと。

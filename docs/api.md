@@ -63,8 +63,13 @@
 }
 ```
 - `title` は前後の空白を除いて保存する。レビューと修正の子ジョブは、ルートの `title` を引き継ぐ。無ければ画面がプロンプトの先頭から見出しを作る。
-- `target_worker` を省くと、`agent` を持つどのワーカーでも claim できる(今までどおり)。指定すると、その名前のワーカーだけが claim する。
+- `target_worker` を指定すると、その名前のワーカーだけが claim する。
   worker スコープを持つトークンの名前でなければ 400(`validation`)。タイプミスでジョブが永久に待つのを防ぐため。
+  そのワーカーの tokens.json に `workdirs` があり、`workdir` がその中に無ければ 400。
+- `target_worker` を省くと、サーバーが入れる。`mode=resume` なら、同じ `agent_session_id` を前に実行したワーカー。
+  それ以外は、tokens.json の `workdirs` に `workdir` を含むただ1つのワーカー。2つ以上なら 400、どれにも無ければ 400。
+  ただし、`workdirs` を書いていないワーカーがあれば、どれにも当てはまらないジョブは実行先なしで受け付ける(今までどおり、`agent` を持つどのワーカーでも claim できる)。
+  返す Job の `target_worker` に、決まった実行先が入る。
   指定したワーカーがその `agent` を持っていない(設定の `agents` に無い)と、ジョブは進まない。
 - `kind` は `produce` だけ受け付ける(`review` と `fix` はワークフローが作る)。
 - `expected_artifacts` は成果物ディレクトリからの相対パス(`/` 区切り、`..` 不可)。

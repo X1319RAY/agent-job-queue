@@ -1,18 +1,20 @@
-package store
+// Package workpath compares absolute paths as text, for the server, which
+// cannot see the workers' disks. Paths may be Windows or POSIX style.
+package workpath
 
 import (
 	"path"
 	"strings"
 )
 
-// workdirWithin reports whether workdir lies inside one of roots, comparing
+// Within reports whether workdir lies inside one of roots, comparing
 // path text only. The server cannot see the worker's disk, so it does not
 // resolve symlinks; the worker checks again before running.
 //
 // Windows paths (a drive letter or a leading backslash) are compared without
 // regard to case or separator; POSIX paths are compared exactly. A path of one
 // style never lies inside a root of the other.
-func workdirWithin(workdir string, roots []string) bool {
+func Within(workdir string, roots []string) bool {
 	wd, ok := normPath(workdir)
 	if !ok {
 		return false
@@ -51,3 +53,10 @@ func normPath(p string) (normalPath, bool) {
 }
 
 func isLetter(b byte) bool { return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+
+// IsAbs reports whether p is an absolute Windows path (C:\..., \\server\share)
+// or an absolute POSIX path (/...).
+func IsAbs(p string) bool {
+	_, ok := normPath(p)
+	return ok
+}

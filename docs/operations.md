@@ -33,8 +33,18 @@ ajq.exe token new --out C:\ajq\win-worker.token       # ワーカー用(その�
 ブラウザ画面は、担当を「Claude@MV」のように出します。トークン名(ワーカー名)は変えずに済みます。
 トークン名は、ジョブの `target_worker` や `lease_owner` に入る名前です。
 
+ワーカーのトークンには、`workdirs` にそのワーカーの `allowed_workdirs` と同じフォルダーも書きます。
+`target_worker` の無いジョブは、登録時に、`workdir` を `workdirs` に持つただ1つのワーカーに割り当てられます。
+こうして、同じ OS で同じフォルダー構成のマシンが2台あっても、どちらが実行するかが登録の時点で決まります。
+
+- 2つ以上のワーカーに当てはまる `workdir` は、登録が 400 になります。`target_worker` で指定してください。
+- どのワーカーにも当てはまらない `workdir` も 400 です。ただし、`workdirs` を書いていないワーカーが1つでもあれば、今までどおり実行先を決めずに受け付けます(移行用)。
+- `target_worker` を指定したときも、そのワーカーに `workdirs` があれば、`workdir` がその中にあるかを確かめます。
+- 再開(resume)のジョブは、`target_worker` が無ければ、そのセッションを前に実行したワーカーに割り当てます。セッションはそのマシンにしか無いためです。
+- 比較はパスの文字列で行います。Windows のパスは大文字小文字と `\`/`/` を区別しません。
+
 ```json
-{"name": "win-worker", "display_name": "MV", "sha256": "...", "scopes": ["worker"]}
+{"name": "win-worker", "display_name": "MV", "workdirs": ["C:\\ajq\\work"], "sha256": "...", "scopes": ["worker"]}
 ```
 
 ## サーバー(Ubuntu)
@@ -153,12 +163,9 @@ $lnk.Save()
 サーバーと同じマシンでもワーカーを動かせます。`examples/worker.dw.example.json` が元です。
 
 - `agents` に `claude` を加えると、claude のジョブも受けます。
-- ワーカーは claim のときに `allowed_workdirs` をサーバーに送り、サーバーはその中に `workdir` があるジョブだけを渡します。
-  なので、`C:\ajq\work` のジョブは MV に、`/home/x1319/...` のジョブは DW に、`target_worker` が無くても振り分けられます。
-  両方の `allowed_workdirs` に入るジョブ(ふつうは無い)は、先に claim した方が実行します。
-- この振り分けには、サーバーと両方のワーカーが 2026-12-21 以降の版である必要があります。
-  古いワーカーは `allowed_workdirs` を送らないので、どのジョブでも claim し、合わないものは `forbidden_workdir` で失敗します。
-  サーバー → Windows のワーカー → DW のワーカーの順に更新します(古いサーバーは新しいワーカーの claim を 400 で拒みます)。
+- 実行先は、登録時に tokens.json の `workdirs` から決まります([トークン](#トークン)の節)。DW のトークンには `"workdirs": ["/home/x1319/ajq-trial/work"]` のように書きます。
+- 加えて、ワーカーは claim のときに `allowed_workdirs` をサーバーに送り、サーバーはその中に `workdir` があるジョブだけを渡します。実行先の決まっていない古いジョブが、フォルダーの無いマシンで失敗するのを防ぎます。
+  古いワーカーは `allowed_workdirs` を送らないので、この絞り込みが効きません。サーバー → Windows のワーカー → DW のワーカーの順に更新します(古いサーバーは新しいワーカーの claim を 400 で拒みます)。
 - `allowed_workdirs` には、そのマシンの作業ディレクトリだけを書きます。
 - `claude.command` と `codex.command` は絶対パスで書きます(`which claude`)。systemd や cron から起動すると、`PATH` に `~/.local/bin` が入らないことがあるためです。
 - 起動: `ajq worker --config ~/ajq-trial/worker-dw.json`。トークンの `display_name` を `DW` にしておくと、画面で「Claude@DW」と出ます。
@@ -166,7 +173,8 @@ $lnk.Save()
 ## 実行環境(ワーカー)を指定する
 
 - ジョブの `target_worker` に、ワーカーのトークン名を書きます(CLI では `--target-worker`、画面では新規ジョブの「実行環境」)。指定したワーカーだけが claim します。
-- 省くと、今までどおり、その `agent` を持つどのワーカーでも実行できます。画面では「Claude@—」と出ます。
+- 省くと、登録時に `workdir` から実行先が決まります(tokens.json の `workdirs`)。決まらないときは 400 です。
+  どのワーカーにも `workdirs` が無い設定では、今までどおり、その `agent` を持つどのワーカーでも実行でき、画面では「Claude@—」と出ます。
 - 存在しないワーカー名は、登録時に 400 になります。
 - 画面上部のバーに、ワーカーごとの接続状態と受け付けている担当が出ます(例: 「● MV claude・codex」「○ DW 未接続」)。接続中とは、2 分以内に問い合わせかハートビートがあったことです。
 - 新規ジョブの画面と、承認待ち・実行待ちのジョブの詳細には、今つながっているワーカーで実行できるかどうかが出ます。指定先が未接続のときや、指定先がその担当を受け付けていないときは、⚠ で知らせます。登録や承認は止めません。

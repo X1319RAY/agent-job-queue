@@ -14,6 +14,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/X1319RAY/agent-job-queue/internal/workpath"
 )
 
 const (
@@ -42,6 +44,7 @@ func (p Principal) Has(scope string) bool { return p.Scopes[scope] }
 type entry struct {
 	principal   Principal
 	displayName string
+	workdirs    []string // folders this worker may run in; empty means not declared
 	hash        []byte
 }
 
@@ -58,6 +61,7 @@ type fileFormat struct {
 	Tokens []struct {
 		Name        string   `json:"name"`
 		DisplayName string   `json:"display_name"`
+		Workdirs    []string `json:"workdirs"`
 		SHA256      string   `json:"sha256"`
 		Scopes      []string `json:"scopes"`
 	} `json:"tokens"`
@@ -106,7 +110,16 @@ func Parse(b []byte) (*TokenStore, error) {
 		if len([]rune(t.DisplayName)) > 32 || strings.ContainsAny(t.DisplayName, "\r\n") {
 			return nil, fmt.Errorf("tokens file: %s: display_name must be one line of at most 32 characters", t.Name)
 		}
-		ts.entries = append(ts.entries, entry{principal: p, displayName: strings.TrimSpace(t.DisplayName), hash: h})
+		if len(t.Workdirs) > 0 && !p.Has(ScopeWorker) {
+			return nil, fmt.Errorf("tokens file: %s: workdirs is only for tokens with the worker scope", t.Name)
+		}
+		for _, wd := range t.Workdirs {
+			if !workpath.IsAbs(wd) {
+				return nil, fmt.Errorf("tokens file: %s: workdirs entries must be absolute paths: %q", t.Name, wd)
+			}
+		}
+		ts.entries = append(ts.entries, entry{principal: p, displayName: strings.TrimSpace(t.DisplayName),
+			workdirs: t.Workdirs, hash: h})
 	}
 	return ts, nil
 }
@@ -189,4 +202,48 @@ func (ts *TokenStore) IsWorker(name string) bool {
 		}
 	}
 	return false
+}
+
+// Route decides which worker runs a job in workdir. A named target must be a
+// worker and, if it declares workdirs, must hold workdir. Without a target,
+// the one worker whose workdirs hold workdir is chosen; several candidates
+// are an error, so two machines with the same folders never race for a job.
+// If no worker holds workdir but some declare no workdirs (older tokens
+// files), the job is left open ("") as before.
+func (ts *TokenStore) Route(target, workdir string) (string, error) {
+	if target != "" {
+		for _, e := range ts.entries {
+			if e.principal.Name != target || !e.principal.Has(ScopeWorker) {
+				continue
+			}
+			if len(e.workdirs) > 0 && !workpath.Within(workdir, e.workdirs) {
+				return "", fmt.Errorf("target_worker %q does not have workdir %q in its workdirs", target, workdir)
+			}
+			return target, nil
+		}
+		return "", fmt.Errorf("target_worker %q is not a registered worker (a token with the worker scope)", target)
+	}
+	var hits []string
+	undeclared := false
+	for _, e := range ts.entries {
+		if !e.principal.Has(ScopeWorker) {
+			continue
+		}
+		if len(e.workdirs) == 0 {
+			undeclared = true
+		} else if workpath.Within(workdir, e.workdirs) {
+			hits = append(hits, e.principal.Name)
+		}
+	}
+	sort.Strings(hits)
+	switch {
+	case len(hits) == 1:
+		return hits[0], nil
+	case len(hits) > 1:
+		return "", fmt.Errorf("workdir %q is in the workdirs of several workers (%s); set target_worker", workdir, strings.Join(hits, ", "))
+	case undeclared:
+		return "", nil
+	default:
+		return "", fmt.Errorf("no worker has workdir %q in its workdirs", workdir)
+	}
 }
