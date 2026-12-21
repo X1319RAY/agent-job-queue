@@ -33,6 +33,8 @@
 
 ## 構成
 
+![2つの構成: 1台に ajq server と worker を置く単一マシン構成と、常時稼働のサーバーと作業用 PC に分ける構成。どちらも依頼元(Muse など)は VPN と SSH で ajq job を使い、ワーカーがサーバーからジョブを取りに行って Claude Code / Codex の CLI を起動する](docs/images/topologies.png)
+
 ```text
 [サーバー: Ubuntu など]  ajq server(HTTP + SQLite WAL、Tailscale の内側だけ)
         ▲  claim / heartbeat / complete / fail(ワーカーから取りに行く)
