@@ -163,6 +163,13 @@ $lnk.Save()
   powershell -ExecutionPolicy Bypass -File C:\ajq\update-worker.ps1
   ```
 
+  Git Bash からは、`update-worker.sh` も同じフォルダーに置いて実行します(中で `update-worker.ps1` を呼ぶので、手順は同じです)。
+
+  ```bash
+  sh /c/ajq/update-worker.sh                                  # C:\ajq\ajq-new.exe を使う
+  sh /c/ajq/update-worker.sh --new-exe ~/Downloads/ajq.exe    # --dir、--wait 秒、--force も使える
+  ```
+
   1. 新しいバイナリが動くか(`version`)を確かめます。
   2. ワーカーがジョブを実行中(claude などの子プロセスがある)なら、終わるまで待ちます(最大 `-WaitSeconds`、既定 1800 秒。過ぎたら何も変えずに止まります。`-Force` で中断して進めます)。
   3. ワーカーを止め、`ajq.exe` を `ajq.exe.old` に残して置き換え、上のショートカットと同じ方法で起動します。
