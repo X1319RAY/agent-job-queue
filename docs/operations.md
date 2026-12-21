@@ -167,6 +167,7 @@ $lnk.Save()
 - 加えて、ワーカーは claim のときに `allowed_workdirs` をサーバーに送り、サーバーはその中に `workdir` があるジョブだけを渡します。実行先の決まっていない古いジョブが、フォルダーの無いマシンで失敗するのを防ぎます。
   古いワーカーは `allowed_workdirs` を送らないので、この絞り込みが効きません。サーバー → Windows のワーカー → DW のワーカーの順に更新します(古いサーバーは新しいワーカーの claim を 400 で拒みます)。
 - `allowed_workdirs` には、そのマシンの作業ディレクトリだけを書きます。
+- `server_url` は、サーバーの `--listen` のアドレスにします。Tailscale のアドレスだけで待ち受けているときは、同じマシンでも `127.0.0.1` ではつながりません。
 - `claude.command` と `codex.command` は絶対パスで書きます(`which claude`)。systemd や cron から起動すると、`PATH` に `~/.local/bin` が入らないことがあるためです。
 - 起動: `ajq worker --config ~/ajq-trial/worker-dw.json`。トークンの `display_name` を `DW` にしておくと、画面で「Claude@DW」と出ます。
 
