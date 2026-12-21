@@ -40,6 +40,23 @@
 1つのバイナリ `ajq` が、サーバー・ワーカー・回収処理・管理コマンドを兼ねます。
 1台に server と worker を両方置く構成も、別々のマシンに分ける構成も取れます。
 
+## 前提
+
+使う前に、次の条件を満たしているか確認してください。
+
+- **閉じたネットワークの内側で使う**: API は TLS なしの HTTP で、守りは Bearer トークンだけです。
+  - マシンを分ける構成では、サーバーとワーカー(と依頼する端末)を同じ [Tailscale](https://tailscale.com/) のネットワーク(tailnet)に入れ、サーバーは Tailscale の IP だけで待ち受けます。
+  - 1台の構成なら Tailscale は要りません(既定の待ち受けは `127.0.0.1:8080`)。
+  - API をインターネットに公開しないでください(Tailscale Funnel やポート開放も含めて)。
+- **AI の CLI がインストール済みで、本人のアカウントでログインしている**: ワーカーのマシンに [Claude Code](https://docs.claude.com/en/docs/claude-code) の CLI と [Codex](https://github.com/openai/codex) の CLI(どちらか一方でも可)。
+  - 別途の API キーは使いません。各 CLI のサブスクリプションの利用枠を消費します。
+  - 自動レビューは別ベンダーの CLI が行うので、両方あるとレビューループまで使えます。
+- **確かめた OS**: サーバーは Linux(Ubuntu 24.04)、ワーカーは Windows 11 と Linux。macOS 向けのバイナリも配布していますが、動作は確かめていません。
+- **個人用の道具**: ワーカーは普段使いのユーザーのまま動き、エージェントはそのユーザーが触れるものに触れます。
+  範囲を絞るのは、ワーカーの `allowed_workdirs`、ジョブの `permission`、各 CLI の権限設定です([ADR-0005](docs/adr/0005-worker-runs-as-everyday-user.md))。
+  複数の人で共有する使い方は想定していません。
+- **ソースからビルドする場合だけ**: Go 1.26 以上。
+
 ## セットアップ(AI に任せる場合)
 
 1. `setup/environment.template.yaml` を `setup/environment.yaml` にコピーする(git の管理対象外)。
