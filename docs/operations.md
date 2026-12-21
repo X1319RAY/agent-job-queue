@@ -104,7 +104,7 @@ sudo loginctl enable-linger "$USER"   # ログアウト中や再起動後も動�
 
 ```bash
 git tag v0.1.0 && git push origin v0.1.0
-scripts/build-release.sh v0.1.0                 # dist/release/v0.1.0/ に作る(SHA256SUMS 付き)
+scripts/build-release.sh v0.1.0                 # dist/release/v0.1.0/ に作る(SHA256SUMS 付き。版を省くと git describe の値)
 gh release create v0.1.0 dist/release/v0.1.0/* --title v0.1.0 --notes "..."
 ```
 
@@ -170,7 +170,15 @@ $lnk.Save()
   AJQ_DIR=/c/<インストール先> sh update-worker.sh --new-exe ~/Downloads/ajq.exe
   ```
 
-  新しい版は、既定では `<インストール先>\ajq-new.exe` に置いておきます(`-NewExe` / `--new-exe` で別の場所も指定できます)。
+  新しい版の渡し方は次のどれかです。
+  - **このマシンのチェックアウトからビルドして、そのまま更新する**(Go が要ります): `-Build` / `--build`。
+
+    ```bash
+    git pull && AJQ_DIR=/c/<インストール先> ./scripts/update-worker.sh --build
+    ```
+
+  - `scripts/build-release.sh <版>` の出力を使う: `-Release <版>` / `--release <版>`(`dist/release/<版>/` の Windows 用を使います)。
+  - ファイルを指定する: `-NewExe` / `--new-exe`。何も指定しなければ `<インストール先>\ajq-new.exe` を使います。
   設定ファイルとログの場所が既定(`<インストール先>\worker.json`、`<インストール先>\data`)と違うときは、`-Config` / `-LogDir`(`AJQ_WORKER_CONFIG` / `AJQ_WORKER_LOG_DIR`)で渡します。
 
   1. 新しいバイナリが動くか(`version`)を確かめます。

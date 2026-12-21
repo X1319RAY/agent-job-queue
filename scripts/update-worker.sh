@@ -10,12 +10,15 @@
 # repository). Git Bash paths such as /c/... are converted.
 #   sh update-worker.sh --dir /c/path/to/ajq
 #   AJQ_DIR=/c/path/to/ajq sh update-worker.sh --new-exe ~/Downloads/ajq.exe
+#   AJQ_DIR=/c/path/to/ajq ./scripts/update-worker.sh --build    # build and update in one go
 #
 # Options (environment variable in brackets):
 #   --dir DIR        folder holding ajq.exe [AJQ_DIR] (required)
 #   --config FILE    worker config [AJQ_WORKER_CONFIG] (default DIR/worker.json)
 #   --log-dir DIR    where worker-<time>.log goes [AJQ_WORKER_LOG_DIR] (default DIR/data)
 #   --new-exe FILE   the new binary (default DIR/ajq-new.exe)
+#   --build          build the new binary first from this checkout (needs Go)
+#   --release V      use dist/release/V/ajq_V_windows_amd64.exe (scripts/build-release.sh V)
 #   --wait SECONDS   how long to wait for a running job (default 1800)
 #   --force          stop the worker even if a job is still running after the wait
 set -eu
@@ -33,6 +36,8 @@ dir=${AJQ_DIR:-}
 config=${AJQ_WORKER_CONFIG:-}
 logdir=${AJQ_WORKER_LOG_DIR:-}
 newexe=""
+build=""
+release=""
 wait=""
 force=""
 while [ $# -gt 0 ]; do
@@ -41,9 +46,11 @@ while [ $# -gt 0 ]; do
 	--config) config=${2:?--config needs a value}; shift 2 ;;
 	--log-dir) logdir=${2:?--log-dir needs a value}; shift 2 ;;
 	--new-exe) newexe=${2:?--new-exe needs a value}; shift 2 ;;
+	--build) build=1; shift ;;
+	--release) release=${2:?--release needs a version}; shift 2 ;;
 	--wait) wait=${2:?--wait needs a value}; shift 2 ;;
 	--force) force=1; shift ;;
-	-h | --help) sed -n '2,20p' "$0"; exit 0 ;;
+	-h | --help) sed -n '2,23p' "$0"; exit 0 ;;
 	*) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
 	esac
 done
@@ -54,6 +61,8 @@ set -- -NoProfile -ExecutionPolicy Bypass -File "$(winpath "$ps1")" -Dir "$(winp
 [ -n "$config" ] && set -- "$@" -Config "$(winpath "$config")"
 [ -n "$logdir" ] && set -- "$@" -LogDir "$(winpath "$logdir")"
 [ -n "$newexe" ] && set -- "$@" -NewExe "$(winpath "$newexe")"
+[ -n "$build" ] && set -- "$@" -Build
+[ -n "$release" ] && set -- "$@" -Release "$release"
 [ -n "$wait" ] && set -- "$@" -WaitSeconds "$wait"
 [ -n "$force" ] && set -- "$@" -Force
 # The .ps1 reads AJQ_* itself too; clear them so the converted paths win.

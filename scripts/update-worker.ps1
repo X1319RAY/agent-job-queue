@@ -7,12 +7,17 @@
 # <Dir>\ajq-new.exe first, or name it with -NewExe.
 #   powershell -ExecutionPolicy Bypass -File update-worker.ps1 -Dir C:\path\to\ajq
 #   $env:AJQ_DIR = 'C:\path\to\ajq'; powershell -ExecutionPolicy Bypass -File update-worker.ps1 -NewExe D:\dl\ajq.exe
+#   powershell -ExecutionPolicy Bypass -File scripts\update-worker.ps1 -Dir C:\path\to\ajq -Build
 #
 # Parameters (environment variable in brackets):
 #   -Dir      folder holding ajq.exe [AJQ_DIR] (required)
 #   -Config   worker config [AJQ_WORKER_CONFIG] (default <Dir>\worker.json)
 #   -LogDir   where worker-<time>.log goes [AJQ_WORKER_LOG_DIR] (default <Dir>\data)
 #   -NewExe   the new binary (default <Dir>\ajq-new.exe)
+#   -Build    build the new binary first from the checkout this script is in
+#             (needs Go; written to <Dir>\ajq-new.exe)
+#   -Release V  use dist\release\V\ajq_V_windows_amd64.exe from that checkout
+#             (made by scripts/build-release.sh V)
 #   -WaitSeconds  how long to wait for a running job (default 1800)
 #   -Force    stop the worker even if a job is still running after the wait
 #
@@ -25,18 +30,41 @@ param(
 	[string]$Config = $env:AJQ_WORKER_CONFIG,
 	[string]$LogDir = $env:AJQ_WORKER_LOG_DIR,
 	[string]$NewExe = '',
+	[switch]$Build,
+	[string]$Release = '',
 	[int]$WaitSeconds = 1800,
 	[switch]$Force
 )
 $ErrorActionPreference = 'Stop'
 if (-not $Dir) { throw 'give the install folder with -Dir or AJQ_DIR' }
+$repo = Split-Path -Parent $PSScriptRoot
+if (($Build -and $Release) -or (($Build -or $Release) -and $NewExe)) { throw 'use only one of -NewExe, -Build and -Release' }
+if ($Release) {
+	$NewExe = Join-Path $repo "dist\release\$Release\ajq_${Release}_windows_amd64.exe"
+	if (-not (Test-Path $NewExe)) { throw "not built yet: $NewExe (run: scripts/build-release.sh $Release)" }
+}
 if (-not $NewExe) { $NewExe = Join-Path $Dir 'ajq-new.exe' }
+if ($Build) {
+	if (-not (Test-Path (Join-Path $repo 'go.mod'))) { throw "-Build needs the script to be in the repository's scripts folder (no go.mod in $repo)" }
+	# Native tools may write to stderr; do not let that stop the script.
+	$ErrorActionPreference = 'Continue'
+	$version = (& git -C $repo describe --tags --always --dirty 2>$null)
+	if ($LASTEXITCODE -ne 0 -or -not $version) { $version = 'dev' }
+	Write-Host "building $version -> $NewExe"
+	$env:CGO_ENABLED = '0'; $env:GOOS = 'windows'; $env:GOARCH = 'amd64'
+	Push-Location $repo
+	& go build -trimpath -ldflags "-s -w -X main.version=$version" -o $NewExe ./cmd/ajq
+	$built = $LASTEXITCODE
+	Pop-Location
+	$ErrorActionPreference = 'Stop'
+	if ($built -ne 0) { throw 'go build failed; nothing changed' }
+}
 if (-not $Config) { $Config = Join-Path $Dir 'worker.json' }
 if (-not $LogDir) { $LogDir = Join-Path $Dir 'data' }
 $exe = [IO.Path]::GetFullPath((Join-Path $Dir 'ajq.exe'))
 if (-not (Test-Path $Config)) { throw "worker config not found: $Config" }
 
-if (-not (Test-Path $NewExe)) { throw "new binary not found: $NewExe" }
+if (-not (Test-Path $NewExe)) { throw "new binary not found: $NewExe (copy it there, or use -Build, -Release or -NewExe)" }
 $newVersion = & $NewExe version
 if ($LASTEXITCODE -ne 0) { throw "$NewExe does not run" }
 Write-Host "new binary: $newVersion"
