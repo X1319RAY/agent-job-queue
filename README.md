@@ -31,6 +31,30 @@
   changes_requested なら作成者のセッションを再開する fix → … → 上限・blocked・同じ指摘の繰り返しで escalated。
 - **CLI は本人のログインのまま呼び出す**: 別途の LLM API 契約や SDK は使いません。
 
+## 画面(ブラウザ UI)
+
+サーバーのブラウザ UI から、ジョブの一覧・詳細の確認、承認、取り消し、新規登録、モデル対応表の編集ができます。スマートフォンでも使えます。
+
+![ジョブ一覧(デスクトップ)](docs/images/promo/01-list-desktop.png)
+
+*ジョブの一覧。依頼元と担当(Agent@Machine)、状態を一目で確認できます。*
+
+![ジョブの詳細パネル](docs/images/promo/02-detail-desktop.png)
+
+*詳細パネル。回答、成果物、プロンプトを確認し、「続きを依頼」や「複製して新規」に進めます。*
+
+![新規ジョブの登録フォーム](docs/images/promo/03-new-job.png)
+
+*新規ジョブ。担当、実行環境(ワーカー)、tier、権限を選んで登録します。*
+
+![モデル対応表](docs/images/promo/06-models.png)
+
+*ワーカーの接続状況と、モデル対応表。tier(light / standard / deep)をエージェントごとの実モデルに対応づけます。*
+
+<img src="docs/images/promo/05-list-mobile.png" alt="ジョブ一覧(モバイル)" width="280">
+
+*モバイルでの一覧。*
+
 ## 構成
 
 ![2つの構成: 1台に ajq server と worker を置く単一マシン構成と、常時稼働のサーバーと作業用 PC に分ける構成。どちらも依頼元(Muse など)は VPN と SSH で ajq job を使い、ワーカーがサーバーからジョブを取りに行って Claude Code / Codex の CLI を起動する](docs/images/topologies.png)
