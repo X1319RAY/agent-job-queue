@@ -295,3 +295,22 @@ func TestWorkersShowPresence(t *testing.T) {
 		t.Fatalf("after a poll: %v", w)
 	}
 }
+
+// A worker may send the workdir roots it can use; the server then skips jobs
+// outside them instead of handing them out to fail.
+func TestClaimHonoursWorkdirs(t *testing.T) {
+	srv := newTestServer(t)
+	if code, _ := call(t, srv, tokReed, "POST", "/jobs", newJobBody("w")); code != 201 {
+		t.Fatalf("create = %d", code)
+	}
+	code, _ := call(t, srv, tokWorker, "POST", "/jobs/claim",
+		map[string]any{"agents": []string{"claude"}, "workdirs": []string{`C:\ajq\work`}})
+	if code != 204 {
+		t.Fatalf("claim outside workdirs = %d, want 204", code)
+	}
+	code, j := call(t, srv, tokWorker, "POST", "/jobs/claim",
+		map[string]any{"agents": []string{"claude"}, "workdirs": []string{"/work"}})
+	if code != 200 || j["workdir"] != "/work/x" {
+		t.Fatalf("claim inside workdirs = %d %v", code, j["workdir"])
+	}
+}

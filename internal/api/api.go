@@ -134,6 +134,9 @@ func (s *server) getEvents(w http.ResponseWriter, r *http.Request, _ auth.Princi
 
 type claimRequest struct {
 	Agents []string `json:"agents"`
+	// Workdirs, when given, limits the claim to jobs whose workdir lies inside
+	// one of these roots (the worker's allowed_workdirs).
+	Workdirs []string `json:"workdirs,omitempty"`
 }
 
 func (s *server) claim(w http.ResponseWriter, r *http.Request, p auth.Principal) {
@@ -144,7 +147,7 @@ func (s *server) claim(w http.ResponseWriter, r *http.Request, p auth.Principal)
 	s.seen.polled(p.Name, req.Agents)
 	// The lease owner is the authenticated principal, so one worker cannot
 	// report on another worker's lease.
-	j, err := s.st.Claim(r.Context(), p.Name, req.Agents)
+	j, err := s.st.ClaimIn(r.Context(), p.Name, req.Agents, req.Workdirs)
 	if err != nil {
 		s.storeErr(w, err)
 		return

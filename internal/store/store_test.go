@@ -515,3 +515,68 @@ func TestCreateRejectsUnknownTargetWorker(t *testing.T) {
 		t.Fatalf("known target_worker: %v", err)
 	}
 }
+
+// A worker that says where it may run only gets jobs whose workdir is inside
+// one of those roots, so a Linux worker never takes a Windows job.
+func TestClaimInSkipsJobsOutsideWorkdirs(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	win := produceJob("win")
+	win.Workdir = `C:\ajq\work`
+	w := mustCreate(t, s, win)
+	lin := produceJob("lin")
+	lin.Workdir = "/home/me/ajq/work/repo"
+	l := mustCreate(t, s, lin)
+
+	got, err := s.ClaimIn(ctx, "dw-worker", []string{"claude"}, []string{"/home/me/ajq/work"})
+	if err != nil || got == nil || got.ID != l.ID {
+		t.Fatalf("dw claimed %v (err %v), want %s", got, err, l.ID)
+	}
+	if got, _ := s.ClaimIn(ctx, "dw-worker", []string{"claude"}, []string{"/home/me/ajq/work"}); got != nil {
+		t.Fatalf("dw claimed Windows job %s", got.ID)
+	}
+	got, err = s.ClaimIn(ctx, "mv-worker", []string{"claude"}, []string{`c:/AJQ/Work`})
+	if err != nil || got == nil || got.ID != w.ID {
+		t.Fatalf("mv claimed %v (err %v), want %s", got, err, w.ID)
+	}
+}
+
+// Workers that send no roots (older builds) still claim anything, as before.
+func TestClaimInWithoutWorkdirsIsOpen(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	nj := produceJob("any")
+	nj.Workdir = `C:\ajq\work`
+	j := mustCreate(t, s, nj)
+	got, err := s.ClaimIn(context.Background(), "old-worker", []string{"claude"}, nil)
+	if err != nil || got == nil || got.ID != j.ID {
+		t.Fatalf("claimed %v (err %v), want %s", got, err, j.ID)
+	}
+}
+
+func TestWorkdirWithin(t *testing.T) {
+	cases := []struct {
+		wd    string
+		roots []string
+		want  bool
+	}{
+		{"/home/me/work", []string{"/home/me/work"}, true},
+		{"/home/me/work/a/b", []string{"/home/me/work/"}, true},
+		{"/home/me/workshop", []string{"/home/me/work"}, false},
+		{"/home/me/work/../etc", []string{"/home/me/work"}, false},
+		{"/Home/me/work", []string{"/home/me/work"}, false},
+		{`C:\ajq\work\repo`, []string{`C:\ajq\work`}, true},
+		{`c:\AJQ\WORK`, []string{`C:/ajq/work`}, true},
+		{`C:\ajq\workshop`, []string{`C:\ajq\work`}, false},
+		{`D:\ajq\work`, []string{`C:\ajq\work`}, false},
+		{`C:\ajq\work`, []string{"/home/me/work"}, false},
+		{"/home/me/work", []string{`C:\ajq\work`}, false},
+		{`\\nas\share\x`, []string{`\\NAS\share`}, true},
+		{"relative/path", []string{"/"}, false},
+		{"/anything", []string{"/"}, true},
+	}
+	for _, c := range cases {
+		if got := workdirWithin(c.wd, c.roots); got != c.want {
+			t.Errorf("workdirWithin(%q, %q) = %v, want %v", c.wd, c.roots, got, c.want)
+		}
+	}
+}

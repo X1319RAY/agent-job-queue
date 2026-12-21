@@ -121,7 +121,7 @@ func (w *Worker) Run(ctx context.Context) error {
 // RunOnce flushes the outbox, then claims and runs at most one job.
 func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	w.FlushOutbox(ctx)
-	j, err := w.cfg.Client.Claim(ctx, w.agents)
+	j, err := w.cfg.Client.Claim(ctx, w.agents, claimRoots(w.cfg.AllowedWorkdirs))
 	if err != nil || j == nil {
 		return false, err
 	}
@@ -340,6 +340,20 @@ func buildPrompt(j store.Job, artDir string) string {
 		}
 	}
 	return b.String()
+}
+
+// claimRoots is what the worker tells the server it may run in: each allowed
+// root as written and, when different, with symlinks resolved, because a job
+// may name either form. checkWorkdir still decides before anything runs.
+func claimRoots(roots []string) []string {
+	out := make([]string, 0, 2*len(roots))
+	for _, r := range roots {
+		out = append(out, r)
+		if real, err := filepath.EvalSymlinks(r); err == nil && real != r {
+			out = append(out, real)
+		}
+	}
+	return out
 }
 
 // checkWorkdir requires workdir to exist and to be inside one of roots, after

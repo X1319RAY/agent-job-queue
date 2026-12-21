@@ -152,8 +152,13 @@ $lnk.Save()
 
 サーバーと同じマシンでもワーカーを動かせます。`examples/worker.dw.example.json` が元です。
 
-- `agents` に `claude` を加えると、claude のジョブも受けます。MV(Windows)と両方が claude を持つと、`target_worker` の無い claude のジョブは、先に claim した方が実行します。
-  作業ディレクトリが片方にしか無いジョブは、`target_worker` で実行先を指定します。指定しないと、もう一方が claim して `forbidden_workdir` で失敗します。
+- `agents` に `claude` を加えると、claude のジョブも受けます。
+- ワーカーは claim のときに `allowed_workdirs` をサーバーに送り、サーバーはその中に `workdir` があるジョブだけを渡します。
+  なので、`C:\ajq\work` のジョブは MV に、`/home/x1319/...` のジョブは DW に、`target_worker` が無くても振り分けられます。
+  両方の `allowed_workdirs` に入るジョブ(ふつうは無い)は、先に claim した方が実行します。
+- この振り分けには、サーバーと両方のワーカーが 2026-12-21 以降の版である必要があります。
+  古いワーカーは `allowed_workdirs` を送らないので、どのジョブでも claim し、合わないものは `forbidden_workdir` で失敗します。
+  サーバー → Windows のワーカー → DW のワーカーの順に更新します(古いサーバーは新しいワーカーの claim を 400 で拒みます)。
 - `allowed_workdirs` には、そのマシンの作業ディレクトリだけを書きます。
 - `claude.command` と `codex.command` は絶対パスで書きます(`which claude`)。systemd や cron から起動すると、`PATH` に `~/.local/bin` が入らないことがあるためです。
 - 起動: `ajq worker --config ~/ajq-trial/worker-dw.json`。トークンの `display_name` を `DW` にしておくと、画面で「Claude@DW」と出ます。

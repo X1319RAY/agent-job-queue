@@ -81,9 +81,14 @@ Job。
 
 ### `POST /jobs/claim`(worker)
 ```json
-{"agents": ["claude", "codex"]}
+{"agents": ["claude", "codex"], "workdirs": ["/home/me/ajq/work"]}
 ```
 200 で Job(`state=running`、`attempt`、`lease_until`)、ジョブが無ければ 204。
+
+- `workdirs`(任意): ワーカーの `allowed_workdirs`。渡すと、`workdir` がこのどれかの中にあるジョブだけを渡す。外れたジョブは `queued` のまま残り、ほかのワーカーが claim できる。
+  比較はパスの文字列だけで行う(サーバーからワーカーのディスクは見えない)。`C:\` や `\\server\share` で始まる Windows のパスは大文字小文字と `\`/`/` を区別せず、`/` で始まるパスは区別する。種類の違うパス同士は一致しない。シンボリックリンクの解決は、実行前にワーカーが行う。
+- 省くと、今までどおり絞り込まない(古いワーカー向け)。
+- 古いサーバーは知らない項目を 400 で拒むので、サーバーを先に更新する。
 
 ### `POST /jobs/{id}/heartbeat`(worker)
 ```json

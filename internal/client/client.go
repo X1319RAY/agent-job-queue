@@ -83,10 +83,15 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any) (in
 	return resp.StatusCode, nil
 }
 
-// Claim returns nil, nil when there is no job.
-func (c *Client) Claim(ctx context.Context, agents []string) (*store.Job, error) {
+// Claim returns nil, nil when there is no job. Non-empty workdirs asks the
+// server for jobs inside those roots only.
+func (c *Client) Claim(ctx context.Context, agents, workdirs []string) (*store.Job, error) {
 	var j store.Job
-	code, err := c.Do(ctx, http.MethodPost, "/jobs/claim", map[string]any{"agents": agents}, &j)
+	body := map[string]any{"agents": agents}
+	if len(workdirs) > 0 {
+		body["workdirs"] = workdirs
+	}
+	code, err := c.Do(ctx, http.MethodPost, "/jobs/claim", body, &j)
 	if err != nil {
 		return nil, err
 	}

@@ -274,7 +274,13 @@ func TestCodexTurnFailed(t *testing.T) {
 func TestForbiddenWorkdir(t *testing.T) {
 	e := setup(t)
 	t.Setenv("FAKE_CLAUDE", "ok")
-	j := e.create(t, func(n *store.NewJob) { n.Workdir = t.TempDir() })
+	// The server only filters by path text, so a symlink inside an allowed
+	// root that points outside it must still be caught by the worker.
+	link := filepath.Join(e.workdir, "escape")
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Skipf("symlink: %v", err)
+	}
+	j := e.create(t, func(n *store.NewJob) { n.Workdir = link })
 	e.runOnce(t)
 	if got := e.get(t, j.ID); got.ErrorClass != "forbidden_workdir" {
 		t.Fatalf("class=%s", got.ErrorClass)
@@ -332,5 +338,19 @@ func TestCancelWhileRunningKillsProcess(t *testing.T) {
 	}
 	if got := e.get(t, j.ID); got.State != store.StateCancelled {
 		t.Fatalf("state=%s", got.State)
+	}
+}
+
+// The worker tells the server its allowed_workdirs, so a job for another
+// machine's folder stays queued instead of failing here.
+func TestClaimSkipsJobOutsideAllowedWorkdirs(t *testing.T) {
+	e := setup(t)
+	j := e.create(t, func(nj *store.NewJob) { nj.Workdir = filepath.Join(filepath.Dir(e.workdir), "elsewhere") })
+	ran, err := e.w.RunOnce(context.Background())
+	if err != nil || ran {
+		t.Fatalf("RunOnce: ran=%v err=%v, want no job", ran, err)
+	}
+	if got := e.get(t, j.ID); got.State != store.StateQueued {
+		t.Fatalf("state = %s, want queued", got.State)
 	}
 }

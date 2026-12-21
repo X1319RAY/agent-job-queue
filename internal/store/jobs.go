@@ -275,6 +275,13 @@ func setState(ctx context.Context, tx *sql.Tx, now int64, j Job, to, event, acto
 // It first returns expired leases to the queue, so correctness does not depend on
 // the separate reaper process running.
 func (s *Store) Claim(ctx context.Context, worker string, agents []string) (*Job, error) {
+	return s.ClaimIn(ctx, worker, agents, nil)
+}
+
+// ClaimIn is Claim restricted to jobs whose workdir lies inside one of roots
+// (compared as path text; the worker still resolves symlinks before running).
+// No roots means no restriction, which keeps older workers working.
+func (s *Store) ClaimIn(ctx context.Context, worker string, agents, roots []string) (*Job, error) {
 	if len(agents) == 0 {
 		return nil, validationErr("agents must not be empty")
 	}
@@ -284,27 +291,14 @@ func (s *Store) Claim(ctx context.Context, worker string, agents []string) (*Job
 		if _, err := s.reapTx(ctx, tx, now); err != nil {
 			return err
 		}
-		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(agents)), ",")
-		args := []any{worker, now + s.opts.Lease.Milliseconds(), now, now}
-		for _, a := range agents {
-			args = append(args, a)
+		id, err := nextClaimable(ctx, tx, now, worker, agents, roots)
+		if err != nil || id == "" {
+			return err
 		}
-		args = append(args, worker, now)
 		j, err := scanJob(tx.QueryRowContext(ctx, `UPDATE jobs SET state = 'running', attempt = attempt + 1,
 			lease_owner = ?, lease_until = ?, updated_at = ?, error_class = NULL, error_message = NULL
-			WHERE id = (
-				SELECT j.id FROM jobs j
-				WHERE j.state = 'queued'
-				  AND (j.not_before IS NULL OR j.not_before <= ?)
-				  AND j.agent IN (`+placeholders+`)
-				  AND (j.target_worker IS NULL OR j.target_worker = ?)
-				  AND NOT EXISTS (SELECT 1 FROM agent_status a WHERE a.agent = j.agent AND a.paused_until > ?)
-				  AND NOT (j.mode = 'resume' AND EXISTS (
-				        SELECT 1 FROM jobs r WHERE r.state = 'running' AND r.agent_session_id = j.agent_session_id))
-				ORDER BY j.created_at, j.id
-				LIMIT 1)
-			AND state = 'queued'
-			RETURNING `+jobColumns, args...))
+			WHERE id = ? AND state = 'queued'
+			RETURNING `+jobColumns, worker, now+s.opts.Lease.Milliseconds(), now, id))
 		if err == sql.ErrNoRows {
 			return nil
 		}
@@ -318,6 +312,39 @@ func (s *Store) Claim(ctx context.Context, worker string, agents []string) (*Job
 		return nil
 	})
 	return out, err
+}
+
+// nextClaimable returns the oldest job worker may take now, or "" if none.
+func nextClaimable(ctx context.Context, tx *sql.Tx, now int64, worker string, agents, roots []string) (string, error) {
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(agents)), ",")
+	args := []any{now}
+	for _, a := range agents {
+		args = append(args, a)
+	}
+	args = append(args, worker, now)
+	rows, err := tx.QueryContext(ctx, `SELECT j.id, j.workdir FROM jobs j
+		WHERE j.state = 'queued'
+		  AND (j.not_before IS NULL OR j.not_before <= ?)
+		  AND j.agent IN (`+placeholders+`)
+		  AND (j.target_worker IS NULL OR j.target_worker = ?)
+		  AND NOT EXISTS (SELECT 1 FROM agent_status a WHERE a.agent = j.agent AND a.paused_until > ?)
+		  AND NOT (j.mode = 'resume' AND EXISTS (
+		        SELECT 1 FROM jobs r WHERE r.state = 'running' AND r.agent_session_id = j.agent_session_id))
+		ORDER BY j.created_at, j.id`, args...)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, wd string
+		if err := rows.Scan(&id, &wd); err != nil {
+			return "", err
+		}
+		if len(roots) == 0 || workdirWithin(wd, roots) {
+			return id, rows.Err()
+		}
+	}
+	return "", rows.Err()
 }
 
 // checkLease returns the job if l is the attempt currently holding an unexpired lease.
