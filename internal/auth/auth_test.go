@@ -98,7 +98,7 @@ func TestWorkers(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := ts.Workers()
-	want := []Worker{{Name: "ubuntu-worker", DisplayName: "ubuntu-worker", Workdirs: []string{}}, {Name: "win-worker", DisplayName: "MV", Workdirs: []string{}}}
+	want := []Worker{{Name: "ubuntu-worker", DisplayName: "ubuntu-worker"}, {Name: "win-worker", DisplayName: "MV"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Workers() = %+v, want %+v (sorted, name as fallback)", got, want)
 	}
@@ -111,128 +111,56 @@ func TestWorkers(t *testing.T) {
 	}
 }
 
-func routeTokens(t *testing.T, workers string) *TokenStore {
+func tokensWithWorkers(t *testing.T, workers ...string) *TokenStore {
 	t.Helper()
-	ts, err := Parse([]byte(`{"tokens":[{"name":"reed","sha256":"` + HashToken("a") + `","scopes":["jobs:read"]},` + workers + `]}`))
+	cfg := `{"tokens":[{"name":"reed","sha256":"` + HashToken("a") + `","scopes":["jobs:read"]}`
+	for i, w := range workers {
+		cfg += `,{"name":"` + w + `","display_name":"` + strings.ToUpper(w) + `","sha256":"` + HashToken(w+string(rune('0'+i))) + `","scopes":["worker"]}`
+	}
+	ts, err := Parse([]byte(cfg + `]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return ts
 }
 
-func workerJSON(name, hashOf, workdirs string) string {
-	return `{"name":"` + name + `","sha256":"` + HashToken(hashOf) + `","scopes":["worker"],"workdirs":` + workdirs + `}`
-}
-
-// A job without target_worker goes to the one worker whose workdirs hold its
-// workdir; two candidates, or none, is an error rather than a race.
+// With one registered worker a job may leave target_worker out and goes to
+// that worker, so a single-machine setup needs no extra settings. With two or
+// more, the job must say which, and the error names the choices.
 func TestRoute(t *testing.T) {
-	ts := routeTokens(t, workerJSON("mv", "b", `["C:\\ajq\\work"]`)+","+
-		workerJSON("dw", "c", `["/home/me/work"]`)+","+
-		workerJSON("mv2", "d", `["D:\\other"]`))
-	cases := []struct {
-		target, workdir, want string
-		ok                    bool
-	}{
-		{"", `c:\AJQ\work\repo`, "mv", true},
-		{"", "/home/me/work", "dw", true},
-		{"", "/srv/elsewhere", "", false},
-		{"mv", `C:\ajq\work`, "mv", true},
-		{"dw", `C:\ajq\work`, "", false}, // aimed at a machine that cannot see the folder
-		{"nobody", `C:\ajq\work`, "", false},
-		{"reed", `C:\ajq\work`, "", false},
+	one := tokensWithWorkers(t, "dw")
+	if got, err := one.Route(""); err != nil || got != "dw" {
+		t.Fatalf("one worker, no target: %q, %v", got, err)
 	}
-	for _, c := range cases {
-		got, err := ts.Route(c.target, c.workdir)
-		if (err == nil) != c.ok || got != c.want {
-			t.Errorf("Route(%q, %q) = %q, %v; want %q ok=%v", c.target, c.workdir, got, err, c.want, c.ok)
+	two := tokensWithWorkers(t, "mv", "dw")
+	_, err := two.Route("")
+	if err == nil || !strings.Contains(err.Error(), "MV (mv)") || !strings.Contains(err.Error(), "DW (dw)") {
+		t.Fatalf("two workers, no target: err = %v, want one naming MV (mv) and DW (dw)", err)
+	}
+	if got, err := two.Route("mv"); err != nil || got != "mv" {
+		t.Fatalf("two workers, target mv: %q, %v", got, err)
+	}
+	for _, bad := range []string{"nobody", "reed"} {
+		if _, err := two.Route(bad); err == nil {
+			t.Errorf("Route(%q) accepted", bad)
 		}
 	}
-
-	same := routeTokens(t, workerJSON("pc1", "b", `["C:\\ajq\\work"]`)+","+workerJSON("pc2", "c", `["C:\\ajq"]`))
-	if got, err := same.Route("", `C:\ajq\work\x`); err == nil {
-		t.Errorf("two workers with the same folder: routed to %q, want an error", got)
-	}
-	if got, err := same.Route("pc2", `C:\ajq\work\x`); err != nil || got != "pc2" {
-		t.Errorf("explicit target among equals = %q, %v", got, err)
+	if _, err := tokensWithWorkers(t).Route(""); err == nil {
+		t.Error("no workers registered, no target: accepted")
 	}
 }
 
-// Workers without workdirs (older tokens files) leave unmatched jobs open,
-// as before, so existing setups keep working.
-func TestRouteWithoutWorkdirsStaysOpen(t *testing.T) {
-	ts := routeTokens(t, `{"name":"w","sha256":"`+HashToken("b")+`","scopes":["worker"]}`)
-	if got, err := ts.Route("", `C:\anything`); err != nil || got != "" {
-		t.Fatalf("Route = %q, %v; want open", got, err)
+// The admin scope and tokens.json workdirs were withdrawn (ADR-0007 addendum 3): an
+// unknown scope still fails loudly, and a leftover workdirs key is ignored.
+func TestWithdrawnSettings(t *testing.T) {
+	if _, err := Parse([]byte(`{"tokens":[{"name":"r","sha256":"` + HashToken("a") + `","scopes":["jobs:read","admin"]}]}`)); err == nil {
+		t.Error("admin scope accepted")
 	}
-	if got, err := ts.Route("w", `C:\anything`); err != nil || got != "w" {
-		t.Fatalf("Route(w) = %q, %v", got, err)
-	}
-}
-
-func TestWorkdirsMustBeAbsolute(t *testing.T) {
-	if _, err := Parse([]byte(`{"tokens":[` + workerJSON("w", "b", `["work"]`) + `]}`)); err == nil {
-		t.Fatal("relative workdir accepted")
-	}
-	if _, err := Parse([]byte(`{"tokens":[{"name":"r","sha256":"` + HashToken("b") + `","scopes":["jobs:read"],"workdirs":["/x"]}]}`)); err == nil {
-		t.Fatal("workdirs on a non-worker token accepted")
-	}
-}
-
-// SetWorker changes a worker's display name and workdirs, takes effect at
-// once, and rewrites the tokens file so the change survives a restart.
-func TestSetWorkerUpdatesAndSaves(t *testing.T) {
-	path := t.TempDir() + "/tokens.json"
-	cfg := `{"tokens":[{"name":"reed","sha256":"` + HashToken("a") + `","scopes":["jobs:read","admin"]},` +
-		workerJSON("mv", "b", `["C:\\ajq\\work"]`) + `]}`
-	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	ts, err := LoadFile(path)
+	ts, err := Parse([]byte(`{"tokens":[{"name":"w","sha256":"` + HashToken("a") + `","scopes":["worker"],"workdirs":["C:\\x"]}]}`))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("leftover workdirs: %v", err)
 	}
-	w, err := ts.SetWorker("mv", " MV ", []string{` C:\ajq\work `, `D:\data`, `C:\ajq\work`, ""})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if w.DisplayName != "MV" || strings.Join(w.Workdirs, "|") != `C:\ajq\work|D:\data` {
-		t.Fatalf("SetWorker = %+v (want trimmed, deduplicated, empty lines dropped)", w)
-	}
-	if got, err := ts.Route("", `D:\data\x`); err != nil || got != "mv" {
-		t.Fatalf("Route after edit = %q, %v", got, err)
-	}
-	again, err := LoadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, err := again.Route("", `D:\data\x`); err != nil || got != "mv" {
-		t.Fatalf("Route after reload = %q, %v", got, err)
-	}
-	if _, ok := again.Authenticate("a"); !ok {
-		t.Fatal("other tokens lost on save")
-	}
-	if p, _ := again.Authenticate("a"); !p.Has(ScopeAdmin) || !p.Has(ScopeRead) {
-		t.Fatalf("scopes lost on save: %v", p.Scopes)
-	}
-	if runtime.GOOS != "windows" {
-		if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
-			t.Fatalf("mode = %v, want 0600", fi.Mode().Perm())
-		}
-	}
-
-	for _, bad := range [][]string{{"relative"}, {"C:x"}} {
-		if _, err := ts.SetWorker("mv", "MV", bad); err == nil {
-			t.Errorf("workdirs %q accepted", bad)
-		}
-	}
-	if _, err := ts.SetWorker("mv", "two\nlines", nil); err == nil {
-		t.Error("multi-line display_name accepted")
-	}
-	if _, err := ts.SetWorker("reed", "R", nil); err == nil {
-		t.Error("a non-worker token was edited")
-	}
-	if _, err := ts.SetWorker("nobody", "N", nil); err == nil {
-		t.Error("an unknown name was edited")
+	if got, err := ts.Route(""); err != nil || got != "w" {
+		t.Fatalf("Route = %q, %v", got, err)
 	}
 }

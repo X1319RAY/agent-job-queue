@@ -124,7 +124,7 @@ func (s *Store) CreateJob(ctx context.Context, nj NewJob, actor string, requireA
 		nj.TargetWorker = w
 	}
 	if s.opts.Route != nil {
-		w, err := s.opts.Route(nj.TargetWorker, nj.Workdir)
+		w, err := s.opts.Route(nj.TargetWorker)
 		if err != nil {
 			return Job{}, false, validationErr("%v", err)
 		}

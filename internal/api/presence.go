@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/X1319RAY/agent-job-queue/internal/auth"
-	"github.com/X1319RAY/agent-job-queue/internal/workpath"
 )
 
 // onlineWindow is how recently a worker must have polled or sent a heartbeat
@@ -58,40 +57,9 @@ type workerView struct {
 	Online   bool       `json:"online"`
 	LastSeen *time.Time `json:"last_seen,omitempty"`
 	Agents   []string   `json:"agents"`
-	// AllowedWorkdirs is what the worker last reported from its config.
+	// AllowedWorkdirs is what the worker last reported from its config;
+	// absent if it has not (an older worker, or no poll since a restart).
 	AllowedWorkdirs []string `json:"allowed_workdirs,omitempty"`
-	// Mismatch lists what does not line up between Workdirs and
-	// AllowedWorkdirs; nil when they agree or cannot be compared yet.
-	Mismatch *mismatch `json:"workdirs_mismatch,omitempty"`
-}
-
-// mismatch: NotAllowed are server workdirs the worker will not run (jobs
-// routed there wait forever); NotRouted are worker folders the server sends
-// nothing to (jobs there are refused at registration).
-type mismatch struct {
-	NotAllowed []string `json:"not_allowed"`
-	NotRouted  []string `json:"not_routed"`
-}
-
-func compareWorkdirs(server, worker []string) *mismatch {
-	if len(server) == 0 || worker == nil {
-		return nil
-	}
-	m := mismatch{NotAllowed: []string{}, NotRouted: []string{}}
-	for _, s := range server {
-		if !workpath.Within(s, worker) {
-			m.NotAllowed = append(m.NotAllowed, s)
-		}
-	}
-	for _, w := range worker {
-		if !workpath.Within(w, server) {
-			m.NotRouted = append(m.NotRouted, w)
-		}
-	}
-	if len(m.NotAllowed) == 0 && len(m.NotRouted) == 0 {
-		return nil
-	}
-	return &m
 }
 
 func (p *presence) view(ws []auth.Worker) []workerView {
@@ -109,7 +77,6 @@ func (p *presence) view(ws []auth.Worker) []workerView {
 				v.Agents = s.agents
 			}
 			v.AllowedWorkdirs = s.allowed
-			v.Mismatch = compareWorkdirs(w.Workdirs, s.allowed)
 		}
 		out = append(out, v)
 	}

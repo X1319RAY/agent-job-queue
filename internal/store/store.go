@@ -34,9 +34,9 @@ type Options struct {
 	// cannot be aimed at a worker that does not exist. Nil accepts any name.
 	IsWorker func(name string) bool
 	// Route decides the worker for a new job from its target_worker (may be
-	// empty) and workdir, or returns an error the caller sees as a 400.
-	// An empty result leaves the job open to any worker. Nil skips routing.
-	Route func(target, workdir string) (string, error)
+	// empty), or returns an error the caller sees as a 400. Nil skips routing
+	// and leaves a job without a target open to any worker.
+	Route func(target string) (string, error)
 }
 
 func (o *Options) setDefaults() {

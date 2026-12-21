@@ -553,7 +553,7 @@ func TestClaimInWithoutWorkdirsIsOpen(t *testing.T) {
 	}
 }
 
-func openRouted(t *testing.T, route func(target, workdir string) (string, error)) *Store {
+func openRouted(t *testing.T, route func(target string) (string, error)) *Store {
 	t.Helper()
 	s, err := Open(filepath.Join(t.TempDir(), "jobs.db"), Options{Route: route})
 	if err != nil {
@@ -563,31 +563,32 @@ func openRouted(t *testing.T, route func(target, workdir string) (string, error)
 	return s
 }
 
-// The store asks Route for the machine when a job names none, and stores it.
+// The store asks Route for the worker when a job names none, and stores it;
+// Route's error is a validation error.
 func TestCreateRoutesWithoutTarget(t *testing.T) {
-	s := openRouted(t, func(target, wd string) (string, error) {
+	only := "dw-worker"
+	s := openRouted(t, func(target string) (string, error) {
 		if target != "" {
 			return target, nil
 		}
-		if wd == "/work/demo" {
-			return "dw-worker", nil
+		if only == "" {
+			return "", errors.New("set target_worker")
 		}
-		return "", errors.New("no worker holds " + wd)
+		return only, nil
 	})
 	j := mustCreate(t, s, produceJob("routed"))
 	if j.TargetWorker != "dw-worker" {
 		t.Fatalf("target_worker = %q, want dw-worker", j.TargetWorker)
 	}
-	nj := produceJob("nowhere")
-	nj.Workdir = "/nowhere"
-	if _, _, err := s.CreateJob(context.Background(), nj, "reed", false); !errors.Is(err, ErrValidation) {
+	only = ""
+	if _, _, err := s.CreateJob(context.Background(), produceJob("ambiguous"), "reed", false); !errors.Is(err, ErrValidation) {
 		t.Fatalf("unroutable job: err = %v, want validation error", err)
 	}
 }
 
 // A resumed session runs where the session lives: on the worker that ran it.
 func TestCreateResumeFollowsSessionWorker(t *testing.T) {
-	s := openRouted(t, func(target, wd string) (string, error) {
+	s := openRouted(t, func(target string) (string, error) {
 		if target != "" {
 			return target, nil
 		}

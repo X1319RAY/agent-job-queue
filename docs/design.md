@@ -35,7 +35,7 @@ ajq worker ── adapter ── claude / codex(子プロセス)
 | `root_id` | ワークフロー(produce とその review / fix)のまとまり |
 | `review_agent` | レビュー担当の明示指定(省略時は claude⇔codex) |
 | `not_before` | 再試行のバックオフ、一時停止明けまでの待ち |
-| `target_worker` | このジョブを claim できるワーカー(NULL ならどのワーカーでも)。登録時に `target_worker` で指定するか、省けばサーバーが `workdir`(tokens.json の `workdirs`)や resume のセッションから1つに決める。ワークフローの子ジョブには、ルートの `target_worker`、無ければルートを実行したワーカーが入る(作業ディレクトリとセッションファイルがそのマシンにあるため)。以前の `pin_worker` を改名して一本化した(マイグレーション 0003) |
+| `target_worker` | このジョブを claim できるワーカー(NULL ならどのワーカーでも)。登録時に `target_worker` で指定する(ワーカーが2台以上なら必須)。省くと、ワーカーが1台ならそのワーカー、resume ならそのセッションを実行したワーカーをサーバーが入れる。ワークフローの子ジョブには、ルートの `target_worker`、無ければルートを実行したワーカーが入る(作業ディレクトリとセッションファイルがそのマシンにあるため)。以前の `pin_worker` を改名して一本化した(マイグレーション 0003) |
 | `title` | 一覧に出る1行の説明(任意)。子ジョブはルートのものを引き継ぐ |
 | `error_message` | エラーの詳細 |
 | `auto_review` | produce の後にレビューを自動で行うか(既定 true) |

@@ -171,7 +171,9 @@ function envTitle(j) {
 // whoCanRun says whether a connected worker can run a job for agent, aimed at
 // target ("" = any worker). Presence is what the server has seen since it
 // last started, so a worker that has not polled yet counts as disconnected.
-function whoCanRun(agent, target) {
+// isNew: a new job needs a target when several workers are registered; an
+// older job without one still runs on any worker that takes it.
+function whoCanRun(agent, target, isNew) {
   const label = (w) => w.display_name;
   if (target) {
     const w = view.workers.find((x) => x.name === target);
@@ -180,21 +182,21 @@ function whoCanRun(agent, target) {
     return { ok: true, text: `${label(w)} で実行できます。` };
   }
   const able = view.workers.filter((w) => w.online && w.agents.includes(agent));
+  if (isNew && view.workers.length > 1) return { ok: false, text: "実行環境が決まっていません。ワーカーが複数あるので、どれかを選んでください" +
+    (able.length ? `(${agent} を受け付けて接続中: ${able.map(label).join("、")})。` : "。") };
   if (!able.length) return { ok: false, text: `${agent} を受け付けている、つながっているワーカーがありません。` };
-  return { ok: true, text: `実行先は登録時に作業ディレクトリから決まります(決まらなければ登録でエラーになります)。${agent} を受け付けて接続中: ${able.map(label).join("、")}` };
+  return { ok: true, text: `${agent} を受け付けて接続中: ${able.map(label).join("、")}` };
 }
 
 function renderWorkers() {
   const box = $("workers");
   box.replaceChildren(...view.workers.map((w) => el("span", {
     class: "agent " + (w.online ? "ok" : "off"),
-    title: (w.online ? "接続中" : "未接続") + `(${w.name})` + (w.last_seen ? ` 最終 ${fmtTime(w.last_seen)}` : "") +
-      (w.workdirs_mismatch ? " ⚠ workdirs がずれています" : "") },
-  machine(w.name, true), w.online ? ` ${w.agents.join("・") || "—"}` : " 未接続",
-  w.workdirs_mismatch ? el("span", { class: "warn-dot", "aria-label": "workdirs がずれています" }, " ⚠") : "")));
+    title: (w.online ? "接続中" : "未接続") + `(${w.name})` + (w.last_seen ? ` 最終 ${fmtTime(w.last_seen)}` : "") },
+  machine(w.name, true), w.online ? ` ${w.agents.join("・") || "—"}` : " 未接続")));
 }
 
-// --- workers dialog: server workdirs vs the worker's allowed_workdirs ---
+// --- workers dialog: status and the allowed_workdirs each worker reported (read only) ---
 
 function pathList(paths, empty) {
   if (!paths || !paths.length) return el("p", { class: "muted small" }, empty);
@@ -202,57 +204,14 @@ function pathList(paths, empty) {
 }
 
 function workerCard(w) {
-  const m = w.workdirs_mismatch;
-  const card = el("section", { class: "worker-card", "data-worker": w.name },
+  return el("section", { class: "worker-card", "data-worker": w.name },
     el("div", { class: "worker-head" }, machine(w.name, true),
       el("span", { class: "muted" }, w.name),
-      el("span", { class: "tag " + (w.online ? "ok" : "") }, w.online ? "接続中" : "未接続"),
+      el("span", { class: "tag" }, w.online ? "接続中" : "未接続"),
       w.last_seen ? el("span", { class: "muted small" }, "最終 " + fmtTime(w.last_seen)) : "",
       w.agents.length ? el("span", { class: "muted small" }, "担当: " + w.agents.join("・")) : ""),
-    el("div", { class: "two" },
-      el("div", null, el("h3", null, "サーバーの workdirs(振り分け先)"),
-        pathList(w.workdirs, "未設定: このワーカーには、ほかのどのワーカーにも当てはまらないジョブが振り分けられないまま渡ります(移行用の動き)。")),
-      el("div", null, el("h3", null, "ワーカーの allowed_workdirs(報告)"),
-        pathList(w.allowed_workdirs, "未報告: ワーカーが古い版か、サーバーの再起動後にまだ問い合わせが来ていません。"))));
-  if (m && m.not_allowed.length) {
-    card.append(el("p", { class: "hint warn" }, "⚠ ワーカーが許可していないので、振り分けても実行されず待ち続けます: ", m.not_allowed.join("、")));
-  }
-  if (m && m.not_routed.length) {
-    card.append(el("p", { class: "hint warn" }, "⚠ ワーカーは許可していますが、サーバーが振り分けません(登録が 400 になります): ", m.not_routed.join("、")));
-  }
-  if (!m && w.workdirs.length && w.allowed_workdirs) card.append(el("p", { class: "hint ok" }, "✓ 一致しています"));
-  if (can("admin")) card.append(workerEditForm(w));
-  return card;
-}
-
-function workerEditForm(w) {
-  const dn = el("input", { name: "display_name", maxlength: "32", value: w.display_name === w.name ? "" : w.display_name, placeholder: w.name });
-  const wd = el("textarea", { name: "workdirs", rows: "3", spellcheck: "false" });
-  wd.value = (w.workdirs || []).join("\n");
-  const err = el("p", { class: "error", role: "alert" });
-  const form = el("form", { class: "worker-edit" },
-    el("h3", null, "サーバー側の設定を変える(管理者)"),
-    el("label", { class: "field" }, "表示名(空ならトークン名)", dn),
-    el("label", { class: "field" }, "workdirs(1行に1つ、絶対パス)", wd),
-    err,
-    el("div", { class: "actions" },
-      w.allowed_workdirs ? el("button", { type: "button", class: "btn text", onclick: () => { wd.value = w.allowed_workdirs.join("\n"); } },
-        "allowed_workdirs を写す") : "",
-      el("button", { type: "submit", class: "btn filled" }, "保存")));
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    err.textContent = "";
-    const body = { display_name: dn.value.trim(), workdirs: wd.value.split("\n").map((s) => s.trim()).filter(Boolean) };
-    try {
-      await api("/workers/" + encodeURIComponent(w.name), "PUT", body);
-      toast(`${body.display_name || w.name} の設定を保存しました`);
-      await openWorkers();
-    } catch (ex) {
-      if (ex instanceof Unauthorized) { $("workers-dialog").close(); return handleError(ex); }
-      err.textContent = "保存できませんでした: " + ex.message;
-    }
-  });
-  return form;
+    el("h3", null, "allowed_workdirs(ワーカーの設定ファイル。最後の問い合わせで報告された値)"),
+    pathList(w.allowed_workdirs, "未報告: ワーカーが古い版か、サーバーの再起動後にまだ問い合わせが来ていません。"));
 }
 
 async function openWorkers() {
@@ -783,9 +742,13 @@ function openNewJob(src, resume) {
   // defaults to the worker that ran the original.
   const target = src ? (src.target_worker || src.lease_owner || "") : "";
   const names = [...new Set([...view.workers.map((w) => w.name), target].filter(Boolean))];
-  f.target_worker.replaceChildren(el("option", { value: "" }, "自動(作業ディレクトリから決める)"),
-    ...names.map((n) => el("option", { value: n }, workerName(n) === n ? n : `${workerName(n)} (${n})`)));
-  f.target_worker.value = target;
+  // One registered worker: it is the only choice (the server would fill it in
+  // anyway). Two or more: the user must pick one, as the server requires.
+  const opts = names.map((n) => el("option", { value: n }, workerName(n) === n ? n : `${workerName(n)} (${n})`));
+  if (names.length !== 1) opts.unshift(el("option", { value: "", disabled: true }, names.length ? "選んでください" : "ワーカーが登録されていません"));
+  f.target_worker.replaceChildren(...opts);
+  f.target_worker.required = names.length > 1;
+  f.target_worker.value = target || (names.length === 1 ? names[0] : "");
   updateTargetHint();
   f.workdir.value = base.workdir || "";
   $("workdirs").replaceChildren(...[...new Set(view.jobs.map((j) => j.workdir))].map((w) => el("option", { value: w })));
@@ -811,7 +774,7 @@ function openNewJob(src, resume) {
 
 function updateTargetHint() {
   const f = $("job-form");
-  const r = whoCanRun(f.agent.value, f.target_worker.value);
+  const r = whoCanRun(f.agent.value, f.target_worker.value, true);
   const h = $("target-hint");
   h.textContent = (r.ok ? "✓ " : "⚠ ") + r.text;
   h.className = "hint wide " + (r.ok ? "ok" : "warn");

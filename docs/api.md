@@ -12,10 +12,9 @@
 | `jobs:approve` | `POST /jobs/{id}/approve` | 人間 |
 | `jobs:cancel` | `POST /jobs/{id}/cancel` | 人間 |
 | `worker` | claim、heartbeat、complete、fail | ワーカー |
-| `admin` | `PUT /workers/{name}`(tokens.json のワーカー設定を変える) | 管理する人間だけ |
 
-トークンファイルには、名前・SHA-256 ハッシュ・スコープ(ワーカーには表示名と `workdirs` も)だけを書く(`examples/tokens.example.json`)。
-`admin` は `jobs:read` を含まない。画面から使うには両方を付ける。
+トークンファイルには、名前・SHA-256 ハッシュ・スコープ(ワーカーには表示名も)だけを書く(`examples/tokens.example.json`)。
+知らないスコープ(以前の `admin` など)があると、サーバーは起動しない。
 ワーカーの `lease_owner` はトークンの名前になる。ワーカーごとに別のトークンを発行する。
 
 ## エラー
@@ -67,11 +66,11 @@
 - `title` は前後の空白を除いて保存する。レビューと修正の子ジョブは、ルートの `title` を引き継ぐ。無ければ画面がプロンプトの先頭から見出しを作る。
 - `target_worker` を指定すると、その名前のワーカーだけが claim する。
   worker スコープを持つトークンの名前でなければ 400(`validation`)。タイプミスでジョブが永久に待つのを防ぐため。
-  そのワーカーの tokens.json に `workdirs` があり、`workdir` がその中に無ければ 400。
-- `target_worker` を省くと、サーバーが入れる。`mode=resume` なら、同じ `agent_session_id` を前に実行したワーカー。
-  それ以外は、tokens.json の `workdirs` に `workdir` を含むただ1つのワーカー。2つ以上なら 400、どれにも無ければ 400。
-  ただし、`workdirs` を書いていないワーカーがあれば、どれにも当てはまらないジョブは実行先なしで受け付ける(今までどおり、`agent` を持つどのワーカーでも claim できる)。
+- `target_worker` は、worker スコープのトークンが2つ以上登録されているときは必須。省くと 400(`validation`)で、メッセージに候補(`表示名 (名前)`)が並ぶ。
+  ワーカーが1つだけなら省いてよく、サーバーがそのワーカーを入れる。1つも無ければ 400。
+  `mode=resume` で省いたときは、同じ `agent_session_id` を前に実行したワーカーを入れる(台数によらない)。
   返す Job の `target_worker` に、決まった実行先が入る。
+  `workdir` をそのワーカーが実行してよいかは、サーバーでは確かめない。ワーカーの設定の `allowed_workdirs` の外なら、そのワーカーは claim しない(ジョブは待ち続ける)。
   指定したワーカーがその `agent` を持っていない(設定の `agents` に無い)と、ジョブは進まない。
 - `kind` は `produce` だけ受け付ける(`review` と `fix` はワークフローが作る)。
 - `expected_artifacts` は成果物ディレクトリからの相対パス(`/` 区切り、`..` 不可)。
@@ -131,29 +130,17 @@ Job。
 ### `GET /workers`
 ```json
 {"workers": [
-  {"name": "ubuntu-worker", "display_name": "DW", "workdirs": ["/home/me/ajq/work"], "online": false, "agents": []},
-  {"name": "win-worker", "display_name": "MV", "workdirs": ["C:\\ajq\\work", "D:\\data"], "online": true,
+  {"name": "ubuntu-worker", "display_name": "DW", "online": false, "agents": []},
+  {"name": "win-worker", "display_name": "MV", "online": true,
    "last_seen": "2026-12-21T12:40:05Z", "agents": ["claude", "codex"],
-   "allowed_workdirs": ["C:\\ajq\\work"],
-   "workdirs_mismatch": {"not_allowed": ["D:\\data"], "not_routed": []}}
+   "allowed_workdirs": ["C:\\ajq\\work"]}
 ]}
 ```
 worker スコープを持つトークンの一覧(名前順)。`display_name` は tokens.json の `display_name`、無ければ `name`。
 `last_seen` はそのワーカーが最後に claim(仕事の問い合わせ)かハートビートを送った時刻、`agents` は最後の claim で名乗った担当、`online` は `last_seen` が 2 分以内かどうか。
 この3つはサーバーのメモリにだけあり、サーバーを再起動すると、各ワーカーが次に問い合わせるまで空になる。
-`workdirs` は tokens.json の値(振り分けに使う。未設定なら `[]`)、`allowed_workdirs` はワーカーが最後の claim で報告した値(報告が無ければ項目ごと無い)。
-`workdirs_mismatch` は両方があってずれているときだけ付く。`not_allowed` はワーカーが許可していない振り分け先(そこへ振り分けたジョブは実行されずに待ち続ける)、`not_routed` はサーバーが振り分けないワーカーのフォルダー(そこを指すジョブは登録が 400)。比較は `workdir` の振り分けと同じく、パスの文字列で行う。
+`allowed_workdirs` はワーカーが最後の claim で報告した、設定ファイルの値(報告が無ければ項目ごと無い)。表示用で、変える API は無い(各マシンの設定ファイルで変える)。
 ブラウザ画面は、担当を「Claude@MV」(担当@表示名)の形で出すのに使う。`jobs:read` が要る。
-
-### `PUT /workers/{name}`(admin)
-```json
-{"display_name": "MV", "workdirs": ["C:\\ajq\\work", "D:\\data"]}
-```
-ワーカーのサーバー側の設定(tokens.json の `display_name` と `workdirs`)を変え、ファイルに書き戻す(一時ファイルに書いてから置き換える)。すぐに振り分けに効き、再起動は要らない。
-- 省いた項目は変えない。`display_name` を空にするとトークン名で表示する。`workdirs` は前後の空白を除き、空行と重複を捨てる。絶対パスでなければ 400。
-- 200 で `GET /workers` の1件と同じ形を返す。ワーカーでない名前は 404。
-- 変えられるのはこの2つだけ。トークンのハッシュとスコープ、ワーカーの設定ファイルの `allowed_workdirs`(ワーカーの最後の確認)は変えられない。
-- 変更はサーバーのログに、誰が何に変えたかを残す。
 
 ### `GET /agents`
 `{"agents": [{"agent","paused_until","reason","consecutive_limits","updated_at"}]}`

@@ -1,6 +1,6 @@
 # ADR-0008: ワーカーのサーバー側設定を画面から変える(admin スコープ)
 
-- 状態: 採用(2026-12-21)
+- 状態: 取り下げ(2026-12-21。ADR-0007 追記3。tokens.json の `workdirs` をやめたので、画面から直すものが無くなった。`admin` スコープと `PUT /workers/{name}` は削除し、ワーカーの画面は表示だけにした。`allowed_workdirs` の報告と表示は残す)
 - 関係: [ADR-0007](0007-target-worker.md)、[ADR-0006](0006-browser-ui.md)
 
 ## 背景

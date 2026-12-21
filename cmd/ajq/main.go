@@ -236,7 +236,7 @@ func cmdJob(args []string) error {
 		fs := flag.NewFlagSet("submit", flag.ExitOnError)
 		file := fs.String("f", "", "job JSON file (- for stdin)")
 		approval := fs.Bool("require-approval", false, "create as awaiting_approval")
-		target := fs.String("target-worker", "", "only this worker may run the job (a worker token name; see GET /workers)")
+		target := fs.String("target-worker", "", "the worker that runs the job (a worker token name; see GET /workers). Required when several workers are registered")
 		fs.Usage = func() {
 			fmt.Fprintln(fs.Output(), "Usage: ajq job submit -f FILE [--require-approval] [--target-worker NAME]")
 			fs.PrintDefaults()

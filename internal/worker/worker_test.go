@@ -364,7 +364,7 @@ func TestClaimSkipsJobOutsideAllowedWorkdirs(t *testing.T) {
 }
 
 // The worker reports its configured allowed_workdirs as written, so people
-// can compare them with the server's workdirs.
+// can see them in the workers dialog.
 func TestClaimReportsAllowedWorkdirs(t *testing.T) {
 	e := setup(t)
 	if _, err := e.w.RunOnce(context.Background()); err != nil {

@@ -113,8 +113,8 @@
 
 <dialog id="workers-dialog" aria-labelledby="workers-title">
   <h2 id="workers-title">ワーカー</h2>
-  <p class="muted small">サーバーの <code>workdirs</code>(tokens.json)は、ジョブをどのマシンに振り分けるかに使います。
-    ワーカーの <code>allowed_workdirs</code> は各マシンの設定ファイルにあり、ワーカーが実行を許す最後の確認です。ここからは変えられません。</p>
+  <p class="muted small">ジョブは、登録時に選んだワーカー(<code>target_worker</code>)だけが実行します。
+    <code>allowed_workdirs</code> は各マシンの設定ファイルにあり、ワーカーが実行を許すフォルダーです。変えるときは、そのマシンで設定を直してワーカーを再起動します。</p>
   <div id="worker-cards"></div>
   <div class="actions end">
     <button id="workers-close" type="button" class="btn text">閉じる</button>
