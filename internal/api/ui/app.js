@@ -168,6 +168,30 @@ function envTitle(j) {
   return `実行先は未定: ${j.agent} を持つどのワーカーでも実行できます`;
 }
 
+// whoCanRun says whether a connected worker can run a job for agent, aimed at
+// target ("" = any worker). Presence is what the server has seen since it
+// last started, so a worker that has not polled yet counts as disconnected.
+function whoCanRun(agent, target) {
+  const label = (w) => w.display_name;
+  if (target) {
+    const w = view.workers.find((x) => x.name === target);
+    if (!w || !w.online) return { ok: false, text: `${w ? label(w) : target} は今つながっていません。つながるまで実行されません。` };
+    if (!w.agents.includes(agent)) return { ok: false, text: `${label(w)} は ${agent} を受け付けていません(設定の agents に無い)。このままでは実行されません。` };
+    return { ok: true, text: `${label(w)} で実行できます。` };
+  }
+  const able = view.workers.filter((w) => w.online && w.agents.includes(agent));
+  if (!able.length) return { ok: false, text: `${agent} を受け付けている、つながっているワーカーがありません。` };
+  return { ok: true, text: `つながっているワーカーのどれかが実行します: ${able.map(label).join("、")}` };
+}
+
+function renderWorkers() {
+  const box = $("workers");
+  box.replaceChildren(...view.workers.map((w) => el("span", {
+    class: "agent " + (w.online ? "ok" : "off"),
+    title: (w.online ? "接続中" : "未接続") + `(${w.name})` + (w.last_seen ? ` 最終 ${fmtTime(w.last_seen)}` : "") },
+  w.display_name, w.online ? ` ${w.agents.join("・") || "—"}` : " 未接続")));
+}
+
 function envTag(j) {
   return el("span", { class: "tag env" + (jobWorker(j) ? "" : " unset"), title: envTitle(j) }, envLabel(j));
 }
@@ -283,6 +307,7 @@ async function refresh() {
     const [jobs, agents, pending, workers] = await Promise.all([
       api("/jobs?" + q), api("/agents"), api("/jobs?state=awaiting_approval&limit=1000"), api("/workers")]);
     view.workers = workers.workers || [];
+    renderWorkers();
     renderWorkerFilter();
     view.jobs = jobs.jobs || [];
     view.byId = new Map(view.jobs.map((j) => [j.id, j]));
@@ -301,7 +326,7 @@ async function refresh() {
 }
 
 function renderAgents(agents) {
-  const box = $("agents");
+  const box = $("agent-list");
   box.replaceChildren();
   const now = Date.now();
   for (const a of agents) {
@@ -529,6 +554,10 @@ async function renderDetail(id) {
   if (j.state === "awaiting_approval") {
     parts.push(el("p", { class: "note" }, "承認すると、このプロンプトでエージェントが動き出します。下のプロンプトと権限を確かめてください。"));
   }
+  if (j.state === "awaiting_approval" || j.state === "queued") {
+    const r = whoCanRun(j.agent, j.target_worker);
+    parts.push(el("p", { class: "hint " + (r.ok ? "ok" : "warn") }, (r.ok ? "✓ " : "⚠ ") + r.text));
+  }
   if (j.error_class || j.error_message) {
     parts.push(el("h3", {}, "エラー"), el("pre", { class: "error" }, [j.error_class, j.error_message].filter(Boolean).join(": ")));
   }
@@ -576,7 +605,8 @@ async function renderDetail(id) {
 // The confirmation repeats what will run, because approving starts an agent.
 async function act(j, action) {
   const where = jobWorker(j) ? `${envLabel(j)}(${jobWorker(j)})` : `${envLabel(j)}(未定: ${j.agent} を持つどのワーカーでも)`;
-  const what = `「${jobTitle(j)}」\n\n実行環境: ${where}\n${j.kind} / ${j.mode} / ${j.permission}\n作業ディレクトリ: ${j.workdir}\nID: ${j.id}`;
+  const run = whoCanRun(j.agent, j.target_worker);
+  const what = `「${jobTitle(j)}」\n\n実行環境: ${where}\n${run.ok ? "" : "⚠ "}${run.text}\n${j.kind} / ${j.mode} / ${j.permission}\n作業ディレクトリ: ${j.workdir}\nID: ${j.id}`;
   const question = action === "approve"
     ? `このジョブを承認して実行待ちにしますか?\n\n${what}\n\nプロンプトの先頭: ${firstLine(j.prompt).slice(0, 200)}\n\nプロンプト全体は詳細欄で確認できます。`
     : `このジョブを取り消しますか? 元に戻せません。\n\n${what}` +
@@ -625,6 +655,7 @@ function openNewJob(src, resume) {
   f.target_worker.replaceChildren(el("option", { value: "" }, "指定しない(条件に合うどのワーカーでも)"),
     ...names.map((n) => el("option", { value: n }, workerName(n) === n ? n : `${workerName(n)} (${n})`)));
   f.target_worker.value = target;
+  updateTargetHint();
   f.workdir.value = base.workdir || "";
   $("workdirs").replaceChildren(...[...new Set(view.jobs.map((j) => j.workdir))].map((w) => el("option", { value: w })));
   f.elements.title.value = src ? (resume ? "続き: " + jobTitle(src) : jobTitle(src)).slice(0, 200) : "";
@@ -645,6 +676,14 @@ function openNewJob(src, resume) {
   $("job-form-error").textContent = "";
   $("job-dialog").showModal();
   (src ? f.prompt : f.elements.title).focus();
+}
+
+function updateTargetHint() {
+  const f = $("job-form");
+  const r = whoCanRun(f.agent.value, f.target_worker.value);
+  const h = $("target-hint");
+  h.textContent = (r.ok ? "✓ " : "⚠ ") + r.text;
+  h.className = "hint wide " + (r.ok ? "ok" : "warn");
 }
 
 function readJobForm() {
@@ -752,6 +791,8 @@ document.addEventListener("DOMContentLoaded", () => {
   $("auto").addEventListener("change", scheduleTimer);
   $("new-job").addEventListener("click", () => openNewJob(null, false));
   $("job-form").addEventListener("submit", submitJob);
+  $("job-form").agent.addEventListener("change", updateTargetHint);
+  $("job-form").target_worker.addEventListener("change", updateTargetHint);
   $("job-cancel").addEventListener("click", () => $("job-dialog").close());
   document.addEventListener("keydown", onKey);
   window.addEventListener("popstate", () => {

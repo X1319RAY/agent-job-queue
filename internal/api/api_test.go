@@ -275,3 +275,23 @@ func TestCreateWithTargetWorker(t *testing.T) {
 		t.Errorf("target_worker naming a non-worker token = %d, want 400", code)
 	}
 }
+
+// A worker counts as connected once it polls for work, and the agents it
+// asked for are shown, so people can see who can run what.
+func TestWorkersShowPresence(t *testing.T) {
+	srv := newTestServer(t)
+	worker := func() map[string]any {
+		_, body := call(t, srv, tokReed, "GET", "/workers", nil)
+		return body["workers"].([]any)[0].(map[string]any)
+	}
+	if w := worker(); w["online"] != false || w["last_seen"] != nil {
+		t.Fatalf("before any poll: %v", w)
+	}
+	if code, _ := call(t, srv, tokWorker, "POST", "/jobs/claim", map[string]any{"agents": []string{"codex", "claude"}}); code != 204 {
+		t.Fatalf("claim = %d", code)
+	}
+	w := worker()
+	if w["online"] != true || w["last_seen"] == nil || fmt.Sprint(w["agents"]) != "[claude codex]" {
+		t.Fatalf("after a poll: %v", w)
+	}
+}

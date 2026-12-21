@@ -21,6 +21,7 @@ type server struct {
 	st     *store.Store
 	tokens *auth.TokenStore
 	log    *slog.Logger
+	seen   *presence
 }
 
 // New returns the HTTP handler. logger may be nil.
@@ -28,7 +29,7 @@ func New(st *store.Store, tokens *auth.TokenStore, logger *slog.Logger) http.Han
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	s := &server{st: st, tokens: tokens, log: logger}
+	s := &server{st: st, tokens: tokens, log: logger, seen: newPresence()}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -140,6 +141,7 @@ func (s *server) claim(w http.ResponseWriter, r *http.Request, p auth.Principal)
 	if !decode(w, r, &req) {
 		return
 	}
+	s.seen.polled(p.Name, req.Agents)
 	// The lease owner is the authenticated principal, so one worker cannot
 	// report on another worker's lease.
 	j, err := s.st.Claim(r.Context(), p.Name, req.Agents)
@@ -166,6 +168,7 @@ func (s *server) heartbeat(w http.ResponseWriter, r *http.Request, p auth.Princi
 	if !decode(w, r, &req) {
 		return
 	}
+	s.seen.alive(p.Name)
 	j, err := s.st.Heartbeat(r.Context(), r.PathValue("id"), store.Lease{Owner: p.Name, Attempt: req.Attempt},
 		store.HeartbeatInput{Started: req.Started, AgentSessionID: req.AgentSessionID})
 	if err != nil {
@@ -254,9 +257,10 @@ func (s *server) whoami(w http.ResponseWriter, _ *http.Request, p auth.Principal
 }
 
 // workers lists the workers a job can be aimed at (target_worker), with the
-// names people know the machines by.
+// names people know the machines by, whether each is connected, and the
+// agents it last asked for.
 func (s *server) workers(w http.ResponseWriter, _ *http.Request, _ auth.Principal) {
-	writeJSON(w, http.StatusOK, map[string]any{"workers": s.tokens.Workers()})
+	writeJSON(w, http.StatusOK, map[string]any{"workers": s.seen.view(s.tokens.Workers())})
 }
 
 func (s *server) agents(w http.ResponseWriter, r *http.Request, _ auth.Principal) {

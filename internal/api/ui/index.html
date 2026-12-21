@@ -14,7 +14,7 @@
 <header class="appbar">
   <img src="favicon.svg" alt="" class="logo">
   <h1>ajq キュー</h1>
-  <div id="agents" aria-label="エージェントの状態"></div>
+  <div id="agents" aria-label="エージェントとワーカーの状態"><span id="agent-list"></span><span id="workers"></span></div>
   <span id="whoami" class="user" hidden></span>
   <button id="logout" type="button" class="btn text on-primary" hidden title="トークンを消す">ログアウト</button>
 </header>
@@ -79,6 +79,7 @@
         <input name="title" maxlength="200" placeholder="例: 第5幕の差分を集計して報告書を書く"></label>
       <label class="field">担当 <select name="agent"></select></label>
       <label class="field">実行環境(ワーカー) <select name="target_worker"></select></label>
+      <p id="target-hint" class="hint wide" role="status"></p>
       <label class="field">権限 <select name="permission">
         <option value="read_only">読むだけ(read_only)</option>
         <option value="workspace_write">作業ディレクトリに書き込み可(workspace_write)</option>

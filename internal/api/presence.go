@@ -1,0 +1,77 @@
+package api
+
+import (
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/X1319RAY/agent-job-queue/internal/auth"
+)
+
+// onlineWindow is how recently a worker must have polled or sent a heartbeat
+// to count as connected. Workers poll every few seconds when idle and send a
+// heartbeat every 30 seconds while running a job.
+const onlineWindow = 2 * time.Minute
+
+// presence remembers, in memory only, when each worker last talked to the
+// server and which agents it asked for. It starts empty after a restart and
+// fills in within one poll interval.
+type presence struct {
+	mu   sync.Mutex
+	seen map[string]seenWorker
+	now  func() time.Time
+}
+
+type seenWorker struct {
+	at     time.Time
+	agents []string
+}
+
+func newPresence() *presence {
+	return &presence{seen: map[string]seenWorker{}, now: time.Now}
+}
+
+// polled records a claim request; agents replace what the worker said before.
+func (p *presence) polled(name string, agents []string) {
+	a := append([]string(nil), agents...)
+	sort.Strings(a)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.seen[name] = seenWorker{at: p.now(), agents: a}
+}
+
+// alive records any other sign of life (a heartbeat) without changing agents.
+func (p *presence) alive(name string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s := p.seen[name]
+	s.at = p.now()
+	p.seen[name] = s
+}
+
+type workerView struct {
+	auth.Worker
+	Online   bool       `json:"online"`
+	LastSeen *time.Time `json:"last_seen,omitempty"`
+	Agents   []string   `json:"agents"`
+}
+
+func (p *presence) view(ws []auth.Worker) []workerView {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := p.now()
+	out := make([]workerView, 0, len(ws))
+	for _, w := range ws {
+		v := workerView{Worker: w, Agents: []string{}}
+		if s, ok := p.seen[w.Name]; ok {
+			at := s.at.UTC()
+			v.LastSeen = &at
+			v.Online = now.Sub(s.at) <= onlineWindow
+			if s.agents != nil {
+				v.Agents = s.agents
+			}
+		}
+		out = append(out, v)
+	}
+	return out
+}

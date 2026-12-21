@@ -116,8 +116,15 @@ Job。
 本文なし。Job を返す。
 
 ### `GET /workers`
-`{"workers": [{"name": "ubuntu-worker", "display_name": "DW"}, {"name": "win-worker", "display_name": "MV"}]}`(名前順)。
-worker スコープを持つトークンの一覧。`display_name` は tokens.json の `display_name`、無ければ `name`。
+```json
+{"workers": [
+  {"name": "ubuntu-worker", "display_name": "DW", "online": false, "agents": []},
+  {"name": "win-worker", "display_name": "MV", "online": true, "last_seen": "2026-12-21T12:40:05Z", "agents": ["claude", "codex"]}
+]}
+```
+worker スコープを持つトークンの一覧(名前順)。`display_name` は tokens.json の `display_name`、無ければ `name`。
+`last_seen` はそのワーカーが最後に claim(仕事の問い合わせ)かハートビートを送った時刻、`agents` は最後の claim で名乗った担当、`online` は `last_seen` が 2 分以内かどうか。
+この3つはサーバーのメモリにだけあり、サーバーを再起動すると、各ワーカーが次に問い合わせるまで空になる。
 ブラウザ画面は、担当を「Claude@MV」(担当@表示名)の形で出すのに使う。`jobs:read` が要る。
 
 ### `GET /agents`

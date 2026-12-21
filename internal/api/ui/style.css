@@ -46,6 +46,12 @@ code, kbd, .mono { font-family: "Roboto Mono", ui-monospace, "Cascadia Mono", Co
 .agent::before { content: "● "; }
 .agent.ok::before { color: #8ff0a4; }
 .agent.paused::before { color: #ffd27a; }
+.agent.off { opacity: .7; }
+.agent.off::before { content: "○ "; }
+#agent-list, #workers { display: contents; }
+.hint { margin: 8px 0 0; padding: 8px 12px; border-radius: 8px; font-size: 13px; }
+.hint.ok { background: var(--ok-bg); color: var(--ok); }
+.hint.warn { background: var(--warn-bg); color: var(--warn); }
 .user { padding: 3px 12px; border-radius: 16px; background: rgb(255 255 255 / .16); font-size: 13px; }
 
 /* --- buttons --- */
