@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -45,6 +46,7 @@ func New(st *store.Store, tokens *auth.TokenStore, logger *slog.Logger) http.Han
 	mux.HandleFunc("POST /jobs/{id}/approve", s.authed(s.approve, auth.ScopeApprove))
 	mux.HandleFunc("POST /jobs/{id}/cancel", s.authed(s.cancel, auth.ScopeCancel))
 	mux.HandleFunc("GET /agents", s.authed(s.agents, auth.ScopeRead))
+	mux.HandleFunc("GET /whoami", s.authed(s.whoami, auth.ScopeRead))
 	return mux
 }
 
@@ -235,6 +237,19 @@ func (s *server) cancel(w http.ResponseWriter, r *http.Request, p auth.Principal
 		return
 	}
 	writeJSON(w, http.StatusOK, j)
+}
+
+// whoami tells the browser UI which actions to offer. The server still checks
+// the scope of every request, so this only hides buttons that would fail.
+func (s *server) whoami(w http.ResponseWriter, _ *http.Request, p auth.Principal) {
+	scopes := make([]string, 0, len(p.Scopes))
+	for sc, ok := range p.Scopes {
+		if ok {
+			scopes = append(scopes, sc)
+		}
+	}
+	sort.Strings(scopes)
+	writeJSON(w, http.StatusOK, map[string]any{"name": p.Name, "scopes": scopes})
 }
 
 func (s *server) agents(w http.ResponseWriter, r *http.Request, _ auth.Principal) {

@@ -11,12 +11,14 @@
 <header>
   <h1>ajq キュー</h1>
   <div id="agents" aria-label="エージェントの状態"></div>
+  <span id="whoami" class="muted"></span>
   <button id="logout" type="button" hidden>トークンを消す</button>
 </header>
 
 <section id="login" hidden>
   <form id="login-form">
     <p>読み取りスコープ(<code>jobs:read</code>)を持つトークンを入力してください。
+      <code>jobs:approve</code> / <code>jobs:cancel</code> があれば、詳細欄に承認・取り消しのボタンが出ます。
       このタブを閉じると消えます(<code>sessionStorage</code>)。</p>
     <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="ajq_..." required>
     <button type="submit">表示</button>

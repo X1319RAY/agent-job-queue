@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -79,5 +80,25 @@ func TestUIDoesNotOpenAPI(t *testing.T) {
 	srv := newTestServer(t)
 	if code := get(t, srv.URL+"/jobs").StatusCode; code != 401 {
 		t.Errorf("GET /jobs without token = %d, want 401", code)
+	}
+}
+
+// The UI asks who it is so it can show only the actions the token may take.
+func TestWhoAmIReturnsNameAndScopes(t *testing.T) {
+	srv := newTestServer(t)
+	code, body := call(t, srv, tokReed, "GET", "/whoami", nil)
+	if code != 200 {
+		t.Fatalf("GET /whoami = %d, want 200", code)
+	}
+	if body["name"] != "reed" {
+		t.Errorf("name = %v, want reed", body["name"])
+	}
+	got := fmt.Sprint(body["scopes"])
+	if want := "[jobs:approve jobs:cancel jobs:create jobs:read]"; got != want {
+		t.Errorf("scopes = %s, want %s (sorted)", got, want)
+	}
+
+	if code, _ := call(t, srv, "", "GET", "/whoami", nil); code != 401 {
+		t.Errorf("GET /whoami without token = %d, want 401", code)
 	}
 }

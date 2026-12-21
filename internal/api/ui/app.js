@@ -1,10 +1,12 @@
-// Read-only view of the ajq queue. Text from jobs is untrusted: it is only
-// ever written with textContent, never as HTML.
+// View of the ajq queue, with approve and cancel for tokens that hold those
+// scopes. Text from jobs is untrusted: it is only ever written with
+// textContent, never as HTML.
 "use strict";
 
 const TOKEN_KEY = "ajq.token";
 const $ = (id) => document.getElementById(id);
-const view = { state: "", root: "", selected: "", timer: null, busy: false };
+const view = { state: "", root: "", selected: "", timer: null, busy: false, me: null };
+const TERMINAL = new Set(["succeeded", "dead", "cancelled"]);
 
 function el(tag, attrs, ...children) {
   const e = document.createElement(tag);
@@ -22,10 +24,13 @@ function el(tag, attrs, ...children) {
 
 class Unauthorized extends Error {}
 
-async function api(path) {
+async function api(path, method) {
   const token = sessionStorage.getItem(TOKEN_KEY) || "";
-  const resp = await fetch(path, { headers: { Authorization: "Bearer " + token }, cache: "no-store" });
-  if (resp.status === 401 || resp.status === 403) throw new Unauthorized(resp.status === 401 ? "トークンが正しくありません" : "jobs:read スコープがありません");
+  const resp = await fetch(path, { method: method || "GET", headers: { Authorization: "Bearer " + token }, cache: "no-store" });
+  if (resp.status === 401) throw new Unauthorized("トークンが正しくありません");
+  // A read that is refused means the token is useless here; a refused action
+  // only means this token may not take it.
+  if (resp.status === 403 && !method) throw new Unauthorized("jobs:read スコープがありません");
   if (!resp.ok) {
     let msg = resp.status + " " + resp.statusText;
     try { const b = await resp.json(); if (b.message) msg = b.message; } catch (_) { /* not JSON */ }
@@ -55,12 +60,16 @@ function showLogin(message) {
   stopTimer();
   $("app").hidden = true;
   $("logout").hidden = true;
+  $("whoami").textContent = "";
   $("login").hidden = false;
   $("login-error").textContent = message || "";
   $("token").focus();
 }
 
+function can(scope) { return !!view.me && view.me.scopes.includes(scope); }
+
 function showApp() {
+  view.me = null;
   $("login").hidden = true;
   $("app").hidden = false;
   $("logout").hidden = false;
@@ -83,6 +92,10 @@ async function refresh() {
   if (view.busy) return;
   view.busy = true;
   try {
+    if (!view.me) {
+      view.me = await api("/whoami");
+      $("whoami").textContent = view.me.name;
+    }
     const q = new URLSearchParams({ limit: "200" });
     if (view.state) q.set("state", view.state);
     if (view.root) q.set("root_id", view.root);
@@ -176,6 +189,12 @@ async function renderDetail(id) {
   const dl = el("dl");
   for (const [k, v] of rows) if (v) dl.append(el("dt", {}, k), el("dd", {}, v));
 
+  const actions = el("div", { class: "actions" },
+    j.state === "awaiting_approval" && can("jobs:approve")
+      ? el("button", { type: "button", class: "primary", onclick: () => act(j, "approve") }, "承認") : "",
+    !TERMINAL.has(j.state) && can("jobs:cancel")
+      ? el("button", { type: "button", class: "danger", onclick: () => act(j, "cancel") }, "取り消し") : "");
+
   const parts = [
     el("div", { class: "detail-head" },
       el("h2", {}, "ジョブ詳細"),
@@ -184,6 +203,7 @@ async function renderDetail(id) {
       el("button", { type: "button", onclick: () => select("") }, "閉じる")),
     dl,
   ];
+  if (actions.childElementCount) parts.push(actions);
   if (j.error_class || j.error_message) {
     parts.push(el("h3", {}, "エラー"), el("pre", { class: "error" }, [j.error_class, j.error_message].filter(Boolean).join(": ")));
   }
@@ -211,6 +231,30 @@ async function renderDetail(id) {
   for (const tr of $("jobs").children) {
     tr.classList.toggle("selected", tr.dataset.id === id);
   }
+}
+
+// --- actions ---------------------------------------------------------------
+
+// The confirmation repeats what will run, because approving starts an agent.
+async function act(j, action) {
+  const what = `${j.agent} / ${j.kind} / ${j.mode} / ${j.permission}\n作業ディレクトリ: ${j.workdir}\nID: ${j.id}`;
+  const question = action === "approve"
+    ? `このジョブを承認して実行待ちにしますか?\n\n${what}\n\nプロンプトは詳細欄で確認してください。`
+    : `このジョブを取り消しますか? 元に戻せません。\n\n${what}` +
+      (j.root_id ? "\n\nワークフローの途中のジョブなので、ワークフローはエスカレーションになります。"
+                 : "\n\n終わっていないレビューや修正のジョブも一緒に取り消されます。");
+  if (!confirm(question)) return;
+  try {
+    await api("/jobs/" + encodeURIComponent(j.id) + "/" + action, "POST");
+    $("status").classList.remove("error");
+    $("status").textContent = (action === "approve" ? "承認しました: " : "取り消しました: ") + shortID(j.id);
+  } catch (err) {
+    if (err instanceof Unauthorized) return handleError(err);
+    $("status").textContent = (action === "approve" ? "承認" : "取り消し") + "に失敗しました: " + err.message;
+    $("status").classList.add("error");
+    return;
+  }
+  refresh();
 }
 
 // --- timer -----------------------------------------------------------------

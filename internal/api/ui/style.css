@@ -39,6 +39,9 @@ tbody tr.selected { background: var(--sel); }
   max-height: calc(100vh - 90px); overflow-y: auto; position: sticky; top: 0; }
 .detail-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .detail-head h2 { flex: 1; }
+.actions { display: flex; gap: 8px; margin: 4px 0 8px; }
+button.primary { background: var(--ok); border-color: var(--ok); color: #fff; }
+button.danger { border-color: var(--bad); color: var(--bad); }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 12px 0; }
 dt { color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; }

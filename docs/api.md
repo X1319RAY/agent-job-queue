@@ -6,7 +6,7 @@
 
 | スコープ | 許可される操作 | 想定する担当 |
 | --- | --- | --- |
-| `jobs:read` | `GET /jobs`、`GET /jobs/{id}`、`GET /jobs/{id}/events`、`GET /agents` | 人間、Muse |
+| `jobs:read` | `GET /jobs`、`GET /jobs/{id}`、`GET /jobs/{id}/events`、`GET /agents`、`GET /whoami` | 人間、Muse |
 | `jobs:create` | `POST /jobs`(`queued`。`require_approval` で承認待ちにもできる) | 人間、自分の AI(Muse など) |
 | `jobs:propose` | `POST /jobs`(常に `awaiting_approval`) | 承認を挟みたい依頼主 |
 | `jobs:approve` | `POST /jobs/{id}/approve` | 人間 |
@@ -37,8 +37,8 @@
 `{"status":"ok"}`
 
 ### `GET /ui/`(認証なし)、`GET /`(`/ui/` へリダイレクト)
-読み取り専用のブラウザ画面(HTML / JS / CSS をバイナリに埋め込み)。ページ自体はデータを持たず、
-画面で入力したトークンで下の `GET` の API を呼ぶ。詳細は [operations.md](operations.md#ブラウザで確認する) と [ADR-0006](adr/0006-browser-ui.md)。
+ブラウザ画面(HTML / JS / CSS をバイナリに埋め込み)。ページ自体はデータを持たず、
+画面で入力したトークンで下の API を呼ぶ(一覧と詳細は `GET`、承認と取り消しは `POST /jobs/{id}/approve`・`cancel`)。詳細は [operations.md](operations.md#ブラウザで確認する) と [ADR-0006](adr/0006-browser-ui.md)。
 
 ### `POST /jobs`
 ```json
@@ -111,6 +111,10 @@ Job。
 
 ### `GET /agents`
 `{"agents": [{"agent","paused_until","reason","consecutive_limits","updated_at"}]}`
+
+### `GET /whoami`
+`{"name": "reed", "scopes": ["jobs:approve", "jobs:cancel", "jobs:create", "jobs:read"]}`(スコープは名前順)。
+ブラウザ画面が、出すボタンを決めるために使う。権限の判定は、各操作のときにサーバーが行う。
 
 ## Job の表現
 

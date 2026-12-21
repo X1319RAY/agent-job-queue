@@ -58,6 +58,12 @@ sudo loginctl enable-linger "$USER"   # ログアウト中や再起動後も動�
 ```
 
 - 状態とログ: `systemctl --user status ajq-server`、`journalctl --user -u ajq-server`。
+- チェックアウトから作り直して入れ替えるときは、`scripts/redeploy-server.sh` を使います。手順は次のとおりです。
+  1. ユニットの `ExecStart` にあるバイナリをビルドし直して置き換えます。前のバイナリは `<バイナリ>.old` に残します。
+  2. サービスを再起動し、`/healthz` を確かめます。
+  3. 応答が無ければ、前のバイナリに戻して再起動します。
+
+  ジョブの状態は SQLite に残るので、実行中のジョブは失われません。ワーカーは、数秒の停止中も再試行を続けます。
 - Tailscale のIPがまだ無いうちは待ち受けに失敗します。`Restart=on-failure` で 10 秒ごとに再試行します。
 - `ajq-reap.timer` は 1 分ごとに、期限切れリースを回収します(claim の中でも同じ回収を行うので、止まっていても正しさは保たれます。ワーカーが claim に来ないときに `dead` へ移すためと、状態を見えるようにするための処理です)。
 
@@ -143,6 +149,7 @@ ajq job cancel <id>
 サーバーの `http://<--listen のアドレス>/ui/` を開き、`jobs:read` を持つトークン(人用のトークンファイルの中身)を入力します。
 
 - 表示できるもの: ジョブ一覧(状態で絞り込み、5 秒ごとの自動更新)、ジョブ詳細(プロンプト、結果、エラー)とイベント、ワークフロー単位の表示、エージェントの一時停止状態。
-- 読み取り専用です。承認と取り消しは `ajq job approve` / `ajq job cancel` で行います。
+- トークンに `jobs:approve` があれば `awaiting_approval` のジョブの詳細欄に「承認」、`jobs:cancel` があれば終わっていないジョブに「取り消し」のボタンが出ます。どちらも確認ダイアログの後に実行します。CLI の `ajq job approve` / `ajq job cancel` と同じ操作です。
+- 承認すると、エージェントが実際に動き出します。承認する前に、詳細欄でプロンプト・permission・mode を確かめます。
 - トークンはそのタブの `sessionStorage` にだけ保存され、タブを閉じると消えます。Cookie は使いません。
 - 画面はサーバーと同じアドレスで待ち受けるので、tailnet の内側からだけ開けます。HTTP のままなので、tailnet の外に公開しません。

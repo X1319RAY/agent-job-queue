@@ -95,7 +95,7 @@ export AJQ_URL=http://127.0.0.1:8080 AJQ_TOKEN_FILE=~/.config/ajq/me.token
 ./ajq job list
 ```
 
-ブラウザでは `http://127.0.0.1:8080/ui/` を開き、トークンファイルの中身を入力すると、キューを確認できます(読み取り専用)。
+ブラウザでは `http://127.0.0.1:8080/ui/` を開き、トークンファイルの中身を入力すると、キューを確認できます。トークンに権限があれば、承認と取り消しもできます。
 
 ワーカーは `examples/worker.example.json` を元に設定ファイルを作り、`ajq worker --config worker.json` で起動します。
 本番の構成(systemd、Tailscale ACL、Windows のサインイン時の起動)は [docs/operations.md](docs/operations.md) を参照してください。
@@ -108,14 +108,14 @@ agent-job-queue/
 ├── cmd/ajq/              # バイナリの入口(server / reap / worker / job / token)
 ├── internal/
 │   ├── store/            # SQLite スキーマ、マイグレーション、状態遷移、レビューループ
-│   ├── api/              # HTTP API(net/http)と読み取り専用のブラウザ画面(api/ui/)
+│   ├── api/              # HTTP API(net/http)とブラウザ画面(api/ui/)
 │   ├── auth/             # Bearer トークンとスコープ
 │   ├── client/           # API クライアント(ワーカーと CLI が使う)
 │   ├── adapter/          # CLI ごとのコマンド組み立てと結果判定(claude, codex)
 │   └── worker/           # ワーカー本体、プロセス管理、outbox、偽の CLI テスト
 ├── docs/                 # 要件、設計、状態遷移、API、運用、未決定事項、ADR(reports/ は手元だけ)
 ├── deploy/systemd/       # systemd ユニットの例
-├── scripts/              # リリース用のビルド
+├── scripts/              # リリース用のビルド、サーバーの入れ替え
 ├── examples/             # 設定とジョブのサンプル(ダミー値)
 ├── setup/                # セットアップの質問票(環境記録のひな形)、AI 向けプロンプト、構成ごとの手順書
 ├── AGENTS.md             # AI エージェント向けの作業ルール
@@ -130,6 +130,7 @@ agent-job-queue/
 | 静的検査 | `go vet ./...`、`gofmt -l .` |
 | Windows 向けの確認 | `GOOS=windows go vet ./...` |
 | ビルド | `go build -o ajq ./cmd/ajq` |
+| サーバーを作り直して再起動 | `scripts/redeploy-server.sh`(systemd ユーザーサービス。[docs/operations.md](docs/operations.md)) |
 | リリース | `scripts/build-release.sh v0.1.0` の後に `gh release create`([docs/operations.md](docs/operations.md)) |
 
 Go 1.26 以上が必要です(`go.mod` の `toolchain` 行の版が自動で使われます)。
