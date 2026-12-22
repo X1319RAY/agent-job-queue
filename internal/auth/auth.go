@@ -25,7 +25,7 @@ const (
 	ScopeApprove     = "jobs:approve" // POST /jobs/{id}/approve
 	ScopeCancel      = "jobs:cancel"  // POST /jobs/{id}/cancel
 	ScopeWorker      = "worker"       // claim, heartbeat, complete, fail
-	ScopeTokensWrite = "tokens:write" // POST /tokens (the owner only)
+	ScopeTokensWrite = "tokens:write" // issue tokens and edit display names (the owner only)
 )
 
 var knownScopes = map[string]bool{

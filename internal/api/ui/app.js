@@ -339,7 +339,35 @@ function tokenCard(token) {
       token.worker && el("span", { class: "tag" }, t("tokens.worker")),
       token.name === view.me?.name && el("span", { class: "muted small" }, t("tokens.you"))),
     el("p", { class: "small" }, tokenSummary(token.scopes)),
-    el("div", { class: "token-scopes small" }, ...token.scopes.map(scope => el("code", null, scope))));
+    el("div", { class: "token-scopes small" }, ...token.scopes.map(scope => el("code", null, scope))),
+    can("tokens:write") && displayNameEditor(token));
+}
+
+function displayNameEditor(token) {
+  const input = el("input", { type: "text", value: token.display_name === token.name ? "" : token.display_name,
+    placeholder: token.name, autocomplete: "off" });
+  const save = el("button", { type: "submit", class: "btn small filled" }, t("tokens.save_name"));
+  const status = el("p", { class: "small", role: "status" });
+  const form = el("form", { class: "token-name-form" },
+    el("label", { class: "field" }, t("tokens.display_name"), input),
+    el("div", { class: "actions end" }, save), status);
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    save.disabled = true;
+    status.textContent = "";
+    try {
+      await api("/tokens/" + encodeURIComponent(token.name) + "/display-name", "PUT", { display_name: input.value });
+      view.tokens = (await api("/tokens")).tokens || [];
+      $("token-cards").replaceChildren(...view.tokens.map(tokenCard));
+      refresh();
+    } catch (err) {
+      if (err instanceof Unauthorized) return handleError(err);
+      status.textContent = err.message;
+    } finally {
+      save.disabled = false;
+    }
+  });
+  return el("details", null, el("summary", null, t("tokens.edit_name")), form);
 }
 
 // --- issuing a token (tokens:write) ---
@@ -538,22 +566,26 @@ function setStatus(render, isError) {
 
 // navigator.clipboard needs a secure context, which plain HTTP on a tailnet
 // address is not, so fall back to the older copy command there.
-async function copyText(text) {
+async function copyText(text, status) {
   try {
     if (navigator.clipboard && window.isSecureContext) {
       await navigator.clipboard.writeText(text);
     } else {
       const ta = el("textarea", { readonly: true, class: "offscreen" });
       ta.value = text;
-      document.body.append(ta);
-      ta.select();
-      const ok = document.execCommand("copy");
-      ta.remove();
-      if (!ok) throw new Error("copy refused");
+      (status ? $("reader-dialog") : document.body).append(ta);
+      try {
+        ta.select();
+        if (!document.execCommand("copy")) throw new Error("copy refused");
+      } finally {
+        ta.remove();
+      }
     }
-    toast(() => t("copy.success"));
+    if (status) message(status, () => t("copy.success"));
+    else toast(() => t("copy.success"));
   } catch (_) {
-    toast(() => t("copy.failure"), true);
+    if (status) message(status, () => t("copy.failure"));
+    else toast(() => t("copy.failure"), true);
   }
 }
 
@@ -573,6 +605,10 @@ function showLogin(key) {
   $("whoami").hidden = true;
   $("tokens-btn").hidden = true;
   if ($("tokens-dialog").open) $("tokens-dialog").close();
+  if ($("reader-dialog").open) {
+    finishReader(false);
+    history.replaceState({ ajqDetail: history.state?.ajqDetail }, "");
+  }
   clearTokenResult();
   $("login").hidden = false;
   message($("login-error"), () => key ? t(key) : "");
@@ -740,7 +776,7 @@ function jobRow(j, child) {
   const meta = el("div", { class: "meta" },
     statePill(j.state),
     reviewPill(j.kind === "produce" ? j.review_status : ""),
-    flow(j),
+    el("div", { class: "flow-row" }, flow(j)),
     j.tier && j.tier !== "standard" ? el("span", { class: "tag" }, j.tier) : "",
     permTag(j.permission),
     el("span", { class: "tag mono", title: t("detail.workdir_prefix") + j.workdir }, project(j.workdir)),
@@ -895,6 +931,53 @@ function markdown(src) {
   return blocks;
 }
 
+// The detail panel is replaced on every refresh. A reader owns its
+// opening snapshot and lives outside that panel.
+let reader = null;
+
+function readerButton(kind, text) {
+  const label = t(kind === "result_json" ? "reader.result_json" : "reader.open");
+  return el("button", { type: "button", class: "icon-btn", "data-reader": kind,
+    "aria-label": kind === "result_json" ? label : label + ": " + t(`detail.${kind}`),
+    onclick: () => openReader(kind, text) }, label);
+}
+
+function openReader(kind, text, fromHistory = false) {
+  reader = { kind, text: String(text), id: view.selected };
+  $("reader-title").textContent = t(`detail.${kind}`);
+  const body = $("reader-content");
+  body.className = kind === "answer" ? "md" : "";
+  body.replaceChildren(...(kind === "answer" ? markdown(text) : [el("pre", null, text)]));
+  body.scrollTop = 0;
+  message($("reader-status"), () => "");
+  if (!fromHistory) history.pushState({ ...history.state, ajqReader: kind }, "");
+  $("reader-dialog").showModal();
+  $("reader-close").focus();
+}
+
+function finishReader(restoreFocus = true) {
+  const snapshot = reader;
+  reader = null;
+  $("reader-dialog").close();
+  $("reader-content").replaceChildren();
+  message($("reader-status"), () => "");
+  if (restoreFocus && snapshot?.id === view.selected) {
+    const trigger = $("detail").querySelector(`[data-reader="${snapshot.kind}"]`);
+    (trigger || $("detail")).focus({ preventScroll: true });
+  }
+}
+
+function closeReader() {
+  if (history.state?.ajqReader) history.back();
+  else finishReader();
+}
+
+function readerText(j, kind) {
+  if (kind === "prompt") return j.prompt;
+  if (kind === "result_json") return j.result_json == null ? null : pretty(j.result_json);
+  if (kind === "answer") return parseResult(j.result_json)?.text;
+}
+
 async function renderDetail(id) {
   const [j, ev] = await Promise.all([api("/jobs/" + encodeURIComponent(id)), api("/jobs/" + encodeURIComponent(id) + "/events")]);
   if (view.selected !== id) return;
@@ -905,6 +988,11 @@ async function renderDetail(id) {
   }
   view.detail = { id, j, ev };
   drawDetail(id, j, ev);
+  const kind = history.state?.ajqReader;
+  if (kind && !reader && !$("app").hidden) {
+    const text = readerText(j, kind);
+    if (text != null) openReader(kind, text, true);
+  }
 }
 
 function drawDetail(id, j, ev) {
@@ -914,7 +1002,6 @@ function drawDetail(id, j, ev) {
   const sameJob = box.dataset.id === id;
   const keepScroll = sameJob ? box.scrollTop : 0;
   const answerTop = sameJob ? box.querySelector(".answer")?.scrollTop : 0;
-  const openDetails = new Set([...box.querySelectorAll("details[open]")].map((d) => d.dataset.key));
   const root = j.root_id || j.id;
   const kind = kindLabel(j);
 
@@ -961,7 +1048,7 @@ function drawDetail(id, j, ev) {
       el("button", { type: "button", class: "icon-btn", title: t("action.close_key"), "aria-label": t("action.close"), onclick: closeDetail }, "✕")),
     el("div", { class: "detail-sub" },
       statePill(j.state), reviewPill(j.review_status),
-      flow(j, true), permTag(j.permission),
+      el("div", { class: "flow-row" }, flow(j, true)), permTag(j.permission),
       el("span", { class: "tag mono", title: t("detail.workdir_prefix") + j.workdir }, project(j.workdir)),
       el("span", { class: "muted small" }, ago(j.created_at, t("detail.created_prefix"), t("detail.registered")))),
     el("div", { class: "detail-nav" },
@@ -990,7 +1077,7 @@ function drawDetail(id, j, ev) {
   const result = parseResult(j.result_json);
   const answer = result && typeof result === "object" ? result.text : "";
   if (answer) {
-    parts.push(el("h3", {}, t("detail.answer"), copyButton(answer)), el("div", { class: "answer md" }, ...markdown(answer)));
+    parts.push(el("h3", {}, t("detail.answer"), copyButton(answer), readerButton("answer", answer)), el("div", { class: "answer md" }, ...markdown(answer)));
   }
   if (result && typeof result === "object" && Array.isArray(result.artifacts) && result.artifacts.length) {
     const list = el("ul", { class: "artifacts" });
@@ -998,14 +1085,13 @@ function drawDetail(id, j, ev) {
     parts.push(el("h3", {}, t("detail.artifacts")), list);
     if (result.artifact_dir) parts.push(el("p", { class: "muted mono" }, result.artifact_dir));
   }
-  parts.push(el("h3", {}, t("detail.prompt"), copyButton(j.prompt)), el("pre", {}, j.prompt));
+  parts.push(el("h3", {}, t("detail.prompt"), copyButton(j.prompt), readerButton("prompt", j.prompt)), el("pre", {}, j.prompt));
   if (j.expected_artifacts && j.expected_artifacts.length) {
     parts.push(el("h3", {}, t("detail.expected")), el("pre", {}, j.expected_artifacts.join("\n")));
   }
   parts.push(el("h3", {}, t("detail.details")), dl);
-  if (j.result_json) {
-    parts.push(el("details", { "data-key": "result", open: openDetails.has("result") },
-      el("summary", {}, t("detail.result_json")), el("pre", {}, pretty(j.result_json))));
+  if (j.result_json != null) {
+    parts.push(el("div", { class: "actions" }, readerButton("result_json", pretty(j.result_json))));
   }
 
   const evList = el("ol", { class: "events" });
@@ -1292,11 +1378,19 @@ document.addEventListener("DOMContentLoaded", () => {
   $("token-done").addEventListener("click", clearTokenResult);
   watchFade($("filters"));
   watchFade($("agents"));
+  $("reader-close").addEventListener("click", closeReader);
+  $("reader-copy").addEventListener("click", () => { if (reader) copyText(reader.text, $("reader-status")); });
+  $("reader-dialog").addEventListener("cancel", e => { e.preventDefault(); closeReader(); });
   $("workers-close").addEventListener("click", () => $("workers-dialog").close());
   document.addEventListener("keydown", onKey);
   window.addEventListener("popstate", () => {
     const h = location.hash.match(/^#job=(.+)$/);
-    select(h ? decodeURIComponent(h[1]) : "", true);
+    const id = h ? decodeURIComponent(h[1]) : "";
+    if (reader) {
+      finishReader(id === view.selected);
+      if (id === view.selected && !history.state?.ajqReader) return;
+    }
+    select(id, true);
   });
   document.addEventListener("visibilitychange", () => { if (!document.hidden && !$("app").hidden) refresh(); else stopTimer(); });
 

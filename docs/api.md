@@ -13,7 +13,7 @@
 | `jobs:cancel` | `POST /jobs/{id}/cancel` | 人間 |
 | `models:write` | `PUT /models` | 対応表を管理する人間 |
 | `worker` | claim、heartbeat、complete、fail | ワーカー |
-| `tokens:write` | `POST /tokens`(トークンの発行) | 持ち主(reed)だけ。AI には付けない |
+| `tokens:write` | `POST /tokens`、`PUT /tokens/{name}/display-name` | 持ち主(reed)だけ。AI には付けない |
 
 トークンファイルには、名前・SHA-256 ハッシュ・スコープ(ワーカーには表示名も)だけを書く(`examples/tokens.example.json`)。
 知らないスコープ(以前の `admin` など)があると、サーバーは起動しない。
@@ -180,6 +180,18 @@ GET /tokens
 - **トークンの値が返るのはこの応答の1回だけ。** サーバーは sha256 だけを tokens.json に書き、値はどこにも残さない(ログにも出さない。ログには名前・スコープ・発行した人だけを書く)。
 - サーバーは書く直前に tokens.json を読み直し、新しい項目(と `colors`)を足して、一時ファイルから置き換える。手で足した項目や知らないキーは残る。新しいトークンは再起動なしですぐ使える。
 - 同じ名前があれば `409`(`exists`)、入力が不正なら `400`(`validation`)。
+
+### `PUT /tokens/{name}/display-name`
+
+`tokens:write` が要る。URL の `name` は既存トークンの内部識別子。
+
+```json
+{"display_name": "Claude@DW"}
+```
+
+表示名は前後の空白を除き32文字まで。改行、制御文字、双方向制御文字は不可。空文字で内部識別子を表示する。表示名の重複は許可する。内部識別子で認証・参照するため、表示名でトークンを指定することはできない。
+
+成功時は `200` と `{"name":"Claude"}`。不正入力は `400`、未登録の名前は `404`、保存失敗は `500`。保存後にメモリを更新し、再起動は不要。トークン値、ハッシュ、権限、色、内部識別子、既存ジョブの参照は維持する。
 
 ### `GET /agents`
 `{"agents": [{"agent","paused_until","reason","consecutive_limits","updated_at"}]}`

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -450,8 +451,9 @@ func newFileServer(t *testing.T) (*httptest.Server, string) {
 	path := filepath.Join(t.TempDir(), "tokens.json")
 	cfg := fmt.Sprintf(`{"tokens":[
 		{"name":"owner","sha256":"%s","scopes":["jobs:read","tokens:write"]},
-		{"name":"reed","sha256":"%s","scopes":["jobs:read","jobs:create","jobs:approve","jobs:cancel"]}]}`,
-		auth.HashToken("test-owner"), auth.HashToken(tokReed))
+		{"name":"reed","sha256":"%s","scopes":["jobs:read","jobs:create","jobs:approve","jobs:cancel"]},
+        {"name":"win-worker","sha256":"%s","scopes":["worker"]}]}`,
+		auth.HashToken("test-owner"), auth.HashToken(tokReed), auth.HashToken(tokWorker))
 	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -526,5 +528,51 @@ func TestIssueToken(t *testing.T) {
 		if code, _ := call(t, srv, "test-owner", "POST", "/tokens", tc.body); code != tc.status {
 			t.Errorf("POST /tokens %v: %d, want %d", tc.body, code, tc.status)
 		}
+	}
+}
+
+func TestEditDisplayName(t *testing.T) {
+	srv, path := newFileServer(t)
+	code, job := call(t, srv, tokReed, "POST", "/jobs", newJobBody("rename-history"))
+	if code != 201 {
+		t.Fatal("fixture job creation failed")
+	}
+	jobPath := "/jobs/" + job["id"].(string)
+	_, eventsBefore := call(t, srv, tokReed, "GET", jobPath+"/events", nil)
+	for _, tc := range []struct {
+		token, name string
+		body        map[string]any
+		status      int
+	}{
+		{"", "reed", map[string]any{"display_name": "Claude@DW"}, 401},
+		{tokReed, "reed", map[string]any{"display_name": "Claude@DW"}, 403},
+		{"test-owner", "missing", map[string]any{"display_name": "Claude@DW"}, 404},
+		{"test-owner", "reed", map[string]any{"display_name": nil}, 400},
+		{"test-owner", "reed", map[string]any{"display_name": "x", "name": "new"}, 400},
+		{"test-owner", "reed", map[string]any{"display_name": "Claude@DW"}, 200},
+	} {
+		if code, _ := call(t, srv, tc.token, "PUT", "/tokens/"+tc.name+"/display-name", tc.body); code != tc.status {
+			t.Errorf("rename status = %d, want %d", code, tc.status)
+		}
+	}
+	if code, me := call(t, srv, tokReed, "GET", "/whoami", nil); code != 200 || me["name"] != "reed" {
+		t.Fatal("identity changed")
+	}
+	if code, _ := call(t, srv, "test-owner", "PUT", "/tokens/win-worker/display-name", map[string]any{"display_name": "DW"}); code != 200 {
+		t.Fatal("worker rename failed")
+	}
+	if code, after := call(t, srv, tokReed, "GET", jobPath, nil); code != 200 || after["created_by"] != "reed" || after["target_worker"] != "win-worker" {
+		t.Fatal("existing job references changed")
+	}
+	if code, eventsAfter := call(t, srv, tokReed, "GET", jobPath+"/events", nil); code != 200 || !reflect.DeepEqual(eventsBefore, eventsAfter) {
+		t.Fatal("audit history changed")
+	}
+	if code, _ := call(t, srv, tokWorker, "POST", "/jobs/claim", map[string]any{"agents": []string{"claude"}}); code != 200 {
+		t.Fatal("renamed worker cannot claim existing job")
+	}
+
+	ts, err := auth.LoadFile(path)
+	if err != nil || ts.Tokens()[1].DisplayName != "Claude@DW" {
+		t.Fatal("rename not persisted")
 	}
 }

@@ -51,6 +51,7 @@ func New(st *store.Store, tokens *auth.TokenStore, logger *slog.Logger) http.Han
 	mux.HandleFunc("GET /workers", s.authed(s.workers, auth.ScopeRead))
 	mux.HandleFunc("GET /tokens", s.authed(s.listTokens, auth.ScopeRead))
 	mux.HandleFunc("POST /tokens", s.authed(s.issueToken, auth.ScopeTokensWrite))
+	mux.HandleFunc("PUT /tokens/{name}/display-name", s.authed(s.editDisplayName, auth.ScopeTokensWrite))
 	mux.HandleFunc("GET /models", s.authed(s.models, auth.ScopeRead))
 	mux.HandleFunc("PUT /models", s.authed(s.models, auth.ScopeModelsWrite))
 	s.sessionRoutes(mux)
@@ -339,6 +340,33 @@ func (s *server) issueToken(w http.ResponseWriter, r *http.Request, p auth.Princ
 	s.log.Info("token issued", "name", info.Name, "scopes", strings.Join(info.Scopes, ","), "by", p.Name)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusCreated, map[string]any{"token": tok, "info": info})
+}
+
+func (s *server) editDisplayName(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	var req struct {
+		DisplayName *string `json:"display_name"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	if req.DisplayName == nil {
+		writeErr(w, http.StatusBadRequest, "validation", "display_name is required")
+		return
+	}
+	name := r.PathValue("name")
+	err := s.tokens.SetDisplayName(name, *req.DisplayName)
+	switch {
+	case errors.Is(err, auth.ErrInvalidToken):
+		writeErr(w, http.StatusBadRequest, "validation", err.Error())
+	case errors.Is(err, auth.ErrTokenNotFound):
+		writeErr(w, http.StatusNotFound, "not_found", err.Error())
+	case err != nil:
+		s.log.Error("edit token display name", "name", name)
+		writeErr(w, http.StatusInternalServerError, "internal", "could not save the tokens file")
+	default:
+		s.log.Info("token display name updated", "name", name, "by", p.Name)
+		writeJSON(w, http.StatusOK, map[string]string{"name": name})
+	}
 }
 
 func (s *server) agents(w http.ResponseWriter, r *http.Request, _ auth.Principal) {

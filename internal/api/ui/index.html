@@ -18,10 +18,10 @@
   <img src="favicon.svg" alt="" class="logo">
   <h1 data-i18n="app.title">ajq queue</h1>
   <div id="agents" aria-label="Agent and worker status" data-i18n-aria-label="app.agents"><span id="agent-list"></span><button id="workers" type="button" class="workers-btn" title="Worker configuration and status" data-i18n-title="app.workers"></button></div>
-  <button id="tokens-btn" type="button" class="btn small text on-primary" hidden data-i18n="tokens.title">Tokens</button>
+  <button id="tokens-btn" type="button" class="icon-btn appbar-action" hidden data-i18n="tokens.title">Tokens</button>
   <span id="whoami" class="user" hidden></span>
   <select id="app-lang" class="language" aria-label="Language" data-i18n-aria-label="language.label"><option value="ja">日本語</option><option value="en" selected>English</option></select>
-  <button id="logout" type="button" class="btn text on-primary" hidden title="Clear token" data-i18n-title="app.logout_title" data-i18n="app.logout">Log out</button>
+  <button id="logout" type="button" class="icon-btn appbar-action" hidden title="Clear token" data-i18n-title="app.logout_title" data-i18n="app.logout">Log out</button>
 </header>
 
 <section id="login" hidden>
@@ -70,12 +70,23 @@
       <ul id="jobs" class="jobs"></ul>
       <p id="empty" class="muted empty" hidden data-i18n="jobs.empty">No jobs.</p>
     </section>
-    <aside id="detail" class="card detail" hidden></aside>
+    <aside id="detail" class="card detail" tabindex="-1" hidden></aside>
   </div>
   <button id="new-job" type="button" class="fab" hidden title="n key" data-i18n-title="job.new_key"><span aria-hidden="true">＋</span> <span data-i18n="job.new">New job</span></button>
 </main>
 
 <div id="snackbar" class="snackbar" role="status" aria-live="polite" hidden></div>
+
+<dialog id="reader-dialog" aria-labelledby="reader-title" aria-describedby="reader-note">
+  <div class="reader-head">
+    <h2 id="reader-title"></h2>
+    <button id="reader-copy" type="button" class="btn outlined" data-i18n="copy.button">Copy</button>
+    <button id="reader-close" type="button" class="btn filled" data-i18n="action.close" autofocus>Close</button>
+  </div>
+  <p id="reader-note" class="muted small" data-i18n="reader.note">Snapshot at opening. Reopen to see the latest content.</p>
+  <p id="reader-status" class="small" role="status"></p>
+  <div id="reader-content" tabindex="0" role="region" aria-labelledby="reader-title"></div>
+</dialog>
 
 <dialog id="job-dialog" aria-labelledby="job-form-title">
   <form id="job-form" autocomplete="off">

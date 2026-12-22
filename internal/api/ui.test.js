@@ -341,3 +341,29 @@ test("session list and detail show history and degraded handoffs", async () => {
   assert.match(page,/continue/);
   assert.doesNotMatch(page,/Rotate session/);
 });
+
+test("display name editor targets the immutable token name and preserves input on failure", async () => {
+  const { context } = tokenUI(["jobs:read", "tokens:write"]);
+  const calls = [];
+  context.el = (tag, attrs, ...children) => ({
+    tag, attrs, children, value: attrs?.value, addEventListener(_, handler) { this.submit = handler; },
+  });
+  context.api = async (...args) => { calls.push(args); throw new Error("save failed"); };
+  const editor = context.displayNameEditor({ name: "Claude", display_name: "Claude" });
+  const form = editor.children[1];
+  const input = form.children[0].children[1];
+  input.value = "Claude@DW";
+  await form.submit({ preventDefault() {} });
+  assert.equal(calls[0][0], "/tokens/Claude/display-name");
+  assert.equal(calls[0][1], "PUT");
+  assert.equal(calls[0][2].display_name, "Claude@DW");
+  assert.equal(input.value, "Claude@DW");
+  assert.equal(form.children[2].textContent, "save failed");
+  assert.equal(form.children[1].children[0].disabled, false);
+  for (const editable of [false, true]) {
+    context.can = () => editable;
+    context.tokenAvatar = () => ({});
+    const card = context.tokenCard({ name: "Claude", display_name: "Claude", scopes: [] });
+    assert.equal(!!card.children[3], editable);
+  }
+});
