@@ -5,7 +5,9 @@
 
 const TOKEN_KEY = "ajq.token";
 const $ = (id) => document.getElementById(id);
-const view = { state: "", root: "", search: "", selected: "", timer: null, busy: false, me: null,
+const PAGE_SIZE = 10;
+const MAX_LIST_LIMIT = 1000;
+const view = { pages: 1, state: "", root: "", search: "", selected: "", timer: null, busy: false, me: null,
   lanes: [], laneTab: false, laneID: "", jobs: [], byId: new Map(), agents: [], workers: [], tokens: [], worker: "*", pending: 0 };
 const TERMINAL = new Set(["succeeded", "dead", "cancelled"]);
 const KNOWN_AGENTS = ["claude", "codex"];
@@ -640,9 +642,17 @@ function handleError(err) {
 
 // --- list ------------------------------------------------------------------
 
+function isFiltered() {
+  return view.state || view.root || view.worker !== "*" || view.search.trim();
+}
+
+function listLimit() {
+  return Math.min(PAGE_SIZE * view.pages, MAX_LIST_LIMIT);
+}
+
 function jobListQuery() {
-  const filtered = view.state || view.root || view.worker !== "*" || view.search.trim();
-  const q = new URLSearchParams({ limit: filtered ? "200" : "5" });
+  const filtered = isFiltered();
+  const q = new URLSearchParams({ limit: filtered ? "200" : String(listLimit()) });
   if (!filtered) q.set("include_reviews", "true");
   if (view.state) q.set("state", view.state);
   if (view.root) q.set("root_id", view.root);
@@ -651,9 +661,17 @@ function jobListQuery() {
 
 function changeLocalFilter(field, value) {
   const previous = jobListQuery();
+  if (view[field] !== value) view.pages = 1;
   view[field] = value;
   renderJobs();
   if (jobListQuery() !== previous) refresh();
+}
+
+function loadMore() {
+  if (isFiltered() || listLimit() >= MAX_LIST_LIMIT || $("more").hidden) return;
+  view.pages++;
+  $("more").hidden = true;
+  refresh();
 }
 
 async function refresh() {
@@ -823,6 +841,9 @@ function renderJobs() {
   list.replaceChildren(...rows.map(([j, child]) => jobRow(j, child)));
   $("empty").hidden = rows.length > 0;
   $("empty").textContent = view.jobs.length ? t("jobs.no_match") : t("jobs.empty");
+  const limit = listLimit();
+  $("more").hidden = !!isFiltered() || limit >= MAX_LIST_LIMIT ||
+    view.jobs.filter(j => j.kind !== "review").length < limit;
 }
 
 // --- detail ----------------------------------------------------------------
@@ -861,14 +882,18 @@ function step(delta) {
 }
 
 function setRoot(root) {
+  if (view.root !== root) view.pages = 1;
   view.root = root;
+  if (isFiltered()) $("more").hidden = true;
   $("root-filter").hidden = !root;
   $("root-id").textContent = root ? shortID(root) : "";
   refresh();
 }
 
 function setState(state) {
+  if (view.state !== state) view.pages = 1;
   view.state = state;
+  if (isFiltered()) $("more").hidden = true;
   renderFilters();
   refresh();
 }
@@ -1384,6 +1409,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("search").addEventListener("input", (e) => { changeLocalFilter("search", e.target.value); });
   $("root-clear").addEventListener("click", () => setRoot(""));
   $("refresh").addEventListener("click", refresh);
+  $("more").addEventListener("click", loadMore);
   $("help-btn").addEventListener("click", () => $("help").toggleAttribute("hidden"));
   $("auto").addEventListener("change", scheduleTimer);
   $("new-job").addEventListener("click", () => openNewJob(null, false));

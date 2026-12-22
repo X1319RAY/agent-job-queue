@@ -44,7 +44,11 @@ test("refresh preserves list position and selected job after fetching", async ()
   vm.runInContext(`
     view.me = {};
     view.selected = "job1";
-    api = async () => ({});
+    view.pages = 2;
+    api = async path => {
+      if (path.startsWith("/jobs?limit=")) globalThis.listRequest = path;
+      return {};
+    };
     renderWorkers = renderWorkerFilter = renderAgents = renderPending = setStatus = scheduleTimer = () => {};
     renderDetail = async id => { globalThis.detail = id; };
     handleError = err => { throw err; };
@@ -53,6 +57,7 @@ test("refresh preserves list position and selected job after fetching", async ()
   assert.equal(page.scrollTop, 620);
   assert.equal(jobs.scrollTop, 85);
   assert.equal(context.detail, "job1");
+  assert.equal(context.listRequest, "/jobs?limit=20&include_reviews=true");
 });
 
 test("tier and direct model inputs share agent suggestions and allow custom names", () => {
@@ -380,13 +385,15 @@ test("display name editor targets the immutable token name and preserves input o
   }
 });
 
-test("default list requests five non-reviews and filtered history retains 200 jobs", () => {
+test("default list requests ten non-reviews and filtered history retains 200 jobs", () => {
   const context = vm.createContext({ document: { addEventListener() {} }, URLSearchParams,
     localStorage: { getItem: () => "en" }, navigator: { language: "en" } });
   vm.runInContext(read("i18n.js").toString(), context);
   vm.runInContext(read("app.js").toString(), context);
   const query = () => new URLSearchParams(vm.runInContext("jobListQuery()", context));
-  assert.equal(query().get("limit"), "5");
+  assert.equal(query().get("limit"), "10");
+  vm.runInContext("view.pages = 2", context);
+  assert.equal(query().get("limit"), "20");
   assert.equal(query().get("include_reviews"), "true");
   for (const [field, value, reset] of [["state", "queued", ""], ["root", "root1", ""],
     ["worker", "win", "*"], ["search", "older job", ""]]) {
@@ -395,4 +402,45 @@ test("default list requests five non-reviews and filtered history retains 200 jo
     assert.equal(query().has("include_reviews"), false);
     vm.runInContext("view." + field + " = " + JSON.stringify(reset), context);
   }
+});
+
+test("older jobs button counts non-reviews, resets on filters and caps at 1000", () => {
+  const nodes = { jobs: { replaceChildren() {} }, empty: {}, more: {} };
+  const context = vm.createContext({ document: { addEventListener() {}, getElementById: id => nodes[id] ||= {} },
+    URLSearchParams, localStorage: { getItem: () => "en" }, navigator: { language: "en" } });
+  vm.runInContext(read("i18n.js").toString(), context);
+  vm.runInContext(read("app.js").toString(), context);
+  vm.runInContext(`
+    jobRow = () => ({});
+    renderFilters = () => {};
+    refresh = () => { globalThis.request = jobListQuery(); };
+    view.jobs = Array.from({length: 9}, (_, i) => ({id: String(i), kind: "produce"}));
+    view.jobs.push({id: "r", kind: "review"});
+    renderJobs();
+  `, context);
+  assert.equal(nodes.more.hidden, true);
+  vm.runInContext('view.jobs.push({id: "f", kind: "fix"}); renderJobs()', context);
+  assert.equal(nodes.more.hidden, false);
+  assert.match(read("index.html").toString(), /id="more"[^>]*hidden[^>]*data-i18n="jobs.more"/);
+  assert.match(read("app.js").toString(), /\$\("more"\)\.addEventListener\("click", loadMore\)/);
+  context.loadMore();
+  assert.equal(new URLSearchParams(context.request).get("limit"), "20");
+  context.renderJobs();
+  assert.equal(nodes.more.hidden, true);
+  for (const [change, clear] of [
+    ['setState("queued")', 'setState("")'],
+    ['setRoot("root1")', 'setRoot("")'],
+    ['changeLocalFilter("worker", "win")', 'changeLocalFilter("worker", "*")'],
+    ['changeLocalFilter("search", "older")', 'changeLocalFilter("search", "")'],
+  ]) {
+    vm.runInContext("view.pages = 2; " + change + "; renderJobs()", context);
+    assert.equal(vm.runInContext("view.pages", context), 1);
+    assert.equal(nodes.more.hidden, true);
+    assert.equal(new URLSearchParams(context.jobListQuery()).get("limit"), "200");
+    vm.runInContext(clear, context);
+    assert.equal(new URLSearchParams(context.jobListQuery()).get("limit"), "10");
+  }
+  vm.runInContext('view.pages = 100; view.jobs = Array.from({length: 1000}, (_, i) => ({id: String(i), kind: "produce"})); renderJobs()', context);
+  assert.equal(nodes.more.hidden, true);
+  assert.equal(new URLSearchParams(context.jobListQuery()).get("limit"), "1000");
 });
