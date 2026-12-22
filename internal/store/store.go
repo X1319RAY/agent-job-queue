@@ -222,15 +222,26 @@ func (s *Store) List(ctx context.Context, f ListFilter) ([]Job, error) {
 		where = append(where, "root_id = ?")
 		args = append(args, f.RootID)
 	}
-	q := `SELECT ` + jobColumns + ` FROM jobs`
-	if len(where) > 0 {
-		q += " WHERE " + strings.Join(where, " AND ")
-	}
 	limit := f.Limit
 	if limit <= 0 || limit > 1000 {
 		limit = 100
 	}
-	q += fmt.Sprintf(" ORDER BY created_at DESC, id DESC LIMIT %d", limit)
+	order := " ORDER BY created_at DESC, id DESC"
+	if f.IncludeReviews {
+		where = append(where, "kind != 'review'")
+	}
+	selection := ` FROM jobs`
+	if len(where) > 0 {
+		selection += " WHERE " + strings.Join(where, " AND ")
+	}
+	selection += order + fmt.Sprintf(" LIMIT %d", limit)
+	q := `SELECT ` + jobColumns + selection
+	if f.IncludeReviews {
+		q = `WITH latest AS (SELECT id` + selection + `)
+			SELECT ` + jobColumns + ` FROM jobs
+			WHERE id IN (SELECT id FROM latest)
+			   OR (kind = 'review' AND parent_id IN (SELECT id FROM latest))` + order
+	}
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err

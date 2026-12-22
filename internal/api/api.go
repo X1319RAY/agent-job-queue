@@ -136,7 +136,7 @@ func (s *server) createJob(w http.ResponseWriter, r *http.Request, p auth.Princi
 func (s *server) listJobs(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
-	jobs, err := s.st.List(r.Context(), store.ListFilter{LaneID: q.Get("lane_id"), State: q.Get("state"), RootID: q.Get("root_id"), Limit: limit})
+	jobs, err := s.st.List(r.Context(), store.ListFilter{LaneID: q.Get("lane_id"), State: q.Get("state"), RootID: q.Get("root_id"), Limit: limit, IncludeReviews: q.Get("include_reviews") == "true"})
 	if err != nil {
 		s.storeErr(w, err)
 		return

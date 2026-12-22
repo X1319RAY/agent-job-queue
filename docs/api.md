@@ -81,8 +81,9 @@
 - `expected_artifacts` は成果物ディレクトリからの相対パス(`/` 区切り、`..` 不可)。
 - 応答: 新規なら 201、同じ `idempotency_key` が既にあれば既存のジョブを 200 で返す(JSON の読み取り後、ジョブ内容の検証やレーンの解決より先に照合するため、再送内容の違いや不正は検証しない)。
 
-### `GET /jobs?state=&root_id=&limit=`
+### `GET /jobs?state=&root_id=&limit=&include_reviews=`
 `{"jobs": [Job...]}`。新しい順。`limit` の既定は 100、最大 1000。
+- `include_reviews=true` の場合は、レビュー以外の最新 `limit` 件を選び、その各ジョブを `parent_id` で参照するレビューを追加します。追加のレビューは件数制限および絞り込みの対象外です。省略時は従来どおり全種別を数えます。
 
 ### `GET /jobs/{id}`
 Job。

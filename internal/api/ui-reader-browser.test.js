@@ -92,7 +92,7 @@ const fixture = String.raw`document.addEventListener("DOMContentLoaded", async (
       job.state = job.state === "running" ? "succeeded" : "running";
       job.prompt += "\nupdated";
       job.result_json = {text: job.result_json.text + "\nupdated"};
-      await new Promise(resolve=>setTimeout(resolve,5100));
+      await new Promise(resolve=>setTimeout(resolve,60100));
       verify($("reader-dialog").open && body.firstChild===node && body.scrollTop===top && selection.toString()===selected, "snapshot "+kind+" open="+$("reader-dialog").open+" node="+(body.firstChild===node)+" scroll="+body.scrollTop+" expected="+top+" selection="+selection.toString()+" expected="+selected);
       verify(reader.text === openingText, "snapshot text " + kind);
       $("reader-copy").click();
@@ -123,7 +123,7 @@ for (const theme of ["light", "dark"]) for (const size of ["390,844", "1280,900"
       const html = fs.readFileSync(path.join(__dirname, "ui", "index.html"), "utf8");
       fs.writeFileSync(path.join(dir, "index.html"), html.replace("<html ", `<html data-test-theme="${theme}" `).replace("</body>", "<script>" + fixture + "</script></body>"));
       const args = ["--headless", "--disable-gpu", "--no-first-run", "--user-data-dir=" + path.join(dir, "profile"),
-        "--window-size=" + size, "--virtual-time-budget=22000", "--dump-dom", "file://" + path.join(dir, "index.html")];
+        "--window-size=" + size, "--virtual-time-budget=190000", "--dump-dom", "file://" + path.join(dir, "index.html")];
       if (theme === "dark") args.unshift("--force-dark-mode");
       if (process.env.AJQ_CHROME_NO_SANDBOX === "1") args.unshift("--no-sandbox");
       const run = spawnSync(chrome, args, { encoding: "utf8", timeout: 60000, maxBuffer: 8 * 1024 * 1024 });

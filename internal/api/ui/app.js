@@ -640,9 +640,26 @@ function handleError(err) {
 
 // --- list ------------------------------------------------------------------
 
+function jobListQuery() {
+  const filtered = view.state || view.root || view.worker !== "*" || view.search.trim();
+  const q = new URLSearchParams({ limit: filtered ? "200" : "5" });
+  if (!filtered) q.set("include_reviews", "true");
+  if (view.state) q.set("state", view.state);
+  if (view.root) q.set("root_id", view.root);
+  return q.toString();
+}
+
+function changeLocalFilter(field, value) {
+  const previous = jobListQuery();
+  view[field] = value;
+  renderJobs();
+  if (jobListQuery() !== previous) refresh();
+}
+
 async function refresh() {
   if (view.busy) return;
   view.busy = true;
+  const q = jobListQuery();
   try {
     if (!view.me) {
       view.me = await api("/whoami");
@@ -652,9 +669,6 @@ async function refresh() {
       $("new-job").hidden = !canSubmit();
       $("approval-note").hidden = can("jobs:create");
     }
-    const q = new URLSearchParams({ limit: "200" });
-    if (view.state) q.set("state", view.state);
-    if (view.root) q.set("root_id", view.root);
     const [jobs, agents, pending, workers, lanes] = await Promise.all([
       api("/jobs?" + q), api("/agents"), api("/jobs?state=awaiting_approval&limit=1000"), api("/workers"), api("/sessions")]);
     // Snapshot after the requests so scrolling while they were pending is kept.
@@ -682,6 +696,7 @@ async function refresh() {
   } finally {
     view.busy = false;
   }
+  if (jobListQuery() !== q) return refresh();
   scheduleTimer();
 }
 
@@ -1272,13 +1287,23 @@ async function submitJob(e) {
   }
 }
 
+// The header is sticky and its height varies (agent chips wrap on desktop,
+// phones differ), so CSS reads the real height from --appbar-h.
+function trackAppbarHeight() {
+  const bar = document.querySelector(".appbar");
+  if (!bar || typeof ResizeObserver === "undefined") return;
+  const set = () => document.documentElement.style.setProperty("--appbar-h", bar.offsetHeight + "px");
+  new ResizeObserver(set).observe(bar);
+  set();
+}
+
 // --- keyboard --------------------------------------------------------------
 
 function onKey(e) {
   if ($("app").hidden || document.querySelector("dialog[open]") || e.ctrlKey || e.metaKey || e.altKey) return;
   const t = e.target;
   if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) {
-    if (e.key === "Escape" && t.id === "search") { t.value = ""; view.search = ""; renderJobs(); t.blur(); }
+    if (e.key === "Escape" && t.id === "search") { t.value = ""; changeLocalFilter("search", ""); t.blur(); }
     return;
   }
   const keys = {
@@ -1301,7 +1326,7 @@ function stopTimer() { clearTimeout(view.timer); view.timer = null; }
 
 function scheduleTimer() {
   stopTimer();
-  if ($("auto").checked && !$("app").hidden && !document.hidden) view.timer = setTimeout(refresh, 5000);
+  if ($("auto").checked && !$("app").hidden && !document.hidden) view.timer = setTimeout(refresh, 60000);
 }
 
 function changeLanguage(lang) {
@@ -1355,8 +1380,8 @@ document.addEventListener("DOMContentLoaded", () => {
   for (const c of $("filters").querySelectorAll(".chip")) {
     c.addEventListener("click", () => setState(c.dataset.state === view.state && c.dataset.state ? "" : c.dataset.state));
   }
-  $("worker-filter").addEventListener("change", (e) => { view.worker = e.target.value; renderJobs(); });
-  $("search").addEventListener("input", (e) => { view.search = e.target.value; renderJobs(); });
+  $("worker-filter").addEventListener("change", (e) => { changeLocalFilter("worker", e.target.value); });
+  $("search").addEventListener("input", (e) => { changeLocalFilter("search", e.target.value); });
   $("root-clear").addEventListener("click", () => setRoot(""));
   $("refresh").addEventListener("click", refresh);
   $("help-btn").addEventListener("click", () => $("help").toggleAttribute("hidden"));
@@ -1383,6 +1408,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("reader-dialog").addEventListener("cancel", e => { e.preventDefault(); closeReader(); });
   $("workers-close").addEventListener("click", () => $("workers-dialog").close());
   document.addEventListener("keydown", onKey);
+  trackAppbarHeight();
   window.addEventListener("popstate", () => {
     const h = location.hash.match(/^#job=(.+)$/);
     const id = h ? decodeURIComponent(h[1]) : "";

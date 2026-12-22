@@ -251,3 +251,52 @@ func TestWorkflowChildrenFollowTargetWorker(t *testing.T) {
 		t.Fatalf("fix kind=%s target=%q", fix.Kind, fix.TargetWorker)
 	}
 }
+
+func TestListIncludesReviewsOfLatestNonReviews(t *testing.T) {
+	s, clk, _ := newTestStore(t)
+	ctx := context.Background()
+	old := mustCreate(t, s, produceJob("old"))
+	completeNext(t, s, "win", []string{"claude"}, `{"text":"old"}`, "old")
+	clk.Advance(time.Second)
+	root := mustCreate(t, s, produceJob("root"))
+	completeNext(t, s, "win", []string{"claude"}, `{"text":"new"}`, "new")
+	for i := 0; i < 4; i++ {
+		clk.Advance(time.Second)
+		mustCreate(t, s, produceJob(fmt.Sprintf("new-%d", i)))
+	}
+	jobs, err := s.List(ctx, ListFilter{Limit: 5, IncludeReviews: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 6 {
+		t.Fatalf("got %d jobs, want five non-reviews and one review", len(jobs))
+	}
+	for _, j := range jobs {
+		if j.ID == old.ID || (j.Kind == KindReview && j.ParentID != root.ID) {
+			t.Fatalf("unexpected old job or review: %s", j.ID)
+		}
+	}
+	legacy, err := s.List(ctx, ListFilter{Limit: 5})
+	if err != nil || len(legacy) != 5 {
+		t.Fatalf("legacy listing: %d, %v", len(legacy), err)
+	}
+}
+
+func TestListIncludesReviewOfLatestFix(t *testing.T) {
+	s, clk, _ := newTestStore(t)
+	ctx := context.Background()
+	mustCreate(t, s, produceJob("root"))
+	clk.Advance(time.Second)
+	completeNext(t, s, "win", []string{"claude"}, `{"text":"v1"}`, "sess")
+	clk.Advance(time.Second)
+	completeNext(t, s, "win", []string{"codex"}, reviewResult("changes_requested", "a"), "")
+	clk.Advance(time.Second)
+	fix := completeNext(t, s, "win", []string{"claude"}, `{"text":"v2"}`, "sess")
+	jobs, err := s.List(ctx, ListFilter{Limit: 1, IncludeReviews: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 2 || jobs[0].Kind != KindReview || jobs[0].ParentID != fix.ID || jobs[1].ID != fix.ID {
+		t.Fatalf("wanted only the fix and its own review, got %+v", jobs)
+	}
+}

@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 
-test("five-second refresh redraws detail while leaving each reader snapshot intact", async () => {
+test("one-minute refresh redraws detail while leaving each reader snapshot intact", async () => {
   const content = { scrollTop: 0, replaceChildren(...nodes) { this.nodes = nodes; this.scrollTop = 0; } };
   const dialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
   const nodes = {
@@ -34,7 +34,7 @@ test("five-second refresh redraws detail while leaving each reader snapshot inta
     const original = content.nodes;
     content.scrollTop = 240;
     context.scheduleTimer();
-    assert.equal(scheduled.delay, 5000);
+    assert.equal(scheduled.delay, 60000);
     const draws = context.draws || 0;
     await scheduled.fn();
     assert.equal(context.draws, draws + 1);

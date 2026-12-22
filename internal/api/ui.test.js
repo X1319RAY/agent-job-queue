@@ -4,6 +4,18 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const read = name => fs.readFileSync(__dirname + "/ui/" + name);
 
+test("j/k scrolling keeps the selected row clear of the sticky header and the FAB", () => {
+  const css = read("style.css").toString();
+  const js = read("app.js").toString();
+  assert.match(css, /\.appbar \{[^}]*position: sticky; top: 0/);
+  assert.match(css, /html \{[^}]*scroll-padding-top: calc\(var\(--appbar-h\) \+ \d+px\)/);
+  assert.match(css, /html \{[^}]*scroll-padding-bottom: var\(--fab-space\)/);
+  assert.match(css, /\.detail \{[^}]*position: sticky; top: calc\(var\(--appbar-h\)/);
+  assert.match(js, /row\.scrollIntoView\(\{ block: "nearest" \}\)/);
+  assert.match(js, /setProperty\("--appbar-h", bar\.offsetHeight \+ "px"\)/);
+  assert.match(js, /trackAppbarHeight\(\);/);
+});
+
 test("installed app links square PNG icons", () => {
   const html = read("index.html").toString();
   assert.match(html, /rel="manifest" href="manifest.webmanifest"/);
@@ -365,5 +377,22 @@ test("display name editor targets the immutable token name and preserves input o
     context.tokenAvatar = () => ({});
     const card = context.tokenCard({ name: "Claude", display_name: "Claude", scopes: [] });
     assert.equal(!!card.children[3], editable);
+  }
+});
+
+test("default list requests five non-reviews and filtered history retains 200 jobs", () => {
+  const context = vm.createContext({ document: { addEventListener() {} }, URLSearchParams,
+    localStorage: { getItem: () => "en" }, navigator: { language: "en" } });
+  vm.runInContext(read("i18n.js").toString(), context);
+  vm.runInContext(read("app.js").toString(), context);
+  const query = () => new URLSearchParams(vm.runInContext("jobListQuery()", context));
+  assert.equal(query().get("limit"), "5");
+  assert.equal(query().get("include_reviews"), "true");
+  for (const [field, value, reset] of [["state", "queued", ""], ["root", "root1", ""],
+    ["worker", "win", "*"], ["search", "older job", ""]]) {
+    vm.runInContext("view." + field + " = " + JSON.stringify(value), context);
+    assert.equal(query().get("limit"), "200");
+    assert.equal(query().has("include_reviews"), false);
+    vm.runInContext("view." + field + " = " + JSON.stringify(reset), context);
   }
 });

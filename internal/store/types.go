@@ -154,10 +154,11 @@ type FailInput struct {
 }
 
 type ListFilter struct {
-	LaneID string
-	State  string
-	RootID string
-	Limit  int
+	LaneID         string
+	State          string
+	RootID         string
+	Limit          int
+	IncludeReviews bool
 }
 
 type Event struct {

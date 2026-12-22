@@ -12,6 +12,7 @@
   --shadow-1: 0 1px 2px rgb(0 0 0 / .12), 0 1px 3px 1px rgb(0 0 0 / .06);
   --shadow-3: 0 4px 8px 3px rgb(0 0 0 / .12), 0 1px 3px rgb(0 0 0 / .2);
   --radius: 12px;
+  --appbar-h: 64px; /* app.js keeps this equal to the real (sticky, possibly wrapping) header height */
   --fab-space: 112px; /* FAB height (~56px) + its bottom offset (24px) + a gap */
   font-family: Roboto, "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", "Segoe UI", system-ui, sans-serif;
   font-size: 14px; line-height: 1.45;
@@ -29,6 +30,8 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+/* scrollIntoView (j/k) must not leave a row under the sticky header or the FAB. */
+html { scroll-padding-top: calc(var(--appbar-h) + 8px); scroll-padding-bottom: var(--fab-space); }
 body { margin: 0; background: var(--surface); color: var(--on-surface); -webkit-tap-highlight-color: transparent; }
 h1 { font-size: 20px; font-weight: 500; margin: 0; letter-spacing: .01em; }
 h2 { font-size: 18px; font-weight: 500; margin: 0; }
@@ -187,8 +190,8 @@ kbd { border: 1px solid var(--outline); border-bottom-width: 2px; border-radius:
 
 /* --- detail --- */
 /* The bottom padding lets the end of the detail scroll above the "新規ジョブ" FAB, which floats over this corner. */
-.detail { width: min(600px, 46vw); flex: none; padding: 20px 22px var(--fab-space); position: sticky; top: 72px;
-  max-height: calc(100vh - 92px); overflow-y: auto; }
+.detail { width: min(600px, 46vw); flex: none; padding: 20px 22px var(--fab-space); position: sticky; top: calc(var(--appbar-h) + 8px);
+  max-height: calc(100vh - var(--appbar-h) - 28px); overflow-y: auto; }
 .detail-head { display: flex; gap: 12px; align-items: flex-start; }
 /* Titles guessed from a prompt can be long; two lines here, the full text is in the prompt section. */
 .detail-head h2 { flex: 1; min-width: 0; font-size: 20px; line-height: 1.35; overflow-wrap: anywhere;

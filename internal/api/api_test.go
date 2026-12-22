@@ -576,3 +576,30 @@ func TestEditDisplayName(t *testing.T) {
 		t.Fatal("rename not persisted")
 	}
 }
+
+func TestListIncludeReviews(t *testing.T) {
+	srv := newTestServer(t)
+	body := newJobBody("reviewed")
+	body["auto_review"] = true
+	code, root := call(t, srv, tokReed, "POST", "/jobs", body)
+	if code != 201 {
+		t.Fatalf("create: %d", code)
+	}
+	id := root["id"].(string)
+	code, _ = call(t, srv, tokWorker, "POST", "/jobs/claim", map[string]any{"agents": []string{"claude"}})
+	if code != 200 {
+		t.Fatalf("claim: %d", code)
+	}
+	code, _ = call(t, srv, tokWorker, "POST", "/jobs/"+id+"/complete", map[string]any{"attempt": 1, "result": map[string]any{"text": "ok"}})
+	if code != 200 {
+		t.Fatalf("complete: %d", code)
+	}
+	code, out := call(t, srv, tokReed, "GET", "/jobs?limit=1&include_reviews=true", nil)
+	if code != 200 || len(out["jobs"].([]any)) != 2 {
+		t.Fatalf("review-inclusive listing: %d %v", code, out)
+	}
+	code, out = call(t, srv, tokReed, "GET", "/jobs?limit=1", nil)
+	if code != 200 || len(out["jobs"].([]any)) != 1 {
+		t.Fatalf("legacy listing: %d %v", code, out)
+	}
+}
