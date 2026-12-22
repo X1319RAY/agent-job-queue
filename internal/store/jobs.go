@@ -336,6 +336,27 @@ func (s *Store) Claim(ctx context.Context, worker string, agents []string) (*Job
 // (compared as path text; the worker still resolves symlinks before running).
 // No roots means no restriction, which keeps older workers working.
 func (s *Store) ClaimIn(ctx context.Context, worker string, agents, roots []string, features ...string) (*Job, error) {
+	return s.ClaimFor(ctx, worker, ClaimFilter{Agents: agents, Roots: roots, Features: features})
+}
+
+// ClaimFilter says which queued jobs a claim may take.
+type ClaimFilter struct {
+	Agents []string
+	Roots  []string // workdir roots; empty means any
+	// Permissions limits the claim to these permissions; empty means any. A
+	// worker whose write slots are full asks for read_only only.
+	Permissions []string
+	Features    []string
+}
+
+// ClaimFor is Claim with every filter.
+func (s *Store) ClaimFor(ctx context.Context, worker string, f ClaimFilter) (*Job, error) {
+	agents, roots := f.Agents, f.Roots
+	for _, p := range f.Permissions {
+		if p != PermReadOnly && p != PermWorkspaceWrite {
+			return nil, validationErr("unknown permission %q", p)
+		}
+	}
 	if len(agents) == 0 {
 		return nil, validationErr("agents must not be empty")
 	}
@@ -345,7 +366,7 @@ func (s *Store) ClaimIn(ctx context.Context, worker string, agents, roots []stri
 		if _, err := s.reapTx(ctx, tx, now); err != nil {
 			return err
 		}
-		id, err := nextClaimable(ctx, tx, now, worker, agents, roots, slices.Contains(features, "session_lanes"))
+		id, err := nextClaimable(ctx, tx, now, worker, agents, roots, f.Permissions, slices.Contains(f.Features, "session_lanes"))
 		if err != nil || id == "" {
 			return err
 		}
@@ -374,11 +395,18 @@ func (s *Store) ClaimIn(ctx context.Context, worker string, agents, roots []stri
 }
 
 // nextClaimable returns the oldest job worker may take now, or "" if none.
-func nextClaimable(ctx context.Context, tx *sql.Tx, now int64, worker string, agents, roots []string, lanes bool) (string, error) {
+func nextClaimable(ctx context.Context, tx *sql.Tx, now int64, worker string, agents, roots, perms []string, lanes bool) (string, error) {
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(agents)), ",")
 	args := []any{now}
 	for _, a := range agents {
 		args = append(args, a)
+	}
+	permFilter := ""
+	if len(perms) > 0 {
+		permFilter = "AND j.permission IN (" + strings.TrimSuffix(strings.Repeat("?,", len(perms)), ",") + ")"
+		for _, p := range perms {
+			args = append(args, p)
+		}
 	}
 	args = append(args, worker, now, lanes)
 	rows, err := tx.QueryContext(ctx, `SELECT j.id, j.workdir FROM jobs j
@@ -386,7 +414,7 @@ func nextClaimable(ctx context.Context, tx *sql.Tx, now int64, worker string, ag
         LEFT JOIN agent_sessions g ON g.id=l.current_generation_id
         WHERE j.state = 'queued'
           AND (j.not_before IS NULL OR j.not_before <= ?)
-          AND j.agent IN (`+placeholders+`)
+          AND j.agent IN (`+placeholders+`) `+permFilter+`
           AND (j.target_worker IS NULL OR j.target_worker = ?)
           AND NOT EXISTS (SELECT 1 FROM agent_status a WHERE a.agent = j.agent AND a.paused_until > ?)
           AND (j.lane_id IS NULL OR (

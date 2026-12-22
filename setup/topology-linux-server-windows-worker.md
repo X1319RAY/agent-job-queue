@@ -127,7 +127,7 @@ icacls <token_file> /inheritance:r /grant:r "$($env:USERNAME):R"
 AI が environment.yaml の値から `<config_file>` を作ります(書式は examples/worker.example.json)。
 - `server_url`: `http://<server.tailscale_ip>:<server.port>`
 - `agents`: enabled の CLI だけ。`command` には W2 で調べた `.exe` の絶対パス
-- `allowed_workdirs`、`data_dir`、`artifacts_dir`、`token_file`、`concurrency`、`timeout_seconds`、`codex.skip_git_repo_check`
+- `allowed_workdirs`、`data_dir`、`artifacts_dir`、`token_file`、`concurrency`、`read_only_concurrency`、`timeout_seconds`、`codex.skip_git_repo_check`
 
 確認: `extra_args` に危険なフラグが無いこと。W6 の起動でエラーが出ないこと。
 

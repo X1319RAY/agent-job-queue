@@ -19,6 +19,16 @@ func TestExampleConfigLoads(t *testing.T) {
 	}
 }
 
+func TestConfigReadOnlyConcurrency(t *testing.T) {
+	t.Setenv("AJQ_TOKEN", "dummy")
+	p := filepath.Join(t.TempDir(), "w.json")
+	os.WriteFile(p, []byte(`{"server_url":"http://x","agents":["claude"],"concurrency":1,"read_only_concurrency":3}`), 0o600)
+	cfg, err := LoadConfig(p, nil)
+	if err != nil || cfg.Concurrency != 1 || cfg.ReadOnlyConcurrency != 3 {
+		t.Fatalf("cfg = %+v, err = %v", cfg, err)
+	}
+}
+
 func TestConfigRejectsForbiddenExtraArgs(t *testing.T) {
 	t.Setenv("AJQ_TOKEN", "dummy")
 	p := filepath.Join(t.TempDir(), "w.json")

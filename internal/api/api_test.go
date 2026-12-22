@@ -319,6 +319,28 @@ func TestClaimHonoursWorkdirs(t *testing.T) {
 	}
 }
 
+// A worker may ask for some permissions only (its write slots are full).
+func TestClaimHonoursPermissions(t *testing.T) {
+	srv := newTestServer(t)
+	if code, _ := call(t, srv, tokReed, "POST", "/jobs", newJobBody("w")); code != 201 {
+		t.Fatalf("create = %d", code)
+	}
+	code, _ := call(t, srv, tokWorker, "POST", "/jobs/claim",
+		map[string]any{"agents": []string{"claude"}, "permissions": []string{"read_only"}})
+	if code != 204 {
+		t.Fatalf("read_only claim of a write job = %d, want 204", code)
+	}
+	if code, _ := call(t, srv, tokWorker, "POST", "/jobs/claim",
+		map[string]any{"agents": []string{"claude"}, "permissions": []string{"root"}}); code != 400 {
+		t.Fatalf("unknown permission = %d, want 400", code)
+	}
+	code, j := call(t, srv, tokWorker, "POST", "/jobs/claim",
+		map[string]any{"agents": []string{"claude"}, "permissions": []string{"read_only", "workspace_write"}})
+	if code != 200 || j["permission"] != "workspace_write" {
+		t.Fatalf("write claim = %d %v", code, j["permission"])
+	}
+}
+
 // One registered worker: target_worker may be left out and that worker is
 // filled in. Two or more: it is required, and the error lists the workers.
 func TestCreateTargetRequiredWithSeveralWorkers(t *testing.T) {

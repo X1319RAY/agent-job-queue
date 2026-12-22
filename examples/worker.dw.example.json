@@ -6,6 +6,7 @@
   "allowed_workdirs": ["/home/me/ajq/work"],
   "agents": ["claude", "codex"],
   "concurrency": 1,
+  "read_only_concurrency": 8,
   "poll_interval_seconds": 5,
   "heartbeat_seconds": 30,
   "claude": {

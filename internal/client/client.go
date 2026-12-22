@@ -86,9 +86,14 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any) (in
 // Claim returns nil, nil when there is no job. Non-empty workdirs asks the
 // server for jobs inside those roots only; allowed is the worker's configured
 // allowed_workdirs, reported so people can compare it with the server's.
-func (c *Client) Claim(ctx context.Context, agents, workdirs, allowed []string) (*store.Job, error) {
+// Non-empty permissions asks for jobs with one of those permissions only
+// (servers older than this field answer 400).
+func (c *Client) Claim(ctx context.Context, agents, permissions, workdirs, allowed []string) (*store.Job, error) {
 	var j store.Job
 	body := map[string]any{"agents": agents, "features": []string{"session_lanes"}}
+	if len(permissions) > 0 {
+		body["permissions"] = permissions
+	}
 	if len(workdirs) > 0 {
 		body["workdirs"] = workdirs
 	}

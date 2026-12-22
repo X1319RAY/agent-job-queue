@@ -64,7 +64,7 @@ Windows 版の CLI での基本の流れは C4・C5、サインイン時の自�
 | D9 | README を英語にするか(OSS 公開時) | 日本語 |
 | D10 | Windows で Job Object を使うか(`golang.org/x/sys/windows` の依存が増える) | `taskkill /T /F` |
 | D11 | リリースの配布を自動にするか(GitHub Actions、GoReleaser など) | `scripts/build-release.sh` で作り、`gh release create` で手で置く |
-| D12 | 1つのワーカープロセスで複数ジョブを並行実行するときの上限 | `concurrency`(既定 1) |
+| D12 | 1つのワーカープロセスで複数ジョブを並行実行するときの上限 | 書き込み(`workspace_write`)は `concurrency`(既定 1)。`read_only` は数えず、別枠の `read_only_concurrency`(既定 8)で暴走だけ防ぐ |
 | D13 | `forbidden_workdir` のような、再試行しても直らない失敗を再試行するか | する(`max_attempts` まで再試行してから `dead`)。再試行せずにすぐ `dead` にする案がある(Muse の運用で出た改善候補) |
 
 ## フェーズ2の検証項目(Windows 実機)

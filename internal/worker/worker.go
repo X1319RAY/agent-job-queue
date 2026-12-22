@@ -39,9 +39,18 @@ type Config struct {
 	AllowedWorkdirs   []string                   // a job's workdir must be inside one of these
 	HeartbeatInterval time.Duration
 	PollInterval      time.Duration
-	Concurrency       int
-	Logger            *slog.Logger
+	// Concurrency limits the jobs that may write (permission workspace_write)
+	// running at once. read_only jobs do not count against it.
+	Concurrency int
+	// ReadOnlyConcurrency is a separate safety limit for read_only jobs.
+	ReadOnlyConcurrency int
+	Logger              *slog.Logger
 }
+
+// DefaultReadOnlyConcurrency is the read_only limit when none is set. It is
+// high because read_only jobs are not meant to be limited; it only stops a
+// flood of jobs from starting dozens of CLI processes.
+const DefaultReadOnlyConcurrency = 8
 
 type Worker struct {
 	cfg      Config
@@ -74,6 +83,9 @@ func New(cfg Config) (*Worker, error) {
 	if cfg.Concurrency <= 0 {
 		cfg.Concurrency = 1
 	}
+	if cfg.ReadOnlyConcurrency <= 0 {
+		cfg.ReadOnlyConcurrency = DefaultReadOnlyConcurrency
+	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
 	}
@@ -92,41 +104,94 @@ func New(cfg Config) (*Worker, error) {
 	return w, nil
 }
 
-// Run polls until ctx is cancelled.
+// Run polls until ctx is cancelled. Jobs that may write (workspace_write) run
+// at most Concurrency at a time; read_only jobs run beside them, up to their
+// own ReadOnlyConcurrency. When one kind is full, the worker asks the server
+// for the other kind only, so a waiting write job never holds up reads.
+// Lane order and session locks are still enforced by the server's claim.
 func (w *Worker) Run(ctx context.Context) error {
-	var wg sync.WaitGroup
-	for i := 0; i < w.cfg.Concurrency; i++ {
+	var (
+		wg      sync.WaitGroup
+		mu      sync.Mutex
+		running = map[string]int{}
+		freed   = make(chan struct{}, 1) // a job finished; claim again now
+	)
+	defer wg.Wait()
+	limits := map[string]int{store.PermReadOnly: w.cfg.ReadOnlyConcurrency, store.PermWorkspaceWrite: w.cfg.Concurrency}
+	for ctx.Err() == nil {
+		var perms []string
+		mu.Lock()
+		for _, p := range []string{store.PermReadOnly, store.PermWorkspaceWrite} {
+			if running[p] < limits[p] {
+				perms = append(perms, p)
+			}
+		}
+		mu.Unlock()
+		switch len(perms) {
+		case 0: // every slot busy: wait for a job to finish
+			select {
+			case <-ctx.Done():
+			case <-freed:
+			}
+			continue
+		case len(limits):
+			perms = nil // no filter; also keeps older servers working
+		}
+		j, err := w.claim(ctx, perms)
+		if err != nil {
+			w.log.Warn("poll failed", "err", err)
+		}
+		if j == nil {
+			jitter := time.Duration(rand.Int64N(int64(w.cfg.PollInterval)/5 + 1))
+			select {
+			case <-ctx.Done():
+			case <-freed:
+			case <-time.After(w.cfg.PollInterval + jitter):
+			}
+			continue
+		}
+		slot := slotOf(j.Permission)
+		mu.Lock()
+		running[slot]++
+		mu.Unlock()
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for ctx.Err() == nil {
-				ran, err := w.RunOnce(ctx)
-				if err != nil {
-					w.log.Warn("poll failed", "err", err)
-				}
-				if !ran {
-					jitter := time.Duration(rand.Int64N(int64(w.cfg.PollInterval)/5 + 1))
-					select {
-					case <-ctx.Done():
-					case <-time.After(w.cfg.PollInterval + jitter):
-					}
-				}
+			w.runJob(ctx, *j)
+			mu.Lock()
+			running[slot]--
+			mu.Unlock()
+			select {
+			case freed <- struct{}{}:
+			default:
 			}
 		}()
 	}
-	wg.Wait()
 	return nil
 }
 
-// RunOnce flushes the outbox, then claims and runs at most one job.
+// slotOf is the limit a job counts against: anything but read_only writes.
+func slotOf(permission string) string {
+	if permission == store.PermReadOnly {
+		return store.PermReadOnly
+	}
+	return store.PermWorkspaceWrite
+}
+
+// RunOnce flushes the outbox, then claims and runs at most one job of any permission.
 func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
-	w.FlushOutbox(ctx)
-	j, err := w.cfg.Client.Claim(ctx, w.agents, claimRoots(w.cfg.AllowedWorkdirs), w.cfg.AllowedWorkdirs)
+	j, err := w.claim(ctx, nil)
 	if err != nil || j == nil {
 		return false, err
 	}
 	w.runJob(ctx, *j)
 	return true, nil
+}
+
+// claim flushes the outbox, then claims one job with one of perms (nil: any).
+func (w *Worker) claim(ctx context.Context, perms []string) (*store.Job, error) {
+	w.FlushOutbox(ctx)
+	return w.cfg.Client.Claim(ctx, w.agents, perms, claimRoots(w.cfg.AllowedWorkdirs), w.cfg.AllowedWorkdirs)
 }
 
 // failure is reported with error_class; result may carry partial output.

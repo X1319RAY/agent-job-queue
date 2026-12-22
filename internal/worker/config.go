@@ -20,8 +20,9 @@ type FileConfig struct {
 	DataDir          string   `json:"data_dir"`
 	ArtifactsDir     string   `json:"artifacts_dir"`
 	AllowedWorkdirs  []string `json:"allowed_workdirs"`
-	Agents           []string `json:"agents"` // which adapters to enable, e.g. ["claude","codex"]
-	Concurrency      int      `json:"concurrency"`
+	Agents           []string `json:"agents"`                // which adapters to enable, e.g. ["claude","codex"]
+	Concurrency      int      `json:"concurrency"`           // workspace_write jobs at once (default 1)
+	ReadOnly         int      `json:"read_only_concurrency"` // read_only jobs at once, on top (default 8)
 	PollSeconds      int      `json:"poll_interval_seconds"`
 	HeartbeatSeconds int      `json:"heartbeat_seconds"`
 	Claude           struct {
@@ -61,16 +62,17 @@ func LoadConfig(path string, logger *slog.Logger) (Config, error) {
 		return Config{}, fmt.Errorf("server_url is required")
 	}
 	cfg := Config{
-		Client:            client.New(fc.ServerURL, token),
-		Adapters:          map[string]adapter.Adapter{},
-		Timeouts:          map[string]time.Duration{},
-		DataDir:           fc.DataDir,
-		ArtifactsDir:      fc.ArtifactsDir,
-		AllowedWorkdirs:   fc.AllowedWorkdirs,
-		Concurrency:       fc.Concurrency,
-		PollInterval:      time.Duration(fc.PollSeconds) * time.Second,
-		HeartbeatInterval: time.Duration(fc.HeartbeatSeconds) * time.Second,
-		Logger:            logger,
+		Client:              client.New(fc.ServerURL, token),
+		Adapters:            map[string]adapter.Adapter{},
+		Timeouts:            map[string]time.Duration{},
+		DataDir:             fc.DataDir,
+		ArtifactsDir:        fc.ArtifactsDir,
+		AllowedWorkdirs:     fc.AllowedWorkdirs,
+		Concurrency:         fc.Concurrency,
+		ReadOnlyConcurrency: fc.ReadOnly,
+		PollInterval:        time.Duration(fc.PollSeconds) * time.Second,
+		HeartbeatInterval:   time.Duration(fc.HeartbeatSeconds) * time.Second,
+		Logger:              logger,
 	}
 	for _, patterns := range [][]string{fc.Claude.SessionNotFoundPatterns, fc.Codex.SessionNotFoundPatterns} {
 		for _, pattern := range patterns {

@@ -60,7 +60,8 @@ ajq worker ── adapter ── claude / codex(子プロセス)
 
 - すべての状態遷移は `BEGIN IMMEDIATE` のトランザクションで行う(ドライバの `_txlock=immediate`)。API の複数リクエストと、別プロセスの `ajq reap` は SQLite の書き込みロックで直列化される。`busy_timeout` は 10 秒。
 - claim は、トランザクションの中で期限切れリースを回収してから、条件付きの `UPDATE ... WHERE id = (SELECT ...) AND state='queued' RETURNING` で1件だけ `running` にする。
-- claim で返さないもの: `not_before` 前、`agent_status` で一時停止中の担当、別ワーカーに固定されたジョブ、同じ `agent_session_id` が実行中の resume ジョブ。
+- claim で返さないもの: `not_before` 前、`agent_status` で一時停止中の担当、別ワーカーに固定されたジョブ、同じ `agent_session_id` が実行中の resume ジョブ、ワーカーが `permissions` で求めなかった permission のジョブ。
+- ワーカー内の同時実行数は permission ごとの枠で決める。`workspace_write` は `concurrency`(既定 1)、`read_only` は別枠の `read_only_concurrency`(既定 8)。片方の枠が埋まると、もう片方の permission だけを claim する。レーンの直列化とセッションの排他はサーバーの claim が受け持つので、枠とは関係なく守られる([operations.md](operations.md#同時実行数))。
 - **フェンシング**: heartbeat / complete / fail は `(lease_owner, attempt)` が現在の値と一致し、かつリースが期限内のときだけ受け付ける(それ以外は 409)。`lease_owner` は認証したトークンの名前なので、別のワーカーのリースは名乗れない。`attempt` は claim ごとに増え、減ることはない。
 - **冪等性**:
   - 登録: `idempotency_key` の UNIQUE 制約。同じキーなら既存のジョブを返す(200)。

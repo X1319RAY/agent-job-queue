@@ -76,7 +76,8 @@ workers:
 
     # 履歴消失の判定を変更する場合は worker.json の claude / codex ごとに
     # session_not_found_patterns を指定する（省略時は既定、空配列は無効）。
-    concurrency: 1        # 同時に実行するジョブ数
+    concurrency: 1        # 同時に実行する書き込みジョブ(workspace_write)の数
+    read_only_concurrency: 8  # 読むだけのジョブ(read_only)の上限。concurrency とは別枠
     timeout_seconds: 3600 # 1 試行の上限
     codex_skip_git_repo_check: false  # git 管理外のディレクトリでも Codex を動かすなら true
 

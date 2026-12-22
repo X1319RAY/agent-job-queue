@@ -173,6 +173,9 @@ type claimRequest struct {
 	// Workdirs, when given, limits the claim to jobs whose workdir lies inside
 	// one of these roots (the worker's allowed_workdirs).
 	Workdirs []string `json:"workdirs,omitempty"`
+	// Permissions, when given, limits the claim to jobs with one of these
+	// permissions (a worker whose write slots are full sends ["read_only"]).
+	Permissions []string `json:"permissions,omitempty"`
 	// AllowedWorkdirs is the worker's allowed_workdirs as configured, shown
 	// to people in GET /workers. It does not affect the claim.
 	AllowedWorkdirs []string `json:"allowed_workdirs,omitempty"`
@@ -190,7 +193,8 @@ func (s *server) claim(w http.ResponseWriter, r *http.Request, p auth.Principal)
 	s.seen.polled(p.Name, req.Agents, reported)
 	// The lease owner is the authenticated principal, so one worker cannot
 	// report on another worker's lease.
-	j, err := s.st.ClaimIn(r.Context(), p.Name, req.Agents, req.Workdirs, req.Features...)
+	j, err := s.st.ClaimFor(r.Context(), p.Name, store.ClaimFilter{Agents: req.Agents, Roots: req.Workdirs,
+		Permissions: req.Permissions, Features: req.Features})
 	if err != nil {
 		s.storeErr(w, err)
 		return
