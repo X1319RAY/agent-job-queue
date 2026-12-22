@@ -303,3 +303,41 @@ test("issued token is shown once, copied without a secure context, then forgotte
   assert.equal(nodes["token-copy-status"].textContent, "");
   assert.doesNotMatch(JSON.stringify(vm.runInContext("view", context)), /ajq_dummy-value/);
 });
+
+test("lane selection pins the destination and uses job submission scopes", () => {
+  const c = translations("en");
+  vm.runInContext(read("app.js").toString(), c);
+  const form = Object.fromEntries(["agent","workdir","target_worker","project","lane_role","lane"].map(k=>[k,{}]));
+  form.dataset = {};
+  form.lane.value = "L";
+  c.updateTargetHint = () => {};
+  vm.runInContext('view.lanes=[{id:"L",agent:"codex",target_worker:"w",workdir:"/a",project:"p",role:"editor"}]', c);
+  c.chooseLane(form);
+  assert.equal(form.workdir.value, "/a");
+  assert.equal(form.target_worker.disabled, true);
+  assert.equal(form.project.value, "p");
+  for (const [scope, allowed] of [["jobs:read",false],["jobs:propose",true],["jobs:create",true]]) {
+    vm.runInContext('view.me={scopes:["'+scope+'"]}',c);
+    assert.equal(c.laneActions({state:"active"}).length > 0, allowed);
+  }
+});
+
+test("session list and detail show history and degraded handoffs", async () => {
+  const c = translations("en");
+  vm.runInContext(read("app.js").toString(), c);
+  const panel = {querySelectorAll:()=>[],replaceChildren(...children){this.children=children;}};
+  c.document.getElementById=()=>panel;
+  c.el=(tag,attrs,...children)=>({tag,children});
+  c.lane={id:"lane",project:"demo",agent:"codex",role:"editor",state:"active",policy:{warn_after_failures:3},
+    current_generation:{generation:2,degraded:true},generations:[{generation:2,degraded:true,handoff_json:{purpose:"continue"}}]};
+  c.api=async path=>path.endsWith("/events")?{events:[]}:path.startsWith("/jobs")?{jobs:[]}:c.lane;
+  vm.runInContext('view.lanes=[lane];view.laneTab=true;view.me={scopes:["jobs:read"]}',c);
+  await c.renderLanes();
+  assert.match(JSON.stringify(panel.children),/editor/);
+  vm.runInContext('view.laneID="lane"',c);
+  await c.renderLanes();
+  const page=JSON.stringify(panel.children);
+  assert.match(page,/Degraded handoff/);
+  assert.match(page,/continue/);
+  assert.doesNotMatch(page,/Rotate session/);
+});

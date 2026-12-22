@@ -46,7 +46,8 @@ const (
 // Error classes with special handling. Others are free-form strings chosen by the worker.
 const (
 	// ErrClassRateLimited pauses the agent and requeues without consuming an attempt.
-	ErrClassRateLimited = "rate_limited"
+	ErrClassRateLimited     = "rate_limited"
+	ErrClassSessionNotFound = "session_not_found"
 	// ErrClassSessionBusy requeues shortly without consuming an attempt.
 	ErrClassSessionBusy = "session_busy"
 	// ErrClassLeaseExpired is set by the reaper.
@@ -62,6 +63,10 @@ var (
 
 // Job is one unit of work. JSON tags define the HTTP representation.
 type Job struct {
+	LaneID            string          `json:"lane_id,omitempty"`
+	GenerationID      string          `json:"generation_id,omitempty"`
+	LaneOp            string          `json:"lane_op,omitempty"`
+	SessionPreamble   string          `json:"session_preamble,omitempty"`
 	ResolvedModel     string          `json:"resolved_model,omitempty"`
 	ID                string          `json:"id"`
 	IdempotencyKey    string          `json:"idempotency_key"`
@@ -103,6 +108,7 @@ type Job struct {
 
 // NewJob is the input for CreateJob.
 type NewJob struct {
+	Session           *SessionSpec    `json:"session,omitempty"`
 	IdempotencyKey    string          `json:"idempotency_key"`
 	Title             string          `json:"title,omitempty"`
 	Kind              string          `json:"kind"`
@@ -148,6 +154,7 @@ type FailInput struct {
 }
 
 type ListFilter struct {
+	LaneID string
 	State  string
 	RootID string
 	Limit  int

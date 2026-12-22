@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -115,27 +116,6 @@ func validateArtifactPath(p string) error {
 // CreateJob inserts a produce job. If a job with the same idempotency key exists,
 // it is returned unchanged and created is false.
 func (s *Store) CreateJob(ctx context.Context, nj NewJob, actor string, requireApproval bool) (job Job, created bool, err error) {
-	if err := validateNewJob(&nj); err != nil {
-		return Job{}, false, err
-	}
-	if nj.TargetWorker != "" && s.opts.IsWorker != nil && !s.opts.IsWorker(nj.TargetWorker) {
-		return Job{}, false, validationErr("target_worker %q is not a registered worker (a token with the worker scope)", nj.TargetWorker)
-	}
-	if nj.TargetWorker == "" && nj.Mode == ModeResume && nj.AgentSessionID != "" {
-		// A session lives on the machine that ran it.
-		w, err := s.sessionWorker(ctx, nj.AgentSessionID)
-		if err != nil {
-			return Job{}, false, err
-		}
-		nj.TargetWorker = w
-	}
-	if s.opts.Route != nil {
-		w, err := s.opts.Route(nj.TargetWorker)
-		if err != nil {
-			return Job{}, false, validationErr("%v", err)
-		}
-		nj.TargetWorker = w
-	}
 	state := StateQueued
 	if requireApproval {
 		state = StateAwaitingApproval
@@ -146,8 +126,41 @@ func (s *Store) CreateJob(ctx context.Context, nj NewJob, actor string, requireA
 	}
 	err = s.inTx(ctx, func(tx *sql.Tx) error {
 		var e error
+		job, e = scanJob(tx.QueryRowContext(ctx, "SELECT "+jobColumns+" FROM jobs WHERE idempotency_key=?", nj.IdempotencyKey))
+		if e == nil {
+			return nil
+		}
+		if e != sql.ErrNoRows {
+			return e
+		}
+		nj.TargetWorker = strings.TrimSpace(nj.TargetWorker)
+		lane, e := s.resolveLane(ctx, tx, &nj, actor)
+		if e != nil {
+			return e
+		}
+		if err := validateNewJob(&nj); err != nil {
+			return err
+		}
+		if nj.TargetWorker != "" && s.opts.IsWorker != nil && !s.opts.IsWorker(nj.TargetWorker) {
+			return validationErr("target_worker %q is not a registered worker (a token with the worker scope)", nj.TargetWorker)
+		}
+		if nj.TargetWorker == "" && nj.Mode == ModeResume && nj.AgentSessionID != "" {
+			// A session lives on the machine that ran it.
+			w, err := sessionWorker(ctx, tx, nj.AgentSessionID)
+			if err != nil {
+				return err
+			}
+			nj.TargetWorker = w
+		}
+		if s.opts.Route != nil {
+			w, err := s.opts.Route(nj.TargetWorker)
+			if err != nil {
+				return validationErr("%v", err)
+			}
+			nj.TargetWorker = w
+		}
 		job, created, e = insertJob(ctx, tx, s.now(), jobRow{
-			key: nj.IdempotencyKey, title: nj.Title, kind: nj.Kind, agent: nj.Agent, reviewAgent: nj.ReviewAgent,
+			lane: lane, key: nj.IdempotencyKey, title: nj.Title, kind: nj.Kind, agent: nj.Agent, reviewAgent: nj.ReviewAgent,
 			tier: nj.Tier, model: nj.Model, mode: nj.Mode, permission: nj.Permission, workdir: nj.Workdir, prompt: nj.Prompt,
 			schema: nj.OutputSchema, artifacts: nj.ExpectedArtifacts, state: state,
 			maxAttempts: nj.MaxAttempts, session: nj.AgentSessionID, autoReview: autoReview,
@@ -159,6 +172,7 @@ func (s *Store) CreateJob(ctx context.Context, nj NewJob, actor string, requireA
 }
 
 type jobRow struct {
+	lane, op                                                                              string
 	tier, model                                                                           string
 	key, title, parent, root, kind, agent, reviewAgent, mode, permission, workdir, prompt string
 	schema                                                                                json.RawMessage
@@ -188,13 +202,13 @@ func insertJob(ctx context.Context, tx *sql.Tx, now int64, r jobRow) (Job, bool,
 	res, err := tx.ExecContext(ctx, `INSERT INTO jobs (id, idempotency_key, parent_id, root_id, kind, agent,
 		review_agent, mode, permission, workdir, prompt, output_schema, expected_artifacts, state,
 		max_attempts, target_worker, agent_session_id, auto_review, review_round, max_review_rounds,
-		created_by, created_at, updated_at, title, tier, model)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		created_by, created_at, updated_at, title, tier, model,lane_id,lane_op)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(idempotency_key) DO NOTHING`,
 		id.String(), r.key, nullStr(r.parent), nullStr(r.root), r.kind, r.agent,
 		nullStr(r.reviewAgent), r.mode, r.permission, r.workdir, r.prompt, schema, string(arts), r.state,
 		r.maxAttempts, nullStr(r.target), nullStr(r.session), auto, r.reviewRound, r.maxReviewRounds,
-		r.createdBy, now, now, nullStr(r.title), nullStr(r.tier), nullStr(r.model))
+		r.createdBy, now, now, nullStr(r.title), nullStr(r.tier), nullStr(r.model), nullStr(r.lane), nullStr(r.op))
 	if err != nil {
 		return Job{}, false, err
 	}
@@ -281,7 +295,10 @@ func cancelOne(ctx context.Context, tx *sql.Tx, now int64, j Job, actor string) 
 	if _, err := tx.ExecContext(ctx, `UPDATE jobs SET lease_until = NULL, finished_at = ? WHERE id = ?`, now, j.ID); err != nil {
 		return err
 	}
-	return setState(ctx, tx, now, j, StateCancelled, "cancelled", actor, nil)
+	if err := setState(ctx, tx, now, j, StateCancelled, "cancelled", actor, nil); err != nil {
+		return err
+	}
+	return finishLane(ctx, tx, now, j, StateCancelled, "cancelled", "", nil)
 }
 
 func isTerminal(state string) bool {
@@ -297,9 +314,9 @@ func setState(ctx context.Context, tx *sql.Tx, now int64, j Job, to, event, acto
 
 // sessionWorker returns the worker that last ran (or was aimed at) the
 // session, or "" if none is known.
-func (s *Store) sessionWorker(ctx context.Context, session string) (string, error) {
+func sessionWorker(ctx context.Context, q querier, session string) (string, error) {
 	var w string
-	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(lease_owner, target_worker) FROM jobs
+	err := q.QueryRowContext(ctx, `SELECT COALESCE(lease_owner, target_worker) FROM jobs
 		WHERE agent_session_id = ? AND COALESCE(lease_owner, target_worker) IS NOT NULL
 		ORDER BY created_at DESC, id DESC LIMIT 1`, session).Scan(&w)
 	if err == sql.ErrNoRows {
@@ -318,7 +335,7 @@ func (s *Store) Claim(ctx context.Context, worker string, agents []string) (*Job
 // ClaimIn is Claim restricted to jobs whose workdir lies inside one of roots
 // (compared as path text; the worker still resolves symlinks before running).
 // No roots means no restriction, which keeps older workers working.
-func (s *Store) ClaimIn(ctx context.Context, worker string, agents, roots []string) (*Job, error) {
+func (s *Store) ClaimIn(ctx context.Context, worker string, agents, roots []string, features ...string) (*Job, error) {
 	if len(agents) == 0 {
 		return nil, validationErr("agents must not be empty")
 	}
@@ -328,9 +345,12 @@ func (s *Store) ClaimIn(ctx context.Context, worker string, agents, roots []stri
 		if _, err := s.reapTx(ctx, tx, now); err != nil {
 			return err
 		}
-		id, err := nextClaimable(ctx, tx, now, worker, agents, roots)
+		id, err := nextClaimable(ctx, tx, now, worker, agents, roots, slices.Contains(features, "session_lanes"))
 		if err != nil || id == "" {
 			return err
+		}
+		if ok, e := bindLane(ctx, tx, now, id, worker); e != nil || !ok {
+			return e
 		}
 		j, err := scanJob(tx.QueryRowContext(ctx, `UPDATE jobs SET state = 'running', attempt = attempt + 1,
 			resolved_model = COALESCE(jobs.model, (SELECT m.model FROM model_tiers m
@@ -354,22 +374,42 @@ func (s *Store) ClaimIn(ctx context.Context, worker string, agents, roots []stri
 }
 
 // nextClaimable returns the oldest job worker may take now, or "" if none.
-func nextClaimable(ctx context.Context, tx *sql.Tx, now int64, worker string, agents, roots []string) (string, error) {
+func nextClaimable(ctx context.Context, tx *sql.Tx, now int64, worker string, agents, roots []string, lanes bool) (string, error) {
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(agents)), ",")
 	args := []any{now}
 	for _, a := range agents {
 		args = append(args, a)
 	}
-	args = append(args, worker, now)
+	args = append(args, worker, now, lanes)
 	rows, err := tx.QueryContext(ctx, `SELECT j.id, j.workdir FROM jobs j
-		WHERE j.state = 'queued'
-		  AND (j.not_before IS NULL OR j.not_before <= ?)
-		  AND j.agent IN (`+placeholders+`)
-		  AND (j.target_worker IS NULL OR j.target_worker = ?)
-		  AND NOT EXISTS (SELECT 1 FROM agent_status a WHERE a.agent = j.agent AND a.paused_until > ?)
-		  AND NOT (j.mode = 'resume' AND EXISTS (
-		        SELECT 1 FROM jobs r WHERE r.state = 'running' AND r.agent_session_id = j.agent_session_id))
-		ORDER BY j.created_at, j.id`, args...)
+        LEFT JOIN session_lanes l ON l.id=j.lane_id
+        LEFT JOIN agent_sessions g ON g.id=l.current_generation_id
+        WHERE j.state = 'queued'
+          AND (j.not_before IS NULL OR j.not_before <= ?)
+          AND j.agent IN (`+placeholders+`)
+          AND (j.target_worker IS NULL OR j.target_worker = ?)
+          AND NOT EXISTS (SELECT 1 FROM agent_status a WHERE a.agent = j.agent AND a.paused_until > ?)
+          AND (j.lane_id IS NULL OR (
+            ? AND NOT EXISTS (
+              SELECT 1 FROM jobs r WHERE r.lane_id=j.lane_id AND r.state='running')
+            AND (
+              (l.state='rotating' AND j.lane_op='handoff')
+              OR (l.state='active' AND j.lane_op IS NULL
+                AND NOT EXISTS (
+                  SELECT 1 FROM jobs r WHERE r.lane_id=j.lane_id
+                    AND r.review_status IN ('pending','changes_requested') AND r.id IS NOT j.root_id)
+                -- The fix must precede ordinary jobs waiting behind its review.
+                AND (j.kind='fix' OR NOT EXISTS (
+                  SELECT 1 FROM jobs r WHERE r.lane_id=j.lane_id AND r.state='queued'
+                    AND (r.created_at,r.id)<(j.created_at,j.id)))
+              )
+            )
+          ))
+          AND NOT EXISTS (
+            SELECT 1 FROM jobs r WHERE r.state='running' AND r.agent_session_id=
+              CASE WHEN j.lane_id IS NULL OR (j.mode='resume' AND j.generation_id IS NULL)
+                   THEN j.agent_session_id ELSE g.agent_session_id END)
+        ORDER BY j.created_at, j.id`, args...)
 	if err != nil {
 		return "", err
 	}
@@ -418,6 +458,9 @@ func (s *Store) Heartbeat(ctx context.Context, id string, l Lease, in HeartbeatI
 		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET lease_until = ?, updated_at = ?,
 			agent_session_id = COALESCE(?, agent_session_id) WHERE id = ?`,
 			now+s.opts.Lease.Milliseconds(), now, nullStr(in.AgentSessionID), id); err != nil {
+			return err
+		}
+		if err := recordSession(tx, now, j, in.AgentSessionID); err != nil {
 			return err
 		}
 		if in.Started && j.StartedAt == nil {
@@ -476,6 +519,9 @@ func (s *Store) Complete(ctx context.Context, id string, l Lease, in CompleteInp
 		if err != nil {
 			return err
 		}
+		if err := finishLane(ctx, tx, now, j, StateSucceeded, "", in.AgentSessionID, in.Result); err != nil {
+			return err
+		}
 		if err := s.onSucceeded(ctx, tx, now, done); err != nil {
 			return err
 		}
@@ -526,7 +572,7 @@ func (s *Store) Fail(ctx context.Context, id string, l Lease, in FailInput) (Job
 		case ErrClassSessionBusy:
 			maxAttempts, to, notBefore = j.MaxAttempts+1, StateQueued, now+(30*time.Second).Milliseconds()
 		default:
-			if j.Attempt >= j.MaxAttempts {
+			if j.Attempt >= j.MaxAttempts || (j.LaneOp == "handoff" && in.ErrorClass == ErrClassSessionNotFound) {
 				to = StateDead
 			} else {
 				to, notBefore = StateQueued, now+s.backoff(j.Attempt).Milliseconds()
@@ -543,6 +589,9 @@ func (s *Store) Fail(ctx context.Context, id string, l Lease, in FailInput) (Job
 			return err
 		}
 		if err := setState(ctx, tx, now, j, to, "failed", l.Owner, detail); err != nil {
+			return err
+		}
+		if err := finishLane(ctx, tx, now, j, to, in.ErrorClass, in.AgentSessionID, in.Result); err != nil {
 			return err
 		}
 		if to == StateDead && j.RootID != "" {
@@ -631,6 +680,9 @@ func (s *Store) reapTx(ctx context.Context, tx *sql.Tx, now int64) (int, error) 
 			return 0, err
 		}
 		if err := setState(ctx, tx, now, j, to, "lease_expired", "reaper", map[string]any{"lease_owner": j.LeaseOwner}); err != nil {
+			return 0, err
+		}
+		if err := finishLane(ctx, tx, now, j, to, ErrClassLeaseExpired, "", nil); err != nil {
 			return 0, err
 		}
 		if to == StateDead && j.RootID != "" {

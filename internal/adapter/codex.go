@@ -10,14 +10,16 @@ import (
 )
 
 type CodexConfig struct {
-	Command           []string `json:"command"`             // default ["codex"]
-	SkipGitRepoCheck  bool     `json:"skip_git_repo_check"` // needed for non-git workdirs
-	ExtraArgs         []string `json:"extra_args"`
-	RateLimitPatterns []string `json:"rate_limit_patterns"`
+	Command                 []string `json:"command"`             // default ["codex"]
+	SkipGitRepoCheck        bool     `json:"skip_git_repo_check"` // needed for non-git workdirs
+	ExtraArgs               []string `json:"extra_args"`
+	SessionNotFoundPatterns []string `json:"session_not_found_patterns"`
+	RateLimitPatterns       []string `json:"rate_limit_patterns"`
 }
 
 type Codex struct {
 	cfg       CodexConfig
+	missing   []*regexp.Regexp
 	rateLimit []*regexp.Regexp
 }
 
@@ -25,7 +27,11 @@ func NewCodex(cfg CodexConfig) *Codex {
 	if len(cfg.Command) == 0 {
 		cfg.Command = []string{"codex"}
 	}
-	return &Codex{cfg: cfg, rateLimit: compilePatterns(cfg.RateLimitPatterns)}
+	// UNVERIFIED: U-S2, CLI wording varies across releases.
+	if cfg.SessionNotFoundPatterns == nil {
+		cfg.SessionNotFoundPatterns = []string{`(?i)(no (rollout|session|thread) found|session .* not found)`}
+	}
+	return &Codex{cfg: cfg, missing: compilePatterns(cfg.SessionNotFoundPatterns), rateLimit: compilePatterns(cfg.RateLimitPatterns)}
 }
 
 func sandboxMode(perm string) string {
@@ -131,7 +137,9 @@ func (c *Codex) Parse(r Run, exitCode int, stdout, stderr, outputFile []byte) Re
 		out.OK = true
 		return out
 	}
-	if limited {
+	if exitCode != 0 && r.Job.Mode == store.ModeResume && matchesAny(c.missing, string(stderr), msg, out.Text) {
+		out.ErrorClass = store.ErrClassSessionNotFound
+	} else if limited {
 		out.ErrorClass = store.ErrClassRateLimited
 	}
 	return out

@@ -266,6 +266,25 @@ func (w *Worker) execute(ctx context.Context, j store.Job, attemptDir, finalDir,
 	}
 	result := map[string]any{"text": res.Text, "exit_code": pr.exitCode, "agent": res.Details,
 		"agent_session_id": res.SessionID, "log_dir": logDir}
+	if usage, ok := res.Details["usage"].(map[string]any); ok {
+		u := map[string]any{}
+		for _, k := range []string{"input_tokens", "cached_input_tokens", "output_tokens"} {
+			if v, ok := usage[k].(float64); ok {
+				u[k] = v
+			}
+		}
+		if v, ok := usage["cache_read_input_tokens"].(float64); ok {
+			u["cached_input_tokens"] = v
+		}
+		if len(u) > 0 {
+			result["usage"] = u
+		}
+	}
+	if asksForSignal(j) {
+		if text, sig := splitSignal(res.Text); sig != nil {
+			result["text"], result["session_signal"] = text, sig
+		}
+	}
 	if res.Model != "" {
 		result["model"], result["model_source"] = res.Model, "cli"
 	} else if j.ResolvedModel != "" {
@@ -337,14 +356,42 @@ func (w *Worker) heartbeatLoop(ctx context.Context, j store.Job, session string,
 
 func buildPrompt(j store.Job, artDir string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "[ajq job %s, %s, attempt %d]\n\n%s", j.ID, j.Kind, j.Attempt, j.Prompt)
+	fmt.Fprintf(&b, "[ajq job %s, %s, attempt %d]\n\n%s", j.ID, j.Kind, j.Attempt, j.SessionPreamble)
+	if j.SessionPreamble != "" {
+		b.WriteString("\n\n")
+	}
+	b.WriteString(j.Prompt)
 	if artDir != "" {
 		fmt.Fprintf(&b, "\n\nWrite this job's deliverable files into this directory: %s", artDir)
 		if len(j.ExpectedArtifacts) > 0 {
 			fmt.Fprintf(&b, "\nRequired files (relative to that directory): %s", strings.Join(j.ExpectedArtifacts, ", "))
 		}
 	}
+	if asksForSignal(j) {
+		b.WriteString(`
+
+[ajq session]
+This job continues a long-running session. If you judge that this session should be replaced by a fresh one
+— your understanding of earlier context is confused, the task's premises have changed substantially,
+or the conversation has grown too large to work reliably — finish your normal answer, then add one final line:
+AJQ-SESSION-ROTATE: {"reason": "confusion|premise_change|context_bloat|other", "detail": "<one sentence>"}
+Do not add this line otherwise. It does not stop or change this job.`)
+	}
 	return b.String()
+}
+func asksForSignal(j store.Job) bool {
+	return j.LaneID != "" && j.LaneOp == "" && len(j.OutputSchema) == 0
+}
+func splitSignal(text string) (string, *store.SessionSignal) {
+	v := strings.TrimRight(text, "\r\n")
+	i := strings.LastIndexByte(v, '\n') + 1
+	raw, ok := strings.CutPrefix(v[i:], "AJQ-SESSION-ROTATE: ")
+	var sig store.SessionSignal
+	if !ok || json.Unmarshal([]byte(raw), &sig) != nil || !sig.Valid() {
+		return text, nil
+	}
+	sig.Rotate = true
+	return strings.TrimRight(v[:i], "\r\n"), &sig
 }
 
 // claimRoots is what the worker tells the server it may run in: each allowed

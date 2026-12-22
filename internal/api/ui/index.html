@@ -42,6 +42,7 @@
 
 <main id="app" hidden>
   <div class="toolbar">
+    <button type="button" class="chip" id="lane-tab" aria-pressed="false" data-i18n="lane.tab">Sessions</button>
     <div id="filters" class="chips" role="group" aria-label="Filter by state" data-i18n-aria-label="filter.state">
       <button type="button" class="chip" data-state="" data-i18n="filter.all">All</button>
       <button type="button" class="chip" data-state="awaiting_approval" id="pending"><span data-i18n="state.awaiting_approval">Awaiting approval</span> <span class="count">0</span></button>
@@ -63,7 +64,8 @@
   <p id="help" class="help" hidden><kbd>j</kbd>/<kbd>k</kbd><span data-i18n="help.separator"> · </span><kbd>↓</kbd>/<kbd>↑</kbd> <span data-i18n="help.move">Move selection</span> <span data-i18n="help.separator"> · </span>
     <kbd>Esc</kbd> <span data-i18n="help.close">Close details</span> <span data-i18n="help.separator"> · </span> <kbd>/</kbd> <span data-i18n="help.search">Search</span> <span data-i18n="help.separator"> · </span> <kbd>r</kbd> <span data-i18n="filter.refresh">Refresh</span> <span data-i18n="help.separator"> · </span> <kbd>n</kbd> <span data-i18n="job.new">New job</span> <span data-i18n="help.separator"> · </span>
     <kbd>a</kbd> <span data-i18n="help.approve">Approve (with confirmation)</span> <span data-i18n="help.separator"> · </span> <kbd>?</kbd> <span data-i18n="help.help">Show shortcuts</span></p>
-  <div class="split">
+  <section id="lane-panel" class="card" hidden></section>
+  <div class="split" id="job-panel">
     <section class="list card" aria-label="Job list" data-i18n-aria-label="jobs.list">
       <ul id="jobs" class="jobs"></ul>
       <p id="empty" class="muted empty" hidden data-i18n="jobs.empty">No jobs.</p>
@@ -84,6 +86,9 @@
     <div class="grid">
       <label class="field wide"><span data-i18n="job.title_label">Title (short description for the list, defaults to the start of the prompt)</span>
         <input name="title" maxlength="200" placeholder="e.g. Summarize Act 5 changes and write a report" data-i18n-placeholder="job.title_example"></label>
+      <label class="field wide"><span data-i18n="lane.tab">Sessions</span><select name="lane"></select></label>
+      <label class="field"><span data-i18n="lane.project">Project</span><input name="project" maxlength="64"></label>
+      <label class="field"><span data-i18n="lane.role">Role</span><input name="lane_role" maxlength="64" placeholder="main"></label>
       <label class="field"><span data-i18n="detail.agent">Agent</span> <select name="agent"></select></label>
       <label class="field"><span data-i18n="job.worker_label">Environment (worker)</span> <select name="target_worker"></select></label>
       <p id="target-hint" class="hint wide" role="status"></p>

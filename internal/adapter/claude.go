@@ -21,15 +21,17 @@ var defaultClaudeTools = map[string][]string{
 }
 
 type ClaudeConfig struct {
-	Command           []string            `json:"command"`             // default ["claude"]
-	Tools             map[string][]string `json:"allowed_tools"`       // per permission
-	MaxTurns          int                 `json:"max_turns"`           // default 30
-	ExtraArgs         []string            `json:"extra_args"`          // checked by CheckForbidden
-	RateLimitPatterns []string            `json:"rate_limit_patterns"` // default DefaultRateLimitPatterns
+	Command                 []string            `json:"command"`       // default ["claude"]
+	Tools                   map[string][]string `json:"allowed_tools"` // per permission
+	MaxTurns                int                 `json:"max_turns"`     // default 30
+	ExtraArgs               []string            `json:"extra_args"`    // checked by CheckForbidden
+	SessionNotFoundPatterns []string            `json:"session_not_found_patterns"`
+	RateLimitPatterns       []string            `json:"rate_limit_patterns"` // default DefaultRateLimitPatterns
 }
 
 type Claude struct {
 	cfg       ClaudeConfig
+	missing   []*regexp.Regexp
 	rateLimit []*regexp.Regexp
 }
 
@@ -48,7 +50,11 @@ func NewClaude(cfg ClaudeConfig) *Claude {
 		tools[k] = v
 	}
 	cfg.Tools = tools
-	return &Claude{cfg: cfg, rateLimit: compilePatterns(cfg.RateLimitPatterns)}
+	// UNVERIFIED: U-S2, CLI wording varies across releases.
+	if cfg.SessionNotFoundPatterns == nil {
+		cfg.SessionNotFoundPatterns = []string{`(?i)no conversation found`}
+	}
+	return &Claude{cfg: cfg, missing: compilePatterns(cfg.SessionNotFoundPatterns), rateLimit: compilePatterns(cfg.RateLimitPatterns)}
 }
 
 func isEditTool(t string) bool {
@@ -109,6 +115,8 @@ func (c *Claude) Build(r Run) (Command, error) {
 }
 
 type claudeResult struct {
+	// UNVERIFIED: U-S3, cache accounting varies by version.
+	Usage map[string]any `json:"usage"`
 	// UNVERIFIED: optional model metadata varies by CLI version.
 	Model        string                     `json:"model"`
 	ModelUsage   map[string]json.RawMessage `json:"modelUsage"`
@@ -145,6 +153,9 @@ func (c *Claude) Parse(r Run, exitCode int, stdout, stderr, _ []byte) Result {
 	out := Result{SessionID: res.SessionID, Text: res.Result, Details: map[string]any{
 		"subtype": res.Subtype, "is_error": res.IsError, "num_turns": res.NumTurns, "duration_ms": res.DurationMS,
 	}}
+	if res.Usage != nil {
+		out.Details["usage"] = res.Usage
+	}
 	out.Model = res.Model
 	if out.Model == "" && len(res.ModelUsage) == 1 {
 		for name := range res.ModelUsage {
@@ -170,7 +181,9 @@ func (c *Claude) Parse(r Run, exitCode int, stdout, stderr, _ []byte) Result {
 		out.OK = true
 		return out
 	}
-	if limited {
+	if exitCode != 0 && r.Job.Mode == store.ModeResume && matchesAny(c.missing, string(stderr), res.Result) {
+		out.ErrorClass = store.ErrClassSessionNotFound
+	} else if limited {
 		out.ErrorClass = store.ErrClassRateLimited
 	}
 	return out

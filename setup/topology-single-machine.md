@@ -44,3 +44,5 @@ AI が environment.yaml から worker.json を作ります(`server_url: http://1
 ## 動作確認
 setup/topology-linux-server-windows-worker.md の V1・V2 と同じです(`AJQ_URL=http://127.0.0.1:<port>`、`AJQ_TOKEN_FILE=~/.config/ajq/<client name>.token`)。
 CLI が1種類しか無い場合、別ベンダーのレビュー(V2)はできません。`auto_review: false` で V1 だけ行います。
+
+セッションを使う場合はサーバーを先に更新し、続いてワーカーを更新します。専用スコープは不要です。履歴消失の判定設定は[運用手順](../docs/operations.md)を参照してください。

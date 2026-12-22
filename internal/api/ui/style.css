@@ -315,3 +315,9 @@ dialog .wide { grid-column: 1 / -1; }
 .token-scope-list legend { font-weight: 600; margin-bottom: 4px; }
 #token-issue { margin: 12px 0; }
 #token-form input[type="color"] { height: 40px; padding: 2px 4px; cursor: pointer; }
+
+#lane-panel { margin: 12px 20px var(--fab-space); padding: 20px; overflow-wrap: anywhere; }
+#lane-panel pre { white-space: pre-wrap; }
+.lane-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--outline); }
+#lane-panel .actions { flex-wrap: wrap; }
+#lane-panel summary { padding: 10px 0; cursor: pointer; }

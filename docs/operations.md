@@ -293,3 +293,18 @@ ajq job cancel <id>
 3. 管理者だけに tokens.json の scopes で `jobs:read` と `models:write` を付与し、変更時にサーバーを再起動する。
    GUI のワーカー画面で「モデル対応表」を開き、各 CLI で利用可能な名前を入力して保存する。閲覧だけなら `jobs:read` でよい。
    空欄は CLI 既定。保存は表全体を置換する。再開時も最新の表を使うので、同じモデルが必要なら詳細設定で直接指定する。
+
+## セッション管理の運用
+
+更新順はサーバー、ワーカー、依頼主。旧ワーカーは通常ジョブだけを処理する。閲覧には jobs:read、切り替え・解除・憲章編集には jobs:create または jobs:propose を使う。専用スコープは不要で、提案ジョブは引き続き承認を待つ。
+worker.json の claude / codex 内の session_not_found_patterns は履歴消失を判定する正規表現の配列。省略時は[設計書 §8.1](session-management-design.md)の既定値、空配列で無効になる。
+
+```sh
+ajq session list --project video-x
+ajq session get video-x/claude/editor
+ajq session events video-x/claude/editor
+ajq session rotate video-x/claude/editor --reason '編集方針を変更'
+ajq session unblock video-x/claude/editor --action retry --reason '履歴を復旧'
+```
+
+各コマンドは状態に合わせて選ぶ。移設する場合は事前に待機中のジョブと新しい実行先の allowed_workdirs を確認する。既に登録したジョブの実行先は自動変更されない。移設後に不一致のジョブがあれば取り消し、理由付きで解除して再登録する。

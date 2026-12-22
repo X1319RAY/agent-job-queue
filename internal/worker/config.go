@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -70,6 +71,13 @@ func LoadConfig(path string, logger *slog.Logger) (Config, error) {
 		PollInterval:      time.Duration(fc.PollSeconds) * time.Second,
 		HeartbeatInterval: time.Duration(fc.HeartbeatSeconds) * time.Second,
 		Logger:            logger,
+	}
+	for _, patterns := range [][]string{fc.Claude.SessionNotFoundPatterns, fc.Codex.SessionNotFoundPatterns} {
+		for _, pattern := range patterns {
+			if _, err := regexp.Compile(pattern); err != nil {
+				return Config{}, fmt.Errorf("session_not_found_patterns: %w", err)
+			}
+		}
 	}
 	for _, a := range fc.Agents {
 		switch a {

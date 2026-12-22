@@ -182,3 +182,5 @@ ajq job list --root <id>
 ajq job get <id>
 ```
 確認: codex の review ジョブができて `succeeded` になり、ルートの `review_status` が `approved` か `escalated` になる。
+
+セッションを使う場合はサーバーを先に更新し、続いてワーカーを更新します。専用スコープは不要です。履歴消失の判定設定は[運用手順](../docs/operations.md)を参照してください。

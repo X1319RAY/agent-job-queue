@@ -74,6 +74,8 @@ workers:
     # Q11. AI に触らせてよい作業ディレクトリは?(この外のジョブは拒否される)
     allowed_workdirs: []  # 例: [C:\work]
 
+    # 履歴消失の判定を変更する場合は worker.json の claude / codex ごとに
+    # session_not_found_patterns を指定する（省略時は既定、空配列は無効）。
     concurrency: 1        # 同時に実行するジョブ数
     timeout_seconds: 3600 # 1 試行の上限
     codex_skip_git_repo_check: false  # git 管理外のディレクトリでも Codex を動かすなら true
@@ -83,6 +85,7 @@ workers:
 # ---------------------------------------------------------------------------
 clients:
   # Q12. 誰がジョブを登録・承認・取り消しますか? Muse のような自分の AI に依頼させますか?
+  # セッションの変更には jobs:create または jobs:propose、閲覧には jobs:read を使う。
   #   scopes は docs/api.md の「スコープ」、AI のつなぎ方は docs/muse-integration.md を参照。
   #   承認なしで実行させる AI には jobs:create、承認を挟みたい依頼主には jobs:propose を与える。
   # モデル対応表を編集する管理者だけ、scopes に models:write を追加する。

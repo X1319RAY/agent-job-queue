@@ -90,6 +90,15 @@ func fakeClaude(args []string) int {
 		fmt.Println(string(b))
 	}
 	switch os.Getenv("FAKE_CLAUDE") {
+	case "missing":
+		fmt.Fprintln(os.Stderr, "No conversation found")
+		return 1
+	case "signal":
+		emit(false, "done\n"+`AJQ-SESSION-ROTATE: {"reason":"context_bloat","detail":"too long"}`)
+		return 0
+	case "handoff":
+		emit(false, `{"purpose":"purpose from old session","decisions":[],"artifacts":[],"open_tasks":[],"constraints":[],"notes":""}`)
+		return 0
 	case "ok":
 		writeArtifacts()
 		emit(false, "done")

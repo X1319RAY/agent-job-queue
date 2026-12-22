@@ -62,3 +62,10 @@ produce succeeded ──► pending ──(review: approved)──────�
   N=2 の場合: review1 changes → fix1 → review2 changes → escalated。
 - `auto_review=false` の produce は `review_status` が空のまま。この場合の「合格」は、ワーカーの検証(成果物とスキーマ)を通って `succeeded` になったこと。
 - `approved` と `escalated` は終端(以後は変わらない)。
+
+## レーンと世代
+
+- 作成時は active で第1世代は pending。ID の報告で世代は active になる。既存履歴の取り込みでは最初から active。
+- 切り替え要求は実行終了まで保留する。rotating で要約が終わると旧世代を retired にし、新世代を pending で作ってレーンを active に戻す。記録だけの引き継ぎは要約を省く。
+- 同じ実行先で session_not_found が2回続くと旧世代を lost にし、既定では劣化を明示して切り替える。履歴消失時の設定が block、実行先不一致、自動切り替え上限到達、引き継ぎ取り消しの場合は blocked。待ちジョブは保持する。
+- blocked は理由付きの retry（同世代）か rotate（次世代）で解除する。待機・実行・審査中の処理がない active / blocked は close で終端の closed にできる。

@@ -6,7 +6,7 @@
 const TOKEN_KEY = "ajq.token";
 const $ = (id) => document.getElementById(id);
 const view = { state: "", root: "", search: "", selected: "", timer: null, busy: false, me: null,
-  jobs: [], byId: new Map(), agents: [], workers: [], tokens: [], worker: "*", pending: 0 };
+  lanes: [], laneTab: false, laneID: "", jobs: [], byId: new Map(), agents: [], workers: [], tokens: [], worker: "*", pending: 0 };
 const TERMINAL = new Set(["succeeded", "dead", "cancelled"]);
 const KNOWN_AGENTS = ["claude", "codex"];
 const STATE = {
@@ -564,6 +564,8 @@ function copyButton(text, label) {
 // --- login -----------------------------------------------------------------
 
 function showLogin(key) {
+  view.lanes = [];
+  if (view.laneTab) showLanes(false);
   stopTimer();
   $("app").hidden = true;
   $("logout").hidden = true;
@@ -617,13 +619,15 @@ async function refresh() {
     const q = new URLSearchParams({ limit: "200" });
     if (view.state) q.set("state", view.state);
     if (view.root) q.set("root_id", view.root);
-    const [jobs, agents, pending, workers] = await Promise.all([
-      api("/jobs?" + q), api("/agents"), api("/jobs?state=awaiting_approval&limit=1000"), api("/workers")]);
+    const [jobs, agents, pending, workers, lanes] = await Promise.all([
+      api("/jobs?" + q), api("/agents"), api("/jobs?state=awaiting_approval&limit=1000"), api("/workers"), api("/sessions")]);
     // Snapshot after the requests so scrolling while they were pending is kept.
     const page = document.scrollingElement;
     const pageTop = page.scrollTop;
     const listTop = $("jobs").scrollTop;
     view.workers = workers.workers || [];
+    view.lanes = lanes.sessions || [];
+    if (view.laneTab) await renderLanes();
     renderWorkers();
     renderWorkerFilter();
     view.jobs = jobs.jobs || [];
@@ -775,6 +779,7 @@ function renderJobs() {
 // Opening a job from the list pushes a history entry, so the back button (or
 // the back gesture on a phone, where the detail covers the screen) closes it.
 function select(id, fromHistory) {
+  if (id && view.laneTab) showLanes(false);
   const prev = view.selected;
   view.selected = id;
   if (!fromHistory) {
@@ -893,6 +898,11 @@ function markdown(src) {
 async function renderDetail(id) {
   const [j, ev] = await Promise.all([api("/jobs/" + encodeURIComponent(id)), api("/jobs/" + encodeURIComponent(id) + "/events")]);
   if (view.selected !== id) return;
+  if (j.lane_id && j.generation_id) {
+    const lane = await api("/sessions/" + encodeURIComponent(j.lane_id));
+    j.generation = lane.generations.find(g => g.id === j.generation_id)?.generation;
+    if (view.selected !== id) return;
+  }
   view.detail = { id, j, ev };
   drawDetail(id, j, ev);
 }
@@ -958,6 +968,14 @@ function drawDetail(id, j, ev) {
       el("button", { type: "button", class: "btn text small", onclick: () => setRoot(root) }, t("detail.workflow")),
       j.parent_id ? el("button", { type: "button", class: "btn text small", onclick: () => select(j.parent_id) }, t("detail.parent")) : ""),
   ];
+  if (j.lane_id) {
+    parts.push(el("button", { class: "btn text", onclick: () => showLanes(true, j.lane_id) },
+      t("lane.tab") + " · " + j.lane_id + (j.generation ? " #" + j.generation : "")));
+    if (j.session_preamble) parts.push(laneDisclosure("lane.pre", j.session_preamble));
+    if (j.result_json?.session_signal) parts.push(laneDisclosure("lane.signal", pretty(j.result_json.session_signal)));
+  } else if (j.agent_session_id && TERMINAL.has(j.state) && canSubmit()) {
+    actions.append(el("button", {class:"btn text", onclick: () => adoptSession(j)}, t("lane.adopt")));
+  }
   if (actions.childElementCount) parts.push(actions);
   if (j.state === "awaiting_approval") {
     parts.push(el("p", { class: "note" }, t("detail.approval_note")));
@@ -1088,12 +1106,19 @@ function openNewJob(src, resume) {
   f.expected_artifacts.value = src && src.expected_artifacts ? src.expected_artifacts.join("\n") : "";
   f.output_schema.value = src && src.output_schema ? pretty(src.output_schema) : "";
   f.dataset.key = newKey();
-  f.dataset.session = resume ? src.agent_session_id : "";
+  f.dataset.session = resume && !src.lane_id ? src.agent_session_id : "";
+  f.lane.replaceChildren(el("option", {value:""}, t("lane.choose")), ...view.lanes.filter(l => l.state !== "closed").map(l =>
+    el("option", {value:l.id}, [l.project, l.agent, l.role].join(" / "))));
+  f.lane.value = resume && src.lane_id ? src.lane_id : "";
+  if (resume && src.lane_id && !f.lane.value) return handleError(new Error("lane_closed"));
+  f.lane.disabled = !!resume;
+  f.project.value = f.lane_role.value = "";
+  chooseLane(f);
   const title = $("job-form-title");
   title.dataset.i18n = resume ? "job.resume_title" : (src ? "job.duplicate_title" : "job.new");
   title.textContent = t(title.dataset.i18n);
-  $("resume-note").hidden = !resume;
-  $("resume-session").textContent = resume ? src.agent_session_id : "";
+  $("resume-note").hidden = !f.dataset.session;
+  $("resume-session").textContent = f.dataset.session;
   message($("job-form-error"), () => "");
   $("job-dialog").showModal();
   (src ? f.prompt : f.elements.title).focus();
@@ -1126,6 +1151,7 @@ function readJobForm() {
   };
   if (f.model.value.trim()) job.model = f.model.value.trim();
   if (f.elements.title.value.trim()) job.title = f.elements.title.value.trim();
+  if (f.project.value.trim()) job.session = { project:f.project.value.trim(), role:f.lane_role.value.trim() || "main" };
   if (f.dataset.session) job.agent_session_id = f.dataset.session;
   if (f.target_worker.value) job.target_worker = f.target_worker.value;
   if (f.review_agent.value.trim()) job.review_agent = f.review_agent.value.trim();
@@ -1207,6 +1233,7 @@ function changeLanguage(lang) {
     renderWorkers();
     renderWorkerFilter();
     renderAgents(view.agents);
+    if (view.laneTab) renderLanes().catch(handleError);
     renderPending(view.pending);
     renderJobs();
     if ($("job-dialog").open) updateTargetHint();
@@ -1249,6 +1276,8 @@ document.addEventListener("DOMContentLoaded", () => {
   $("help-btn").addEventListener("click", () => $("help").toggleAttribute("hidden"));
   $("auto").addEventListener("change", scheduleTimer);
   $("new-job").addEventListener("click", () => openNewJob(null, false));
+  $("lane-tab").addEventListener("click", () => showLanes(!view.laneTab));
+  $("job-form").lane.addEventListener("change", () => chooseLane($("job-form")));
   $("job-form").addEventListener("submit", submitJob);
   $("job-form").agent.addEventListener("change", updateTargetHint);
   $("job-form").target_worker.addEventListener("change", updateTargetHint);
@@ -1275,3 +1304,138 @@ document.addEventListener("DOMContentLoaded", () => {
   if (m) { view.selected = decodeURIComponent(m[1]); document.body.classList.add("sheet-open"); }
   if (getToken()) showApp(); else showLogin("");
 });
+
+// Session lanes
+function chooseLane(f) {
+  const l = view.lanes.find(x => x.id === f.lane.value);
+  f.project.disabled = f.lane_role.disabled = f.agent.disabled =
+    f.target_worker.disabled = f.workdir.disabled = !!l || !!f.dataset.session;
+  f.project.value = l?.project || "";
+  f.lane_role.value = l?.role || "";
+  if (l) {
+    f.agent.value = l.agent;
+    f.target_worker.value = l.target_worker;
+    f.workdir.value = l.workdir;
+  }
+  updateTargetHint();
+}
+
+function showLanes(on, id = "") {
+  if (on && view.selected) select("");
+  view.laneTab = on;
+  view.laneID = id;
+  $("lane-panel").hidden = !on;
+  $("job-panel").hidden = on;
+  $("lane-tab").setAttribute("aria-pressed", String(on));
+  $("lane-tab").classList.toggle("active", on);
+  if (on) renderLanes().catch(handleError);
+}
+function laneDisclosure(key, text) {
+  return el("details", {"data-key":key}, el("summary", {}, t(key)), el("pre", {}, text));
+}
+function laneActions(l) {
+  if (!canSubmit() || l.state === "closed") return [];
+  const actions = ["edit"];
+  if (l.state === "active" && !l.rotation_request) actions.push("rotate");
+  if (l.state === "blocked") actions.push("retry", "replace");
+  if (l.state !== "rotating") actions.push("close");
+  return actions;
+}
+async function adoptSession(j) {
+  const project = prompt(t("lane.project"));
+  if (!project) return;
+  const role = prompt(t("lane.role"), "main");
+  if (!role) return;
+  try {
+    const l = await api("/sessions","POST",{project,role,agent:j.agent,adopt_session_id:j.agent_session_id});
+    showLanes(true,l.id);
+    refresh();
+  } catch (err) { handleError(err); }
+}
+async function changeLane(l, action) {
+  let path = "/sessions/" + encodeURIComponent(l.id), method = "POST", body = {};
+  if (action === "edit") {
+    body.charter = prompt(t("lane.charter"),l.charter);
+    if (body.charter === null) return;
+    method = "PUT";
+  } else if (action === "close") {
+    if (!confirm(t("lane.close") + " · " + l.project + "/" + l.role)) return;
+    path += "/close";
+  } else {
+    body.detail = prompt(t("lane.reason"));
+    if (!body.detail?.trim()) return;
+    if (action === "rotate") {
+      path += "/rotate";
+      body.handoff = prompt(t("lane.source"), "agent");
+      if (!body.handoff) return;
+      body.target_worker = prompt(t("job.worker_label"),l.target_worker);
+      if (!body.target_worker) return;
+      body.workdir = prompt(t("job.workdir"),l.workdir);
+      if (!body.workdir) return;
+    } else {
+      path += "/unblock";
+      body.action = action === "retry" ? "retry" : "rotate";
+    }
+  }
+  try { await api(path,method,body); await renderLanes(); refresh(); }
+  catch (err) { handleError(err); }
+}
+function laneRow(l) {
+  const g = l.current_generation;
+  const warnings = [
+    g.degraded && t("lane.degraded"), !l.online && t("worker.offline"),
+    l.consecutive_failures >= l.policy.warn_after_failures && t("lane.failures") + " " + l.consecutive_failures,
+    l.rotation_request && t("lane.pending")
+  ].filter(Boolean);
+  return el("div", {class:"lane-row"},
+    el("button",{class:"btn tonal",onclick:()=>showLanes(true,l.id)},l.role + " · " + l.agent + "@" + workerName(l.target_worker)),
+    el("span",{class:"tag"},l.state), el("code",{},l.workdir),
+    "#" + g.generation + " · " + t("lane.jobs") + " " + g.job_count,
+    g.agent_session_id ? el("span",{},g.agent_session_id.slice(0,8),copyButton(g.agent_session_id)) : "",
+    fmtTime(g.last_used_at), t("state.queued") + " " + l.queued + " · " + t("state.running") + " " + l.running,
+    warnings.length ? el("strong",{class:"warn"},"⚠ " + warnings.join(" · ")) : "");
+}
+function laneJobLink(id, text) {
+  return el("button",{class:"btn text",onclick:()=>select(id)},text || id);
+}
+async function renderLanes() {
+  const panel = $("lane-panel"), id = view.laneID;
+  const nodes = [];
+  if (!id) {
+    let project;
+    for (const l of view.lanes) {
+      if (project !== l.project) nodes.push(el("h2",{},project = l.project));
+      nodes.push(laneRow(l));
+    }
+    if (!nodes.length) nodes.push(el("p",{},t("lane.empty")));
+  } else {
+    const path = "/sessions/" + encodeURIComponent(id);
+    const [l, list, history] = await Promise.all([api(path),api("/jobs?limit=1000&lane_id="+encodeURIComponent(id)),api(path+"/events")]);
+    if (view.laneID !== id || !view.laneTab) return;
+    nodes.push(el("button",{class:"btn text",onclick:()=>showLanes(true)},"← "+t("lane.tab")),
+      el("h2",{},l.project),laneRow(l),el("h3",{},t("lane.charter")),el("pre",{},l.charter));
+    if (l.blocked_reason) nodes.push(el("p",{class:"warn"},l.blocked_reason.reason+" · "+t("lane.block")));
+    if (l.rotation_request) nodes.push(laneDisclosure("lane.pending",pretty(l.rotation_request)));
+    nodes.push(el("div",{class:"actions"},...laneActions(l).map(a =>
+      el("button",{class:"btn outlined",onclick:()=>changeLane(l,a)},t(`lane.${a}`)))));
+    const addJobs = gen => {
+      for (const j of list.jobs.filter(j => j.generation_id === gen))
+        nodes.push(el("div",{},laneJobLink(j.id,jobTitle(j)),statePill(j.state)));
+    };
+    if (list.jobs.some(j => !j.generation_id)) { nodes.push(el("h3",{},t("lane.unbound"))); addJobs(undefined); }
+    for (const g of l.generations) {
+      nodes.push(el("h3",{},t("lane.generation")+" "+g.generation+" · "+g.state+" · "+g.switch_trigger),
+        el("p",{},g.agent_session_id," · "+g.worker+" · "+g.workdir," · "+t("lane.jobs")+" "+g.job_count,
+          g.last_input_tokens == null ? "" : " · "+t("lane.inputs")+" "+g.last_input_tokens));
+      if (g.switch_reason) nodes.push(el("p",{},g.switch_reason.reason," ",g.switch_reason.detail," · ",g.switch_reason.requested_by));
+      if (g.degraded) nodes.push(el("strong",{class:"warn"},t("lane.degraded")));
+      if (g.handoff_job_id) nodes.push(laneJobLink(g.handoff_job_id));
+      if (g.handoff_json) nodes.push(laneDisclosure("lane.handoff",pretty(g.handoff_json)));
+      addJobs(g.id);
+    }
+    nodes.push(laneDisclosure("lane.history",pretty(history.events)));
+  }
+  const opened = [...panel.querySelectorAll("details")].map(d=>d.open);
+  panel.replaceChildren(...nodes);
+  panel.querySelectorAll("details").forEach((d,i)=>{d.open = !!opened[i];});
+}

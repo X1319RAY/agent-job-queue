@@ -180,3 +180,10 @@ Muse での実績では、次の分担がうまくいきました。
 例えば定型集計は `"tier":"light"`、設計判断は `"tier":"deep"` をジョブ JSON に加えます。
 実モデル名は通常サーバーに任せ、例外時だけ `model` で直接指定します。
 review は最低 standard、fix は元の tier に戻ります。Muse に表の編集権限は不要です。
+
+## 継続する依頼
+
+同じ作業を続けるときはジョブに `"session":{"project":"video-x","role":"editor"}` を付ける。project は案件ごと、role は同じ担当で履歴を分けたい役割ごとに固定する。どちらも英小文字か数字で始め、英小文字・数字・ピリオド・ハイフン・アンダースコアで64文字以内。role の既定は main。
+初回に workdir と実行先を指定する。次回から同じ agent と project、role で依頼すれば実行先と履歴を引き継ぐ。mode=resume と ID の手入力は不要。独立した依頼は従来どおり session を省いて new で送る。
+
+待ちが長ければ GET /sessions/{id} を確認する。blocked なら lane_id、blocked_reason、直近のジョブを Reed に伝え、再試行か切り替えの判断を頼む。別レーンに重複登録しない。劣化した引き継ぎでは成果物と未完了の作業を再確認する。

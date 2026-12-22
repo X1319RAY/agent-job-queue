@@ -53,6 +53,7 @@ func New(st *store.Store, tokens *auth.TokenStore, logger *slog.Logger) http.Han
 	mux.HandleFunc("POST /tokens", s.authed(s.issueToken, auth.ScopeTokensWrite))
 	mux.HandleFunc("GET /models", s.authed(s.models, auth.ScopeRead))
 	mux.HandleFunc("PUT /models", s.authed(s.models, auth.ScopeModelsWrite))
+	s.sessionRoutes(mux)
 	return mux
 }
 
@@ -134,7 +135,7 @@ func (s *server) createJob(w http.ResponseWriter, r *http.Request, p auth.Princi
 func (s *server) listJobs(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
-	jobs, err := s.st.List(r.Context(), store.ListFilter{State: q.Get("state"), RootID: q.Get("root_id"), Limit: limit})
+	jobs, err := s.st.List(r.Context(), store.ListFilter{LaneID: q.Get("lane_id"), State: q.Get("state"), RootID: q.Get("root_id"), Limit: limit})
 	if err != nil {
 		s.storeErr(w, err)
 		return
@@ -166,7 +167,8 @@ func (s *server) getEvents(w http.ResponseWriter, r *http.Request, _ auth.Princi
 }
 
 type claimRequest struct {
-	Agents []string `json:"agents"`
+	Features []string `json:"features,omitempty"`
+	Agents   []string `json:"agents"`
 	// Workdirs, when given, limits the claim to jobs whose workdir lies inside
 	// one of these roots (the worker's allowed_workdirs).
 	Workdirs []string `json:"workdirs,omitempty"`
@@ -187,7 +189,7 @@ func (s *server) claim(w http.ResponseWriter, r *http.Request, p auth.Principal)
 	s.seen.polled(p.Name, req.Agents, reported)
 	// The lease owner is the authenticated principal, so one worker cannot
 	// report on another worker's lease.
-	j, err := s.st.ClaimIn(r.Context(), p.Name, req.Agents, req.Workdirs)
+	j, err := s.st.ClaimIn(r.Context(), p.Name, req.Agents, req.Workdirs, req.Features...)
 	if err != nil {
 		s.storeErr(w, err)
 		return
@@ -360,6 +362,12 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 
 func (s *server) storeErr(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, store.ErrLaneMismatch):
+		writeErr(w, 400, "lane_mismatch", err.Error())
+	case errors.Is(err, store.ErrLaneConflict):
+		writeErr(w, 409, "lane_conflict", err.Error())
+	case errors.Is(err, store.ErrLaneClosed):
+		writeErr(w, 409, "lane_closed", err.Error())
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, store.ErrValidation):

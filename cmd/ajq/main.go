@@ -36,7 +36,8 @@ Usage:
   ajq server  [--db PATH] [--listen ADDR] [--tokens FILE] [--lease DURATION]
   ajq reap    [--db PATH]
   ajq worker  --config FILE
-  ajq job     submit -f FILE [--require-approval] [--target-worker W] | list [--state S] [--root ID]
+  ajq session list|get|events|rotate|unblock|close
+  ajq job     submit -f FILE [--project P --role R] [--require-approval] [--target-worker W] | list [--state S] [--root ID]
               | get ID | events ID | approve ID | cancel ID
   ajq token   new [--out FILE] | hash   (hash reads the token from stdin)
   ajq version
@@ -50,7 +51,7 @@ Docs: https://github.com/X1319RAY/agent-job-queue
 
 const jobUsage = `Usage: ajq job <subcommand>
 
-  submit -f FILE [--require-approval] [--target-worker W]
+  submit -f FILE [--project P --role R] [--require-approval] [--target-worker W]
                                         register a job (FILE "-" reads stdin)
   list [--state S] [--root ID]          list jobs, newest first
   get ID                                show one job
@@ -80,6 +81,8 @@ func main() {
 		err = cmdReap(os.Args[2:], logger)
 	case "worker":
 		err = cmdWorker(os.Args[2:], logger)
+	case "session":
+		err = cmdSession(os.Args[2:])
 	case "job":
 		err = cmdJob(os.Args[2:])
 	case "token":
@@ -234,13 +237,15 @@ func cmdJob(args []string) error {
 	switch args[0] {
 	case "submit":
 		fs := flag.NewFlagSet("submit", flag.ExitOnError)
+		project := fs.String("project", "", "session project")
+		role := fs.String("role", "", "session role (default main)")
 		file := fs.String("f", "", "job JSON file (- for stdin)")
 		approval := fs.Bool("require-approval", false, "create as awaiting_approval")
 		tier := fs.String("tier", "", "light, standard or deep")
 		model := fs.String("model", "", "override tier with a model name")
 		target := fs.String("target-worker", "", "the worker that runs the job (a worker token name; see GET /workers). Required when several workers are registered")
 		fs.Usage = func() {
-			fmt.Fprintln(fs.Output(), "Usage: ajq job submit -f FILE [--require-approval] [--target-worker NAME] [--tier TIER] [--model MODEL]")
+			fmt.Fprintln(fs.Output(), "Usage: ajq job submit -f FILE [--project P --role R] [--require-approval] [--target-worker NAME] [--tier TIER] [--model MODEL]")
 			fs.PrintDefaults()
 			fmt.Fprintln(fs.Output(), "\nJob JSON fields:", docsURL+"docs/api.md (POST /jobs)")
 			fmt.Fprintln(fs.Output(), "Example job:    ", docsURL+"examples/job.example.json")
@@ -272,6 +277,19 @@ func cmdJob(args []string) error {
 		}
 		if *target != "" {
 			body["target_worker"] = *target
+		}
+		if *project != "" || *role != "" {
+			session, _ := body["session"].(map[string]any)
+			if session == nil {
+				session = map[string]any{}
+			}
+			if *project != "" {
+				session["project"] = *project
+			}
+			if *role != "" {
+				session["role"] = *role
+			}
+			body["session"] = session
 		}
 		err = do(http.MethodPost, "/jobs", body)
 	case "list":

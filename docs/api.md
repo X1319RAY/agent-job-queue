@@ -6,9 +6,9 @@
 
 | スコープ | 許可される操作 | 想定する担当 |
 | --- | --- | --- |
-| `jobs:read` | `GET /jobs`、`GET /jobs/{id}`、`GET /jobs/{id}/events`、`GET /agents`、`GET /models`、`GET /workers`、`GET /tokens`、`GET /whoami` | 人間、Muse |
-| `jobs:create` | `POST /jobs`(`queued`。`require_approval` で承認待ちにもできる) | 人間、自分の AI(Muse など) |
-| `jobs:propose` | `POST /jobs`(常に `awaiting_approval`) | 承認を挟みたい依頼主 |
+| `jobs:read` | `GET /sessions` と詳細・履歴、`GET /jobs`、`GET /jobs/{id}`、`GET /jobs/{id}/events`、`GET /agents`、`GET /models`、`GET /workers`、`GET /tokens`、`GET /whoami` | 人間、Muse |
+| `jobs:create` | セッションの変更、`POST /jobs`(`queued`。`require_approval` で承認待ちにもできる) | 人間、自分の AI(Muse など) |
+| `jobs:propose` | セッションの変更、`POST /jobs`(常に `awaiting_approval`) | 承認を挟みたい依頼主 |
 | `jobs:approve` | `POST /jobs/{id}/approve` | 人間 |
 | `jobs:cancel` | `POST /jobs/{id}/cancel` | 人間 |
 | `models:write` | `PUT /models` | 対応表を管理する人間 |
@@ -71,7 +71,7 @@
 - `title` は前後の空白を除いて保存する。レビューと修正の子ジョブは、ルートの `title` を引き継ぐ。無ければ画面がプロンプトの先頭から見出しを作る。
 - `target_worker` を指定すると、その名前のワーカーだけが claim する。
   worker スコープを持つトークンの名前でなければ 400(`validation`)。タイプミスでジョブが永久に待つのを防ぐため。
-- `target_worker` は、worker スコープのトークンが2つ以上登録されているときは必須。省くと 400(`validation`)で、メッセージに候補(`表示名 (名前)`)が並ぶ。
+- `target_worker` は、worker スコープのトークンが2つ以上登録されていて既存レーンから補完できないときは原則必須。省くと 400(`validation`)で、メッセージに候補(`表示名 (名前)`)が並ぶ。
   ワーカーが1つだけなら省いてよく、サーバーがそのワーカーを入れる。1つも無ければ 400。
   `mode=resume` で省いたときは、同じ `agent_session_id` を前に実行したワーカーを入れる(台数によらない)。
   返す Job の `target_worker` に、決まった実行先が入る。
@@ -79,7 +79,7 @@
   指定したワーカーがその `agent` を持っていない(設定の `agents` に無い)と、ジョブは進まない。
 - `kind` は `produce` だけ受け付ける(`review` と `fix` はワークフローが作る)。
 - `expected_artifacts` は成果物ディレクトリからの相対パス(`/` 区切り、`..` 不可)。
-- 応答: 新規なら 201、同じ `idempotency_key` が既にあれば既存のジョブを 200 で返す(本文の違いは見ない)。
+- 応答: 新規なら 201、同じ `idempotency_key` が既にあれば既存のジョブを 200 で返す(JSON の読み取り後、ジョブ内容の検証やレーンの解決より先に照合するため、再送内容の違いや不正は検証しない)。
 
 ### `GET /jobs?state=&root_id=&limit=`
 `{"jobs": [Job...]}`。新しい順。`limit` の既定は 100、最大 1000。
@@ -211,3 +211,24 @@ Job の `resolved_model` は直近の claim で解決した指定値。CLI 既�
 `result_json.model` の出所は `model_source` で示す。`cli` は CLI 報告値、`resolved` は指定値。
 Claude の modelUsage が複数で主モデルを特定できない場合も指定値に戻す。どちらもなければ両項目を省略する。
 失敗時にワーカーが結果を送った場合は失敗イベントの result に入る。
+
+## セッション管理
+
+`POST /jobs` に `"session":{"project":"video-x","role":"editor","charter":"公開前に確認する"}` を追加できる。初回は実行先を指定し、以降は workdir と target_worker を省略できる。mode=resume や agent_session_id との併用は 400。実行先違いは 400 lane_mismatch、閉鎖済みは 409 lane_closed。Job は該当時に lane_id、generation_id、lane_op、session_preamble を含む。`GET /jobs?lane_id=ID` で検索できる。
+
+| 操作 | 内容 |
+| --- | --- |
+| GET /sessions?project=P&state=active | sessions 配列。現在世代、待機数、実行数、オンライン状態 |
+| GET /sessions/{id}、GET /sessions/{id}/events | 全世代と引き継ぎ書、または events 配列 |
+| POST /sessions | project、agent、role、target_worker、workdir、charter、policy。既存履歴は adopt_session_id で取り込める。新規 201、同内容 200、競合 409 |
+| PUT /sessions/{id} | charter と policy の更新。policy 内の省略項目は既定値 |
+| POST /sessions/{id}/rotate | `{"detail":"方針変更","handoff":"agent"}`。空白だけの detail は不可。detail は必須。digest も選べる。移設には target_worker / workdir を指定 |
+| POST /sessions/{id}/unblock | `{"action":"retry","detail":"履歴を復旧"}`。detail は必須。retry は同じ世代で再試行し、rotate は必ず digest で切り替える |
+| POST /sessions/{id}/close | 待ちがあれば 409。状態に合わない操作も 409 invalid_state |
+
+憲章はジョブの承認対象外で、実行時(claim)に最新の内容を新規セッションの前文に適用する。承認済みの待機ジョブにも変更が反映される。切り替え理由の自由記述は記録に残し、引き継ぎジョブと新世代のプロンプトには理由コードだけを渡す。手動操作のコードは manual に固定する。
+
+引き継ぎジョブの冪等キーが競合すると、レーンは blocked になり、理由に handoff_conflict を記録する。閉鎖済みレーンや旧世代の ID を明示した resume はレーン外で実行する。
+
+閲覧は jobs:read、変更は jobs:create または jobs:propose。閲覧権限がない場合のレーン変更応答は id と state のみ。切り替えと解除の理由および実行者はイベントに残る。
+claim で `"features":["session_lanes"]` を送るワーカーだけにレーンのジョブを渡す。complete / fail の result に session_signal と usage を指定できる。履歴が見つからない再開失敗は session_not_found。各項目の形式は[設計書 §4](session-management-design.md)を参照。

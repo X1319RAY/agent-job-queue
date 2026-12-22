@@ -206,9 +206,13 @@ repeated issues can be detected across rounds.`, root.Prompt, root.Workdir, roun
 
 func (s *Store) createFix(ctx context.Context, tx *sql.Tx, now int64, root, review Job, out reviewOutput) error {
 	issues, _ := json.MarshalIndent(out.Issues, "", "  ")
-	session, err := latestProducerSession(ctx, tx, root.ID)
-	if err != nil {
-		return err
+	var session string
+	var err error
+	if root.LaneID == "" {
+		session, err = latestProducerSession(ctx, tx, root.ID)
+		if err != nil {
+			return err
+		}
 	}
 	mode := ModeResume
 	prompt := fmt.Sprintf(`A reviewer requested changes to your previous work (review round %d, severity %s).
@@ -217,14 +221,17 @@ Do not add a summary of your changes unless the original task asks for one: the 
 
 ## Issues (JSON)
 %s`, review.ReviewRound, out.Severity, issues)
-	if session == "" {
+	if root.LaneID != "" {
+		// bindLane adds the original task only if claim selects a new session.
+		mode = ModeNew
+	} else if session == "" {
 		// No session to resume (e.g. the CLI did not report one): start fresh with full context.
 		mode = ModeNew
 		prompt = fmt.Sprintf("## Original task\n%s\n\n%s", root.Prompt, prompt)
 	}
 	_, _, err = insertJob(ctx, tx, now, jobRow{
 		key: fmt.Sprintf("%s:fix:%d", root.ID, review.ReviewRound), title: root.Title, parent: review.ID, root: root.ID,
-		tier: root.Tier, model: root.Model, kind: KindFix, agent: root.Agent, mode: mode, permission: root.Permission,
+		lane: root.LaneID, tier: root.Tier, model: root.Model, kind: KindFix, agent: root.Agent, mode: mode, permission: root.Permission,
 		workdir: root.Workdir, prompt: prompt, artifacts: root.ExpectedArtifacts, schema: root.OutputSchema,
 		state: StateQueued, target: workflowTarget(root), session: session, maxAttempts: root.MaxAttempts,
 		reviewRound: review.ReviewRound, maxReviewRounds: root.MaxReviewRounds, createdBy: "system",

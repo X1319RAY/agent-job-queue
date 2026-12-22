@@ -141,3 +141,36 @@ func TestTokenNewHelpExplainsCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionCommands(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/sessions" {
+			w.Write([]byte(`{"sessions":[{"id":"lane","project":"abc","agent":"claude","role":"main"}]}`))
+			return
+		}
+		var b map[string]any
+		if r.URL.Path != "/sessions/lane/rotate" || r.Method != "POST" || json.NewDecoder(r.Body).Decode(&b) != nil || b["detail"] != "changed" || b["handoff"] != "digest" {
+			t.Errorf("unexpected request %v %v", r.URL, b)
+		}
+		w.Write([]byte("{}"))
+	}))
+	defer srv.Close()
+	t.Setenv("AJQ_URL", srv.URL)
+	t.Setenv("AJQ_TOKEN", "dummy")
+	if err := cmdSession([]string{"rotate", "abc/claude/main", "--reason", "changed", "--digest"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUnblockNeedsReason(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("unblock without an operator-provided reason")
+		w.Write([]byte("{}"))
+	}))
+	defer srv.Close()
+	t.Setenv("AJQ_URL", srv.URL)
+	t.Setenv("AJQ_TOKEN", "dummy")
+	if err := cmdSession([]string{"unblock", "lane", "--action", "retry"}); err == nil {
+		t.Fatal("missing reason accepted")
+	}
+}

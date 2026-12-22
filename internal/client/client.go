@@ -88,7 +88,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any) (in
 // allowed_workdirs, reported so people can compare it with the server's.
 func (c *Client) Claim(ctx context.Context, agents, workdirs, allowed []string) (*store.Job, error) {
 	var j store.Job
-	body := map[string]any{"agents": agents}
+	body := map[string]any{"agents": agents, "features": []string{"session_lanes"}}
 	if len(workdirs) > 0 {
 		body["workdirs"] = workdirs
 	}

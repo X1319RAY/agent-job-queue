@@ -81,7 +81,7 @@ ajq worker ── adapter ── claude / codex(子プロセス)
    - blocked → escalated
    - changes_requested: round ≥ N なら escalated。前の round と同じ指摘(issue の id 集合、id が空なら title)なら escalated。それ以外は fix ジョブを作る(`review_status=changes_requested`)。
    - 出力が読めない → escalated
-3. fix: 作成担当、`mode=resume`、最新の produce / fix の `agent_session_id` を再開する。セッションIDが無ければ、元の依頼を添えた `mode=new` にする。指示文は「指摘に対応し、元の依頼が求める形式で、完成した結果だけを答える(依頼に無ければ変更点の要約は付けない)」。レビューは fix の回答を元の依頼と照らすため。成功したら次の round の review を作る。
+3. レーンなしの fix: 作成担当、`mode=resume`、最新の produce / fix の `agent_session_id` を再開する。セッションIDが無ければ、元の依頼を添えた `mode=new` にする。指示文は「指摘に対応し、元の依頼が求める形式で、完成した結果だけを答える(依頼に無ければ変更点の要約は付けない)」。レビューは fix の回答を元の依頼と照らすため。成功したら次の round の review を作る。
 4. ワークフローの子ジョブが `dead` か `cancelled` になったら escalated。
 
 review と fix のジョブは、ルートの `title`(一覧に出る1行の説明。任意)を引き継ぐ。
@@ -135,6 +135,7 @@ review と fix のジョブは、ルートの `title`(一覧に出る1行の説�
 | `forbidden_workdir`、`forbidden_flag`、`spawn_failed`、`build_failed`、`unsupported_agent`、`internal`、`worker_shutdown` | 設定や環境の問題 | する |
 | `rate_limited` | 利用上限・レート制限。担当を一時停止する | しない |
 | `session_busy` | 同じセッションが使用中。30秒後に再試行 | しない |
+| `session_not_found` | resume が非ゼロ終了し、履歴なしのパターンに一致。レーンでは実行先が一致し連続2回なら履歴消失 | する |
 | `lease_expired` | 回収処理が設定する | する |
 
 ## 会話層を後から足すとき
@@ -152,3 +153,9 @@ CLI 既定の順に選び、今回の指定値を `resolved_model` に保存し�
 review は判断を伴うので light だけ standard に上げ、それ以外はルートを引き継ぐ。
 別ベンダーでも動くよう、review には直接指定を渡さない。fix は同じ担当のためルートの tier と直接指定を引き継ぐ。
 ワーカーは両 CLI の新規・再開で解決値があるときだけ `--model` を加える。権限の決定には使わない。
+
+## セッションレーン
+
+移行 0005 で session_lanes（実行先と現在世代）、agent_sessions（CLI の履歴と世代）、session_events（追記専用）を追加する。既存ジョブの lane_id は NULL のまま。
+claim は同一トランザクションで先着順と実行中の有無を調べ、現在世代の ID があれば resume、なければ new にする。バックオフ中も追い越せない。レビュー中は別の依頼を待たせ、fix は同じレーンの現在世代を使う。review は独立して実行する。切り替え中は read_only の引き継ぎジョブだけを渡す。
+詳細は[設計書](session-management-design.md)を参照。
