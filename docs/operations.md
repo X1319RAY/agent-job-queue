@@ -149,7 +149,7 @@ tailnet が自分の端末だけなら、絞らなくてかまいません(tailn
 - Ubuntu に `tag:ajq-server`、Windows PC に `tag:ajq-worker` を付けます。
 - 既存のポリシーに「全員から全員へ」のような広いルールがあると、上のルールで絞れません。そのルールの対象から `tag:ajq-server` の 8080 番を外してください。
 - tag:ajq-worker から他の宛先への通信は、このルールでは許可していません(ワーカーが必要とするのはサーバーへの送信だけです)。
-- Tailscale Funnel / Serve でインターネットに公開しないでください(このフェーズの条件)。
+- Tailscale Funnel でインターネットに公開しないでください(このフェーズの条件)。tailnet の内側だけの Serve(画面の HTTPS 化)は例外です([ブラウザ UI を HTTPS で開く](#ブラウザ-ui-を-https-で開く任意))。
 - 追加の防御として、Ubuntu のファイアウォールで `tailscale0` 以外からの 8080 番を拒否してもかまいません(例: `ufw allow in on tailscale0 to any port 8080`)。
 
 ## ワーカー(Windows)
@@ -262,7 +262,7 @@ ajq job cancel <id>
 サーバーの `http://<--listen のアドレス>/ui/` を開き、`jobs:read` を持つトークン(人用のトークンファイルの中身)を入力します。
 
 - 一覧の各行には、何をするジョブかの見出し(ジョブの `title`、無ければプロンプトの先頭から作ったもの)と、状態・担当・権限・作業ディレクトリ・依頼主が出ます。レビューと修正のジョブは、元のジョブのすぐ下に字下げして並びます。
-- 表示できるもの: ジョブ一覧(状態のチップで絞り込み、検索、5 秒ごとの自動更新)、ジョブ詳細(回答、成果物、プロンプト、結果、エラー)とイベント、ワークフロー単位の表示、エージェントの一時停止状態。
+- 表示できるもの: ジョブ一覧(状態のチップで絞り込み、検索、60 秒ごとの自動更新)、ジョブ詳細(回答、成果物、プロンプト、結果、エラー)とイベント、ワークフロー単位の表示、エージェントの一時停止状態。通常の一覧はレビュー以外の最新 5 件と、それらをレビュー対象とするレビュージョブを表示します。状態・ワーカー・検索・ワークフローの絞り込み時は従来の最大 200 件を取得します。
 - 回答・プロンプトの「全文を開く」と「結果のJSONを見る」で、開いた時点の内容を別のダイアログで閲覧できる。自動更新中も閲覧位置と選択を維持する。ダイアログ内でコピーできる。最新の内容は閉じて開き直す。
 - 画面上部の「トークン」から登録済みトークンの名前、表示名、権限、色、ワーカーかどうかを確認できます。持ち主は各カードの「表示名を変更」から保存できます。空欄で元の内部識別子の表示に戻ります。内部識別子の name はジョブや認証で使用するので変更しないでください。値と sha256 は表示しません。`tokens:write` があれば、同じ画面で新しいトークンを発行できます([画面からトークンを発行する](#画面からトークンを発行する))。
 - 承認待ちの件数は、「承認待ち N」のチップとタブのタイトル(`(N) ajq キュー`)に出ます。チップを押すと、承認待ちだけを表示します。
@@ -283,7 +283,96 @@ ajq job cancel <id>
 - 承認すると、エージェントが実際に動き出します。承認する前に、詳細欄でプロンプト・permission・mode を確かめます。
 - トークンに `jobs:create` か `jobs:propose` があれば、「新規ジョブ」でジョブを登録できます。「承認待ちで登録する」が既定でオンです(`jobs:propose` だけのトークンは常に承認待ち)。詳細欄の「複製して新規」は設定とプロンプトを写し、「続きを依頼」は同じセッションを再開します(セッションは作ったマシンにしか無いので、別のマシンのワーカーが受け取ると失敗します)。
 - トークンは、既定ではそのタブの `sessionStorage` にだけ保存され、タブを閉じると消えます。ログイン時に「このブラウザに記憶する」を選ぶと `localStorage` に保存され、次からは入力不要です。共用の PC では選ばないでください。「トークンを消す」で両方から消えます。Cookie は使いません。
-- 画面はサーバーと同じアドレスで待ち受けるので、tailnet の内側からだけ開けます。HTTP のままなので、tailnet の外に公開しません。
+- 画面はサーバーと同じアドレスで待ち受けるので、tailnet の内側からだけ開けます。HTTP のままなので、tailnet の外に公開しません。スマホなどで PWA としてインストールしたいときは、次の節で HTTPS にします。
+
+### ブラウザ UI を HTTPS で開く(任意)
+
+画面を Tailscale 越しに使うなら、HTTPS を推奨します。必須ではありません。
+
+**なぜ HTTPS か**
+- ブラウザは、PWA のインストールなどの機能を secure context(HTTPS か `localhost`)にだけ許します。
+- Tailscale は通信を WireGuard で暗号化しますが、ブラウザが見るのは URL のスキームです。`http://100.x.y.z:8080/ui/` のような origin は、暗号化されていても HTTPS とは扱われません。
+- 例: Android の Chrome では、HTTPS にしたあとで PWA としてインストールできた、という Reed の実測があります。ブラウザや端末の版によって結果は変わるので、一般的な保証ではありません。
+
+**変わらないこと**
+- 公開範囲は tailnet の内側のままです。Funnel(インターネット公開)は使いません。
+- Tailscale のアクセス制御([Tailscale ACL](#tailscale-acl任意))と、AJQ のトークン認証は、そのまま使います。AJQ 側の認証の変更は要りません。ACL で 8080 番だけを許可している場合は、画面を開く端末(管理者)に限って、サーバーの 443 番(`tcp:443`)も許可します。
+- 既存の HTTP の待ち受け(`--listen`)は止めません。CLI(`AJQ_URL`)とワーカー(`server_url`)は、今までの HTTP のアドレスにつないだままで動きます。HTTPS は画面用の追加の入口です。
+- Tailscale を使わない構成(`127.0.0.1` だけ)は対象外で、そのまま使えます。
+
+**事前の準備(tailnet で一度だけ)**
+1. Tailscale の管理画面(DNS のページ)で、MagicDNS を有効にし、「HTTPS Certificates」を有効にします。
+2. 証明書は無料で、tailnet 専用の `*.ts.net` のドメイン(例: `<machine>.<tailnet-name>.ts.net`)で発行されます。独自のドメインは要りません。
+3. **注意**: 発行された証明書は証明書透明性(Certificate Transparency)のログに公開されます。ホスト名(マシン名と tailnet 名)が、外から見える形で残る場合があります。公開したくない名前は、マシン名を変えてから有効にします。
+
+**手順**
+
+Serve は、同じマシンのループバック(`127.0.0.1`)のポートにプロキシします。AJQ が Tailscale の IP だけで待ち受けている構成(上の `--listen 100.x.y.z:8080`)では、`127.0.0.1` に誰も待ち受けていないので、そのままでは中継できません。AJQ の待ち受けは変えずに、ループバック専用の中継を足します(SQLite を共有する 2 つ目の `ajq server` は起動しないでください)。
+
+1. ループバック専用の中継を起動します(例は `socat`。ほかに `systemd-socket-proxyd` でもかまいません)。Tailscale の IP へ転送するだけで、AJQ には手を入れません。
+   - 一時的な検証用(フォアグラウンド。端末を閉じるか `Ctrl+C` で止まり、再起動後は戻りません):
+     ```bash
+     socat TCP-LISTEN:18080,bind=127.0.0.1,fork,reuseaddr TCP:100.x.y.z:8080
+     ```
+   - 常駐させる場合(Serve の `--bg` は常駐するので、中継も常駐させます)。`~/.config/systemd/user/ajq-relay.service` の例です(`socat` のパスは `command -v socat` で確かめます)。
+     ```ini
+     [Unit]
+     Description=Loopback relay for Tailscale Serve to ajq-server
+     After=ajq-server.service
+
+     [Service]
+     ExecStart=/usr/bin/socat TCP-LISTEN:18080,bind=127.0.0.1,fork,reuseaddr TCP:100.x.y.z:8080
+     Restart=on-failure
+     RestartSec=10
+
+     [Install]
+     WantedBy=default.target
+     ```
+     ```bash
+     systemctl --user daemon-reload
+     systemctl --user enable --now ajq-relay   # 起動して、ログイン時にも起動する
+     systemctl --user status ajq-relay
+     systemctl --user disable --now ajq-relay  # 停止して、自動起動も外す
+     ```
+   AJQ が `127.0.0.1:8080` で待ち受けている構成なら、中継は要りません。次の手順の宛先を `http://127.0.0.1:8080` にします。
+2. Serve で HTTPS にします(サーバーのマシンで)。
+   ```bash
+   tailscale serve --bg --https=443 http://127.0.0.1:18080
+   tailscale serve status
+   ```
+   `status` に、`https://<machine>.<tailnet-name>.ts.net` が tailnet 内向け(Funnel ではない)として出ることを確かめます。
+3. 別の端末のブラウザで `https://<machine>.<tailnet-name>.ts.net/ui/` を開きます。
+
+**検証**
+- 次の `curl` が成功する。`<machine>.<tailnet-name>.ts.net` は `tailscale serve status` に出た実際のホスト名に置き換えます。`<` `>` のままだとシェルがリダイレクトと解釈するので、URL は必ず引用符で囲みます。
+  ```bash
+  curl -sS "https://<machine>.<tailnet-name>.ts.net/healthz"
+  ```
+- 従来の `http://100.x.y.z:8080/ui/` と CLI(`ajq job list`)、ワーカーの claim が、変わらず動く。
+- 画面でトークンを入力して一覧が出る。スマホでは、ブラウザのメニューに「アプリをインストール」などが出る。
+- tailnet の外(Tailscale を切った端末)から開けない。
+
+**注意**
+- origin が変わります。`http://100.x.y.z:8080` と `https://<machine>.<tailnet-name>.ts.net` は別の origin なので、旧 HTTP の画面で保存した認証情報(`sessionStorage` / `localStorage` のトークン)や言語の選択は引き継がれません。HTTPS の画面で、トークンを入れ直します。トークンは作り直しません。
+- 中継(と Serve)を通るので、AJQ から見た接続元は、元のクライアントの IP ではなくなります(中継のマシン自身のアドレスになります)。接続元の IP に頼ったログの確認や制限は、HTTPS の入口では使えません。
+
+**ロールバック**
+```bash
+tailscale serve --https=443 off   # この Serve の設定だけを外す
+# 他の Serve の設定も全部消すなら: tailscale serve reset
+```
+中継も止めます。
+- systemd で常駐させた場合: `systemctl --user disable --now ajq-relay` のあと、ユニットのファイルを消して `systemctl --user daemon-reload` を実行します。
+- フォアグラウンドで起動した場合: そのターミナルで `Ctrl+C` を押します。ターミナルが無いときは `pkill -f 'socat TCP-LISTEN:18080'` で止めます。
+
+AJQ 本体と HTTP の待ち受けには手を入れていないので、元の HTTP の使い方にそのまま戻ります。
+
+参考(公式):
+- [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
+- [`tailscale serve` コマンド](https://tailscale.com/docs/reference/tailscale-cli/serve)
+- [HTTPS 証明書の設定](https://tailscale.com/docs/how-to/set-up-https-certificates)
+
+<!-- UNVERIFIED: tailscale serve の書式とプロキシ先の制約、証明書の有効化手順は公式ページで確かめていない(docs/open-questions.md の U14)。 -->
 
 ## モデル対応表の導入
 

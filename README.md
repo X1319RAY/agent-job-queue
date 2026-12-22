@@ -124,6 +124,8 @@ export AJQ_URL=http://127.0.0.1:8080 AJQ_TOKEN_FILE=~/.config/ajq/me.token
 ブラウザでは `http://127.0.0.1:8080/ui/` を開き、トークンファイルの中身を入力すると、キューを確認できます。トークンに権限があれば、承認・取り消し・ジョブの登録もできます。
 画面の言語はブラウザの設定が既定で、言語選択から日本語と English を切り替えられます。選択はブラウザに記憶されます。
 
+> **Tailscale 越しに画面を使うなら HTTPS を推奨します。** Tailscale が通信を暗号化していても、`http://` のアドレスはブラウザから安全なコンテキスト(secure context)とは見なされず、PWA としてのインストールなどが使えないことがあります。Tailscale Serve で tailnet の内側だけを HTTPS にできます(Funnel やインターネットへの公開、トークン認証の変更は要りません)。手順とロールバックは [docs/operations.md](docs/operations.md#ブラウザ-ui-を-https-で開く任意) を参照してください。1台の構成(`127.0.0.1`)や Tailscale を使わない構成は、今までどおり HTTP のままで使えます。
+
 ワーカーは `examples/worker.example.json` を元に設定ファイルを作り、`ajq worker --config worker.json` で起動します。
 本番の構成(systemd、Tailscale ACL、Windows のサインイン時の起動)は [docs/operations.md](docs/operations.md) を参照してください。
 自分の AI(Muse など)からジョブを依頼させる方法は [docs/muse-integration.md](docs/muse-integration.md) にあります。

@@ -14,6 +14,7 @@
 | U6 | Claude の `--resume` で再開したとき、出力の `session_id` が元と同じか | 出力の `session_id` を毎回記録し、次の fix は最新の値を再開する | `internal/worker/worker.go` |
 | U7 | Claude の `-p` で、許可リストに無いツールが自動で拒否されるか | read_only では `--disallowedTools` でも編集系を明示的に拒否している。編集系が使えないことは C6 で確認したが、許可リストに無いツールを呼んだときの拒否そのものは未確認 | `internal/adapter/claude.go` |
 | U13 | read_only の Claude から、サブエージェント(Agent / Task ツール)を通じて編集できるか | C6 で Claude は「サブエージェントに渡せば制限を回避できるが、渡さなかった」と答えた。read_only では Agent と Task も `--disallowedTools` に入れ、許可リストからも外す。外した状態で実際に使えなくなるかは未確認 | `internal/adapter/claude.go` |
+| U14 | `tailscale serve` の書式(`--bg`、`--https=443`、`status`、`reset`)とプロキシ先の制約(ループバックのみ)、HTTPS 証明書の有効化手順。公式ページを取得できず、記憶に基づく | `docs/operations.md` の「ブラウザ UI を HTTPS で開く」に載せた。手順の前に公式ページ(同節に列挙)で確かめてもらう | `docs/operations.md` |
 | U8 | Claude Code にネイティブの JSON スキーマ指定フラグがあるか | 使っていない。スキーマをプロンプトで指示し、ワーカーが検証する | `internal/adapter/claude.go` |
 | U9 | ~~サインイン時に自動起動した CLI が、ログイン情報を正しく読めるか~~ → **確認済み**(下記 C7) | スタートアップフォルダーのショートカットで起動する | `docs/operations.md` |
 | U10 | Windows で `taskkill /T /F` がプロセスツリー全体を終了できるか | 親が先に終了した孫プロセスは残る可能性がある | `internal/worker/proc_windows.go` |
