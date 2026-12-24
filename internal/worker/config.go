@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -30,6 +31,7 @@ type FileConfig struct {
 		TimeoutSeconds int `json:"timeout_seconds"`
 	} `json:"claude"`
 	Agy struct {
+		Home           string   `json:"home"`
 		Command        []string `json:"command"`
 		TimeoutSeconds int      `json:"timeout_seconds"`
 	} `json:"agy"`
@@ -97,7 +99,12 @@ func LoadConfig(path string, logger *slog.Logger) (Config, error) {
 			if len(fc.Agy.Command) > 1 {
 				return Config{}, fmt.Errorf("agy.command must contain only the executable")
 			}
-			cfg.Adapters[a] = adapter.NewAgy(fc.Agy.Command)
+			if fc.Agy.Home != "" && !filepath.IsAbs(fc.Agy.Home) {
+				return Config{}, fmt.Errorf("agy.home must be an absolute path")
+			}
+			agy := adapter.NewAgy(fc.Agy.Command)
+			agy.Home = fc.Agy.Home
+			cfg.Adapters[a] = agy
 			cfg.Timeouts[a] = time.Duration(fc.Agy.TimeoutSeconds) * time.Second
 		case "codex":
 			if err := adapter.CheckForbidden(fc.Codex.ExtraArgs); err != nil {

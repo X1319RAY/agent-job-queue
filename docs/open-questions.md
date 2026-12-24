@@ -108,7 +108,14 @@ Codex JSONL の model が実行モデルを示すかを確認する。指定値�
 
 ## agy
 
-Antigravity CLI 1.6.4 の認証済み DW で、SUCCESS 応答、Gemini Helium の各 effort、
-会話再開、スキーマ出力と成果物保存を確認する。特に [権限ルール](https://antigravity.google/docs/permissions/?tab=cli)
-がヘッドレスでも適用され、plan で書けず、accept-edits でも作業領域外への編集や端末実行ができないことを有効化前に確認する。
-検証環境では認証できず、端末サンドボックス用のユーザー名前空間も作成できなかった。
+Antigravity CLI 1.6.4 の DW 一時ジョブで、ファイル認証と `SUCCESS` 応答を確認した。
+調査した実行環境では `GEMINI_FORCE_FILE_STORAGE=true` で CLI が
+`~/.gemini/antigravity-cli/antigravity-oauth-token` を開いたが、既存の認証ファイルは
+`antigravity-oauth-token-unified` だった。既存 HOME が読み取り専用だったため、
+書き込み可能な一時 HOME に CLI が探す名前で認証状態を用意すると実行できた。
+このファイル名は実機観測に基づく。バージョンや実行環境ごとの互換性、長期運用時の認証更新は未確認。
+
+実機で plan の `write_file` 拒否と accept-edits の作業ディレクトリ内への書き込みを確認した。
+一時ジョブの実行環境では端末サンドボックス用のユーザー名前空間の作成が EPERM で失敗した。
+作業領域外への編集と端末実行の拒否、Gemini Helium の各 effort、会話再開、
+スキーマ出力と成果物保存は引き続き確認する。

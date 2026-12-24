@@ -59,7 +59,7 @@ workers:
     agents:
       claude: { enabled: null, path: null, logged_in: null }
       codex:  { enabled: null, path: null, logged_in: null }
-      agy:    { enabled: false, path: null, logged_in: null }
+      agy:    { enabled: false, path: null, logged_in: null, home: null }  # 任意。agy の認証済み HOME の絶対パス
 
     # Q9. worker をどのユーザーで、どう起動しますか?
     run_as_user: null     # 例: X1319(普段使いのユーザー。CLI はこのユーザーでログイン済みであること。ADR-0005)

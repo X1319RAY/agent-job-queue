@@ -8,7 +8,10 @@ import (
 	"github.com/X1319RAY/agent-job-queue/internal/store"
 )
 
-type Agy struct{ command []string }
+type Agy struct {
+	command []string
+	Home    string // optional login home for the agy child process
+}
 
 func NewAgy(command []string) *Agy {
 	if len(command) == 0 {
@@ -51,7 +54,11 @@ func (a *Agy) Build(r Run) (Command, error) {
 	if len(r.Job.OutputSchema) > 0 {
 		args = append(args, "--json-schema", string(r.Job.OutputSchema))
 	}
-	return Command{Dir: r.Job.Workdir, Args: append(args, "-p", r.Prompt), Env: []string{"GEMINI_FORCE_FILE_STORAGE=true"}}, nil
+	env := []string{"GEMINI_FORCE_FILE_STORAGE=true"}
+	if a.Home != "" {
+		env = append(env, "HOME="+a.Home)
+	}
+	return Command{Dir: r.Job.Workdir, Args: append(args, "-p", r.Prompt), Env: env}, nil
 }
 
 var agyLimits = compilePatterns(nil)

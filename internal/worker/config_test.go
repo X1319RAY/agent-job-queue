@@ -1,9 +1,13 @@
 package worker
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+
+	"github.com/X1319RAY/agent-job-queue/internal/adapter"
 )
 
 func TestExampleConfigLoads(t *testing.T) {
@@ -44,5 +48,45 @@ func TestConfigRejectsForbiddenExtraArgs(t *testing.T) {
 		"codex":{"extra_args":["--dangerously-bypass-approvals-and-sandbox"]}}`), 0o600)
 	if _, err := LoadConfig(p, nil); err == nil {
 		t.Fatalf("forbidden extra_args accepted")
+	}
+}
+
+func TestConfigAgyHome(t *testing.T) {
+	t.Setenv("AJQ_TOKEN", "dummy")
+	home := t.TempDir()
+	path := filepath.Join(t.TempDir(), "worker.json")
+	for _, value := range []string{"relative", "", home} {
+		data, err := json.Marshal(map[string]any{
+			"server_url": "http://localhost",
+			"agents":     []string{"agy"},
+			"agy":        map[string]string{"home": value},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := LoadConfig(path, nil)
+		if value == "relative" {
+			if err == nil {
+				t.Fatal("relative agy.home accepted")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd, err := cfg.Adapters["agy"].Build(adapter.Run{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"GEMINI_FORCE_FILE_STORAGE=true"}
+		if value != "" {
+			want = append(want, "HOME="+value)
+		}
+		if !slices.Equal(cmd.Env, want) {
+			t.Fatalf("agy environment = %v, want %v", cmd.Env, want)
+		}
 	}
 }
