@@ -171,7 +171,20 @@ func result(data any, text string) Result {
 const unavailable = "upstream_unavailable"
 
 func failure(code string) Result {
-	r := result(map[string]string{"error": code, "message": code}, code)
+	message := map[string]string{
+		"validation":             "入力項目と値を確認してください。",
+		"workspace_not_allowed":  "利用可能な作業場所を指定してください。",
+		"agent_not_allowed":      "作業場所で利用できる担当を指定してください。",
+		"permission_not_allowed": "許可された権限を指定してください。",
+		"prompt_too_large":       "依頼文を短くしてください。",
+		"conflict":               "異なる依頼には別の client_request_id を指定してください。",
+		"not_found":              "ジョブが見つかりません。",
+		"too_many_pending":       "承認待ちの上限に達しました。",
+		"rate_limited":           "時間をおいて再試行してください。",
+		unavailable:              "上流サービスを利用できません。",
+		"internal":               "処理に失敗しました。",
+	}[code]
+	r := result(object{"error": code, "message": message}, message)
 	r.IsError = true
 	return r
 }
@@ -193,7 +206,7 @@ func (g *Gateway) Call(ctx context.Context, name, tool string, args []byte) Resu
 	ok := a.calls.take(time.Now(), a.Limits.Calls, time.Minute)
 	a.callsMu.Unlock()
 	if !ok {
-		return failure("rate_limited")
+		return limited(time.Minute, a.Limits.Calls)
 	}
 	if len(args) > 64<<10 {
 		return failure("validation")
@@ -230,16 +243,17 @@ func (g *Gateway) Call(ctx context.Context, name, tool string, args []byte) Resu
 	case "ajq_list_jobs":
 		var in struct {
 			State string
-			Limit int
+			Limit *int
 		}
-		if !decode(args, &in) || in.Limit < 0 || in.Limit > 20 {
+		if !decode(args, &in) || in.Limit != nil && (*in.Limit < 1 || *in.Limit > 20) {
 			return failure("validation")
 		}
-		if in.Limit == 0 {
-			in.Limit = 10
+		limit := 10
+		if in.Limit != nil {
+			limit = *in.Limit
 		}
 		var out struct{ Jobs []job }
-		status, e := a.upstream.Do(ctx, "GET", "/jobs?limit="+strconv.Itoa(in.Limit)+"&state="+url.QueryEscape(in.State), nil, &out)
+		status, e := a.upstream.Do(ctx, "GET", "/jobs?limit="+strconv.Itoa(limit)+"&state="+url.QueryEscape(in.State), nil, &out)
 		if e != nil || status != 200 || out.Jobs == nil {
 			return failure(unavailable)
 		}
@@ -320,5 +334,5 @@ func (g *Gateway) view(ctx context.Context, a *participant, j job) (map[string]a
 	default:
 		v["error"] = map[string]string{"code": "failed"}
 	}
-	return v, nil
+	return v, g.publication(ctx, a.Name, j.ID, v)
 }

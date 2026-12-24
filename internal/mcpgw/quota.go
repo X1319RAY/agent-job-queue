@@ -31,7 +31,11 @@ func (b *bucket) take(now time.Time, limit int, period time.Duration) bool {
 const schema = `CREATE TABLE IF NOT EXISTS proposals(
  client TEXT NOT NULL, request_key TEXT PRIMARY KEY, digest BLOB NOT NULL,
  workspace TEXT NOT NULL, reserved INTEGER NOT NULL, job_id TEXT UNIQUE);
- CREATE INDEX IF NOT EXISTS daily ON proposals(client,reserved);`
+ CREATE INDEX IF NOT EXISTS daily ON proposals(client,reserved);
+ CREATE TABLE IF NOT EXISTS publications(
+ client TEXT NOT NULL, job_id TEXT NOT NULL, attempt INTEGER NOT NULL,
+ body TEXT NOT NULL, digest BLOB NOT NULL, published_at INTEGER NOT NULL,
+ PRIMARY KEY(client,job_id));`
 
 func (g *Gateway) create(ctx context.Context, a *participant, p proposal) Result {
 	// Serialize identical retries with their first submission, including the
@@ -70,7 +74,7 @@ func (g *Gateway) create(ctx context.Context, a *participant, p proposal) Result
 		}
 	case sql.ErrNoRows:
 		if !a.hour.take(now, a.Limits.Hour, time.Hour) {
-			return failure("rate_limited")
+			return limited(time.Hour, a.Limits.Hour)
 		}
 		// A single SQLite statement makes the durable reservation conditional on
 		// the rolling daily count. Uncertain outcomes count until reconciled.
@@ -85,7 +89,11 @@ func (g *Gateway) create(ctx context.Context, a *participant, p proposal) Result
 		}
 		if n == 0 {
 			a.hour.remaining++
-			return failure("rate_limited")
+			var oldest int64
+			if e := g.db.QueryRowContext(ctx, "SELECT min(reserved) FROM proposals WHERE client=? AND reserved>?", a.Name, cutoff).Scan(&oldest); e != nil {
+				return failure("internal")
+			}
+			return limited(time.Unix(0, oldest).Add(24*time.Hour).Sub(now), 1)
 		}
 	default:
 		return failure("internal")
@@ -116,4 +124,11 @@ func (g *Gateway) create(ctx context.Context, a *participant, p proposal) Result
 		}
 	}
 	return failure(unavailable)
+}
+
+// Wait for one full token to refill, rounded up to whole seconds.
+func limited(period time.Duration, count int) Result {
+	r := failure("rate_limited")
+	r.Structured.(object)["retry_after_seconds"] = max(1, (period/time.Duration(count)+time.Second-1)/time.Second)
+	return r
 }
