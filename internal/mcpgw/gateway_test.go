@@ -440,3 +440,44 @@ func TestSharedGatewayDB(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The service and the admin CLI must open the same file even when its path
+// contains characters that have a meaning in SQLite URIs.
+func TestGatewayDBPathWithURISpecialCharacters(t *testing.T) {
+	configPath, _ := fixture(t, "http://127.0.0.1:1")
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "a?b#c%41 d")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(dir, "mcp?x#y%2e.db")
+	first, err := OpenLocal(t.Context(), configPath, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	if _, err := first.db.Exec("INSERT INTO proposals(client,request_key,digest,workspace,reserved) VALUES('dots','path-test',x'00','x',1)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dbPath); err != nil {
+		t.Fatalf("database not created at the given path: %v", err)
+	}
+	second, err := OpenLocal(t.Context(), configPath, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	var n int
+	if err := second.db.QueryRow("SELECT COUNT(*) FROM proposals WHERE request_key='path-test'").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("second gateway did not share the database: n=%d err=%v", n, err)
+	}
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() != filepath.Base(dir) {
+			t.Errorf("unexpected file next to the database directory: %q", e.Name())
+		}
+	}
+}

@@ -65,6 +65,21 @@ func token(path string) (string, error) {
 	return v, nil
 }
 
+// sqliteURI builds a file: URI for path. The path is made absolute and
+// percent-encoded so that '?', '#' and '%' in file names are not read as the
+// query, fragment or an escape, and the service and CLI open the same file.
+func sqliteURI(path string, q url.Values) (string, error) {
+	abs, e := filepath.Abs(path)
+	if e != nil {
+		return "", e
+	}
+	p := filepath.ToSlash(abs)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p // Windows drive letter: file:///C:/...
+	}
+	return "file://" + (&url.URL{Path: p}).EscapedPath() + "?" + q.Encode(), nil
+}
+
 // Open verifies every participant before accepting calls. Close stops periodic checks.
 func Open(ctx context.Context, path, dbPath string) (*Gateway, error) {
 	return openGateway(ctx, path, dbPath, false)
@@ -109,7 +124,11 @@ func openGateway(ctx context.Context, path, dbPath string, local bool) (*Gateway
 	q.Add("_pragma", "busy_timeout(10000)")
 	q.Add("_pragma", "journal_mode(WAL)")
 	q.Set("_txlock", "immediate")
-	g.db, e = sql.Open("sqlite", "file:"+dbPath+"?"+q.Encode())
+	dsn, e := sqliteURI(dbPath, q)
+	if e != nil {
+		return nil, e
+	}
+	g.db, e = sql.Open("sqlite", dsn)
 	if e != nil {
 		return nil, e
 	}
