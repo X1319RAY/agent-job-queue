@@ -27,18 +27,24 @@ const (
 
 func newTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
+	return testServerAt(t, filepath.Join(t.TempDir(), "jobs.db"))
+}
+
+func testServerAt(t *testing.T, path string) *httptest.Server {
+	t.Helper()
 	cfg := fmt.Sprintf(`{"tokens":[
+		{"name":"external","profile":"mcp","max_pending":1,"sha256":"%s","scopes":["jobs:read","jobs:propose"]},
 		{"name":"delegate","sha256":"%s","scopes":["jobs:read","jobs:approve"],"approve_limits":{"requesters":["muse"],"permissions":["read_only"],"require_reason":true}},
 		{"name":"reed","sha256":"%s","scopes":["jobs:read","jobs:create","jobs:approve","jobs:cancel"]},
 		{"name":"admin","sha256":"%s","scopes":["models:write"]},
 		{"name":"win-worker","display_name":"MV","sha256":"%s","scopes":["worker"]},
 		{"name":"muse","sha256":"%s","scopes":["jobs:read","jobs:propose"]}]}`,
-		auth.HashToken("test-delegate"), auth.HashToken(tokReed), auth.HashToken("test-admin"), auth.HashToken(tokWorker), auth.HashToken(tokMuse))
+		auth.HashToken("test-mcp"), auth.HashToken("test-delegate"), auth.HashToken(tokReed), auth.HashToken("test-admin"), auth.HashToken(tokWorker), auth.HashToken(tokMuse))
 	ts, err := auth.Parse([]byte(cfg))
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(filepath.Join(t.TempDir(), "jobs.db"), store.Options{IsWorker: ts.IsWorker, Route: ts.Route})
+	st, err := store.Open(path, store.Options{IsWorker: ts.IsWorker, Route: ts.Route})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -451,7 +457,7 @@ func TestTokens(t *testing.T) {
 		if bytes.Contains(raw, []byte("sha256")) {
 			t.Fatal("response contains hash field")
 		}
-		for _, token := range []string{tokReed, tokMuse, tokWorker, "test-admin", "test-delegate"} {
+		for _, token := range []string{tokReed, tokMuse, tokWorker, "test-admin", "test-delegate", "test-mcp"} {
 			if bytes.Contains(raw, []byte(token)) || bytes.Contains(raw, []byte(auth.HashToken(token))) {
 				t.Fatal("response contains credential data")
 			}
@@ -461,7 +467,7 @@ func TestTokens(t *testing.T) {
 			if err := json.Unmarshal(raw, &body); err != nil {
 				t.Fatal("invalid token list")
 			}
-			if len(body.Tokens) != 5 || body.Tokens[0].Name != "admin" || body.Tokens[1].Name != "delegate" || body.Tokens[2].Name != "muse" || body.Tokens[3].Name != "reed" || body.Tokens[4].Name != "win-worker" {
+			if len(body.Tokens) != 6 || body.Tokens[0].Name != "admin" || body.Tokens[1].Name != "delegate" || body.Tokens[2].Name != "external" || body.Tokens[3].Name != "muse" || body.Tokens[4].Name != "reed" || body.Tokens[5].Name != "win-worker" {
 				t.Fatal("unexpected token list")
 			}
 		}

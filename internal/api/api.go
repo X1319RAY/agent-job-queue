@@ -71,6 +71,14 @@ func (s *server) authed(h handler, scopes ...string) http.HandlerFunc {
 			writeErr(w, http.StatusUnauthorized, "unauthorized", "missing or invalid bearer token")
 			return
 		}
+		if p.MCP {
+			switch r.Pattern {
+			case "GET /jobs", "GET /jobs/{id}", "GET /whoami", "POST /jobs":
+			default:
+				writeErr(w, 403, "forbidden", "restricted profile")
+				return
+			}
+		}
 		for _, sc := range scopes {
 			if p.Has(sc) {
 				r.Body = http.MaxBytesReader(w, r.Body, maxBody)
@@ -111,7 +119,24 @@ type createRequest struct {
 
 func (s *server) createJob(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	var req createRequest
-	if !decode(w, r, &req) {
+	if p.MCP {
+		// Shadow prohibited fields to reject even explicit null or empty values.
+		body := struct {
+			*createRequest
+			Session      json.RawMessage `json:"session"`
+			AgentSession json.RawMessage `json:"agent_session_id"`
+			Model        json.RawMessage `json:"model"`
+			Review       json.RawMessage `json:"review_agent"`
+			Schema       json.RawMessage `json:"output_schema"`
+		}{createRequest: &req}
+		if !decode(w, r, &body) {
+			return
+		}
+		if body.Session != nil || body.AgentSession != nil || body.Model != nil || body.Review != nil || body.Schema != nil {
+			writeErr(w, 400, "validation", "unsupported proposal field")
+			return
+		}
+	} else if !decode(w, r, &req) {
 		return
 	}
 	if req.Tier != nil {
@@ -123,7 +148,12 @@ func (s *server) createJob(w http.ResponseWriter, r *http.Request, p auth.Princi
 	}
 	// A propose-only principal (e.g. Muse) can never enqueue directly.
 	requireApproval := req.RequireApproval || !p.Has(auth.ScopeCreate)
-	j, created, err := s.st.CreateJob(r.Context(), req.NewJob, p.Name, requireApproval)
+	j, created, err := s.st.CreateFor(r.Context(), req.NewJob, p, requireApproval)
+	// Routing errors can include registered workers and their display names.
+	if p.MCP && errors.Is(err, store.ErrValidation) {
+		writeErr(w, 400, "validation", "invalid proposal")
+		return
+	}
 	if err != nil {
 		s.storeErr(w, err)
 		return
@@ -132,32 +162,52 @@ func (s *server) createJob(w http.ResponseWriter, r *http.Request, p auth.Princi
 	if created {
 		code = http.StatusCreated
 	}
-	writeJSON(w, code, j)
+	s.writeJob(w, r, p, code, j)
 }
 
-func (s *server) listJobs(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
+func (s *server) listJobs(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
-	jobs, err := s.st.List(r.Context(), store.ListFilter{CreatedBy: q.Get("created_by"), LaneID: q.Get("lane_id"), State: q.Get("state"), RootID: q.Get("root_id"), Limit: limit, IncludeReviews: q.Get("include_reviews") == "true"})
+	f := visibility(p)
+	f.CreatedBy = q.Get("created_by")
+	f.LaneID = q.Get("lane_id")
+	f.State = q.Get("state")
+	f.RootID = q.Get("root_id")
+	f.Limit = limit
+	f.IncludeReviews = q.Get("include_reviews") == "true"
+	jobs, err := s.st.List(r.Context(), f)
 	if err != nil {
 		s.storeErr(w, err)
+		return
+	}
+	if p.MCP {
+		out := make([]any, 0, len(jobs))
+		for _, j := range jobs {
+			v, err := s.restrictedJob(r, j)
+			if err != nil {
+				s.storeErr(w, err)
+				return
+			}
+			out = append(out, v)
+		}
+		writeJSON(w, 200, map[string]any{"jobs": out})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"jobs": jobs})
 }
 
-func (s *server) getJob(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
-	j, err := s.st.Get(r.Context(), r.PathValue("id"))
+func (s *server) getJob(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	j, err := s.visibleJob(r, p, r.PathValue("id"))
 	if err != nil {
 		s.storeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, j)
+	s.writeJob(w, r, p, 200, j)
 }
 
-func (s *server) getEvents(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
+func (s *server) getEvents(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	id := r.PathValue("id")
-	if _, err := s.st.Get(r.Context(), id); err != nil {
+	if _, err := s.visibleJob(r, p, id); err != nil {
 		s.storeErr(w, err)
 		return
 	}
@@ -169,7 +219,7 @@ func (s *server) getEvents(w http.ResponseWriter, r *http.Request, _ auth.Princi
 	writeJSON(w, http.StatusOK, map[string]any{"events": evs})
 }
 
-func (s *server) listEvents(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
+func (s *server) listEvents(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	q := r.URL.Query()
 	var after int64
 	var limit int
@@ -193,7 +243,7 @@ func (s *server) listEvents(w http.ResponseWriter, r *http.Request, _ auth.Princ
 	if value := q.Get("type"); value != "" {
 		types = strings.Split(value, ",")
 	}
-	evs, err := s.st.ListEvents(r.Context(), after, types, limit)
+	evs, err := s.st.ListVisibleEvents(r.Context(), after, types, limit, p.Name == "muse")
 	if err != nil {
 		s.storeErr(w, err)
 		return
@@ -345,6 +395,10 @@ func (s *server) whoami(w http.ResponseWriter, _ *http.Request, p auth.Principal
 		}
 	}
 	sort.Strings(scopes)
+	if p.MCP {
+		writeJSON(w, 200, map[string]any{"name": p.Name, "scopes": scopes, "restriction": map[string]any{"profile": "mcp", "version": 1}})
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"name": p.Name, "scopes": scopes, "colors": s.tokens.Colors()})
 }
 
@@ -449,6 +503,10 @@ func (s *server) storeErr(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusBadRequest, "validation", err.Error())
 	case errors.Is(err, store.ErrLeaseMismatch):
 		writeErr(w, http.StatusConflict, "lease_mismatch", err.Error())
+	case errors.Is(err, store.ErrConflict):
+		writeErr(w, 409, "conflict", err.Error())
+	case errors.Is(err, store.ErrPending):
+		writeErr(w, 429, "max_pending", err.Error())
 	case errors.Is(err, store.ErrInvalidState):
 		writeErr(w, http.StatusConflict, "invalid_state", err.Error())
 	default:

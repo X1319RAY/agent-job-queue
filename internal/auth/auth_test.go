@@ -228,3 +228,12 @@ func TestApprovalConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPConfig(t *testing.T) {
+	base := `{"tokens":[{"name":"external","sha256":"` + HashToken("dummy") + `","scopes":["jobs:read","jobs:propose"],"profile":"mcp","max_pending":1}]}`
+	for _, change := range [][2]string{{"mcp", "unknown"}, {"jobs:read", "jobs:create"}, {"pending\":1", "pending\":0"}, {`"profile":"mcp"`, `"profile":"x","PROFILE":"mcp"`}, {`"max_pending":1`, `"max_pending":1},{"name":"other","scopes":["jobs:read"],"sha256":"` + HashToken("dummy") + `"`}} {
+		if _, err := Parse([]byte(strings.Replace(base, change[0], change[1], 1))); err == nil {
+			t.Error("accepted invalid profile", change[0])
+		}
+	}
+}

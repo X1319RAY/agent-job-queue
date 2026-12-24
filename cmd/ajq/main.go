@@ -61,7 +61,7 @@ const jobUsage = `Usage: ajq job <subcommand>
   events ID                             show a job's event history
   events --all [--after ID] [--type TYPES] [--limit N]
                                         list events across jobs in ID order
-  approve ID                            approve an awaiting_approval job
+  approve ID [--basis BASIS] [--reason REASON]  approve an awaiting_approval job
   cancel ID                             cancel a job
 
 Job JSON fields: ` + docsURL + `docs/api.md (POST /jobs)
@@ -347,7 +347,29 @@ func cmdJob(args []string) error {
 			}
 			err = do(http.MethodGet, "/jobs/"+url.PathEscape(fs.Arg(0))+"/events", nil)
 		}
-	case "get", "approve", "cancel":
+	case "approve":
+		fs := flag.NewFlagSet("approve", flag.ContinueOnError)
+		basis := fs.String("basis", "manual", "manual or auto:<rule>")
+		reason := fs.String("reason", "", "approval reason")
+		tail := args[1:]
+		if len(tail) > 0 && !strings.HasPrefix(tail[0], "-") {
+			tail = append(append([]string{}, tail[1:]...), tail[0])
+		}
+		if e := fs.Parse(tail); e != nil {
+			if e == flag.ErrHelp {
+				return nil
+			}
+			return e
+		}
+		if fs.NArg() != 1 || fs.Arg(0) == "" {
+			return fmt.Errorf("job approve: expected one job id")
+		}
+		var body any
+		if fs.NFlag() != 0 {
+			body = map[string]string{"basis": *basis, "reason": *reason}
+		}
+		err = do(http.MethodPost, "/jobs/"+url.PathEscape(fs.Arg(0))+"/approve", body)
+	case "get", "cancel":
 		id, idErr := needID()
 		if idErr != nil {
 			return idErr

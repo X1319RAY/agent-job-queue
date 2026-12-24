@@ -20,6 +20,15 @@
 一番上に `colors`(画面のバッジの色。名前 → `#rrggbb`)を書ける。
 ワーカーの `lease_owner` はトークンの名前になる。ワーカーごとに別のトークンを発行する。
 
+### MCP 上流トークン
+
+参加者ごとに別の名前を使い、トークンの設定に `"profile":"mcp"` と正の整数の `max_pending` (例 5) を指定する。スコープは `jobs:read` と `jobs:propose` の2つだけ。`system` と `muse` は上流名に使えない。ファイル内の重複キーや sha256 の重複も起動時に拒否する。
+
+- 認証付き API は `GET /whoami`、`POST /jobs`、`GET /jobs`、`GET /jobs/{id}` のみ許可し、イベント・セッションなどは 403。`whoami` は名前とスコープに加え `"restriction":{"profile":"mcp","version":1}` を返す。
+- 登録には `kind=produce` と `mode=new` が必須。`session`、`agent_session_id`、`model`、`review_agent`、`output_schema` は指定不可。常に承認待ち、`auto_review=false`。登録者の承認待ちが上限に達すると新規登録は 429。
+- 自分が登録したルートとその子のみを一覧の件数制限前に選ぶ。範囲外の詳細は 404。通常の `muse` からは MCP として登録したルートと子をジョブとイベントの両方で除外する。
+- 登録・再送・一覧・詳細では `id, title, state, review_status, kind, agent, permission, tier, root_id, parent_id, created_at, started_at, finished_at` と、該当時の `approved_at`、`approval_basis` (manual / auto)、`error_class` (固定コード) だけを返す。
+
 ## エラー
 
 ```json
@@ -79,7 +88,7 @@
   指定したワーカーがその `agent` を持っていない(設定の `agents` に無い)と、ジョブは進まない。
 - `kind` は `produce` だけ受け付ける(`review` と `fix` はワークフローが作る)。
 - `expected_artifacts` は成果物ディレクトリからの相対パス(`/` 区切り、`..` 不可)。
-- 応答: 新規なら 201、同じ `idempotency_key` が既にあれば既存のジョブを 200 で返す(JSON の読み取り後、ジョブ内容の検証やレーンの解決より先に照合するため、再送内容の違いや不正は検証しない)。
+- 応答: 新規なら 201、同じ登録者・同じ `idempotency_key`・同じ登録内容なら既存ジョブを 200 で返す。内容が異なる場合と移行前のジョブで元の入力を照合できない場合は 409。別の登録者のキーとは競合しない。
 
 ### `GET /jobs?state=&root_id=&created_by=&limit=&include_reviews=`
 `{"jobs": [Job...]}`。新しい順。`limit` の既定は 100、最大 1000。
@@ -143,6 +152,8 @@ CLI 例は `ajq job events --all --after 42 --type created,approved,cancelled --
 `error_class` の一覧は [design.md](design.md#エラーの分類error_class)。
 
 ### `POST /jobs/{id}/approve`、`POST /jobs/{id}/cancel`
+CLI では `ajq job approve ID --basis auto:rule --reason "確認理由"` と指定できる。フラグなしなら本文を送らない。
+
 どちらも変更後の Job を返す。`cancel` は本文なし。`approve` は次のような本文を任意で受け取る。
 
 ```json

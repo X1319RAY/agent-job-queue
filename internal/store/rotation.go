@@ -404,7 +404,7 @@ func startRotation(ctx context.Context, tx *sql.Tx, now int64, l Lane) error {
 	// request needs a fresh job without reusing the cancelled job's key.
 	key := fmt.Sprintf("%s:handoff:%d", l.ID, g.Number)
 	var cancelled int
-	if err := tx.QueryRow("SELECT count(*) FROM jobs WHERE lane_id=? AND lane_op='handoff' AND state='cancelled' AND (idempotency_key=? OR idempotency_key LIKE ?)", l.ID, key, key+":retry:%").Scan(&cancelled); err != nil {
+	if err := tx.QueryRow("SELECT count(*) FROM jobs WHERE lane_id=? AND lane_op='handoff' AND state='cancelled' AND (request_key=? OR request_key LIKE ?)", l.ID, key, key+":retry:%").Scan(&cancelled); err != nil {
 		return err
 	}
 	if cancelled > 0 {

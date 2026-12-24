@@ -1,7 +1,9 @@
 package store
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -117,6 +119,26 @@ func validateArtifactPath(p string) error {
 // CreateJob inserts a produce job. If a job with the same idempotency key exists,
 // it is returned unchanged and created is false.
 func (s *Store) CreateJob(ctx context.Context, nj NewJob, actor string, requireApproval bool) (job Job, created bool, err error) {
+	return s.CreateFor(ctx, nj, auth.Principal{Name: actor}, requireApproval)
+}
+
+func (s *Store) CreateFor(ctx context.Context, nj NewJob, p auth.Principal, requireApproval bool) (job Job, created bool, err error) {
+	actor := p.Name
+	if p.MCP {
+		if nj.Session != nil || nj.Model != "" || nj.AgentSessionID != "" || nj.ReviewAgent != "" || nj.OutputSchema != nil || nj.Kind != KindProduce || nj.Mode != ModeNew {
+			return Job{}, false, validationErr("unsupported MCP proposal")
+		}
+		nj.AutoReview = new(bool)
+		requireApproval = true
+	}
+	raw, e := json.Marshal(struct {
+		Job      NewJob
+		Approval bool
+	}{nj, requireApproval})
+	if e != nil {
+		return Job{}, false, validationErr("invalid job")
+	}
+	digest := sha256.Sum256(raw)
 	state := StateQueued
 	if requireApproval {
 		state = StateAwaitingApproval
@@ -127,12 +149,28 @@ func (s *Store) CreateJob(ctx context.Context, nj NewJob, actor string, requireA
 	}
 	err = s.inTx(ctx, func(tx *sql.Tx) error {
 		var e error
-		job, e = scanJob(tx.QueryRowContext(ctx, "SELECT "+jobColumns+" FROM jobs WHERE idempotency_key=?", nj.IdempotencyKey))
+		job, e = scanJob(tx.QueryRowContext(ctx, "SELECT "+jobColumns+" FROM jobs WHERE created_by=? AND request_key=?", actor, nj.IdempotencyKey))
 		if e == nil {
+			var hash []byte
+			if err := tx.QueryRowContext(ctx, "SELECT request_hash FROM jobs WHERE id=?", job.ID).Scan(&hash); err != nil {
+				return err
+			}
+			if !bytes.Equal(hash, digest[:]) {
+				return ErrConflict
+			}
 			return nil
 		}
 		if e != sql.ErrNoRows {
 			return e
+		}
+		if p.MCP {
+			var count int
+			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM jobs WHERE created_by=? AND state=?", actor, StateAwaitingApproval).Scan(&count); err != nil {
+				return err
+			}
+			if count >= p.MaxPending {
+				return ErrPending
+			}
 		}
 		nj.TargetWorker = strings.TrimSpace(nj.TargetWorker)
 		lane, e := s.resolveLane(ctx, tx, &nj, actor)
@@ -161,7 +199,7 @@ func (s *Store) CreateJob(ctx context.Context, nj NewJob, actor string, requireA
 			nj.TargetWorker = w
 		}
 		job, created, e = insertJob(ctx, tx, s.now(), jobRow{
-			lane: lane, key: nj.IdempotencyKey, title: nj.Title, kind: nj.Kind, agent: nj.Agent, reviewAgent: nj.ReviewAgent,
+			hash: digest[:], mcp: p.MCP, lane: lane, key: nj.IdempotencyKey, title: nj.Title, kind: nj.Kind, agent: nj.Agent, reviewAgent: nj.ReviewAgent,
 			tier: nj.Tier, model: nj.Model, mode: nj.Mode, permission: nj.Permission, workdir: nj.Workdir, prompt: nj.Prompt,
 			schema: nj.OutputSchema, artifacts: nj.ExpectedArtifacts, state: state,
 			maxAttempts: nj.MaxAttempts, session: nj.AgentSessionID, autoReview: autoReview,
@@ -173,6 +211,8 @@ func (s *Store) CreateJob(ctx context.Context, nj NewJob, actor string, requireA
 }
 
 type jobRow struct {
+	hash                                                                                  []byte
+	mcp                                                                                   bool
 	lane, op                                                                              string
 	tier, model                                                                           string
 	key, title, parent, root, kind, agent, reviewAgent, mode, permission, workdir, prompt string
@@ -200,13 +240,15 @@ func insertJob(ctx context.Context, tx *sql.Tx, now int64, r jobRow) (Job, bool,
 	if r.autoReview {
 		auto = 1
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO jobs (id, idempotency_key, parent_id, root_id, kind, agent,
+	// The legacy globally unique column uses a BLOB UUID for new rows,
+	// disjoint from all existing TEXT keys. request_key holds the API key.
+	res, err := tx.ExecContext(ctx, `INSERT INTO jobs (request_key,request_hash,mcp,id, idempotency_key, parent_id, root_id, kind, agent,
 		review_agent, mode, permission, workdir, prompt, output_schema, expected_artifacts, state,
 		max_attempts, target_worker, agent_session_id, auto_review, review_round, max_review_rounds,
 		created_by, created_at, updated_at, title, tier, model,lane_id,lane_op)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-		ON CONFLICT(idempotency_key) DO NOTHING`,
-		id.String(), r.key, nullStr(r.parent), nullStr(r.root), r.kind, r.agent,
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT(created_by,request_key) DO NOTHING`,
+		r.key, r.hash, r.mcp, id.String(), []byte(id.String()), nullStr(r.parent), nullStr(r.root), r.kind, r.agent,
 		nullStr(r.reviewAgent), r.mode, r.permission, r.workdir, r.prompt, schema, string(arts), r.state,
 		r.maxAttempts, nullStr(r.target), nullStr(r.session), auto, r.reviewRound, r.maxReviewRounds,
 		r.createdBy, now, now, nullStr(r.title), nullStr(r.tier), nullStr(r.model), nullStr(r.lane), nullStr(r.op))
@@ -215,7 +257,7 @@ func insertJob(ctx context.Context, tx *sql.Tx, now int64, r jobRow) (Job, bool,
 	}
 	n, _ := res.RowsAffected()
 	if n == 0 {
-		j, err := scanJob(tx.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobs WHERE idempotency_key = ?`, r.key))
+		j, err := scanJob(tx.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobs WHERE created_by=? AND request_key=?`, r.createdBy, r.key))
 		return j, false, err
 	}
 	if err := addEvent(ctx, tx, now, id.String(), "created", "", r.state, 0, r.createdBy, nil); err != nil {

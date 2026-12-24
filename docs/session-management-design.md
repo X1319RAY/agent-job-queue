@@ -190,7 +190,7 @@ ajq worker ── 今までどおり new / resume を実行。結果に「切り
   - `workdir` を省いたら、レーンの値を入れる。指定してレーンと違えば 400(`lane_mismatch`)。比較は `workpath` の既存の規則(Windows のパスは大文字小文字と区切りを区別しない)。
   - レーンが `closed` なら 409(`lane_closed`)。`blocked` / `rotating` なら受け付けて `queued` にする(実行は待つ)。
   - `charter` は無視する(変えるのは `PUT /sessions/{id}`)。
-- 応答の Job に `lane_id` が入る。冪等性は今までどおり `idempotency_key` だけで決める。
+- 応答の Job に `lane_id` が入る。冪等キーは登録者ごとに照合し、入力の異なる再送は 409 にする。
 - 必要なスコープは今と同じ(`jobs:create` / `jobs:propose`)。レーンの自動作成にも追加のスコープは要らない。
 
 ### 4.2 Job の表現に足す項目

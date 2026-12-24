@@ -133,7 +133,7 @@ func (s *Store) migrate() error {
 
 func (s *Store) now() int64 { return s.opts.Now().UnixMilli() }
 
-const jobColumns = `id, idempotency_key, parent_id, root_id, kind, agent, review_agent, mode,
+const jobColumns = `id, request_key, parent_id, root_id, kind, agent, review_agent, mode,
 permission, workdir, prompt, output_schema, expected_artifacts, state, attempt, max_attempts,
 not_before, lease_owner, lease_until, target_worker, agent_session_id, result_json, error_class,
 error_message, auto_review, review_round, max_review_rounds, review_status, created_by,
@@ -210,6 +210,17 @@ func (s *Store) Get(ctx context.Context, id string) (Job, error) { return getJob
 
 func (s *Store) List(ctx context.Context, f ListFilter) ([]Job, error) {
 	where, args := []string{}, []any{}
+	if f.ID != "" {
+		where = append(where, "id=?")
+		args = append(args, f.ID)
+	}
+	if f.Owner != "" {
+		where = append(where, "coalesce(root_id,id) IN (SELECT id FROM jobs WHERE created_by=?)")
+		args = append(args, f.Owner)
+	}
+	if f.HideMCP {
+		where = append(where, "coalesce(root_id,id) NOT IN (SELECT id FROM jobs WHERE mcp=1)")
+	}
 	if f.LaneID != "" {
 		where = append(where, "lane_id = ?")
 		args = append(args, f.LaneID)
@@ -274,10 +285,16 @@ func (s *Store) Events(ctx context.Context, jobID string) ([]Event, error) {
 }
 
 func (s *Store) ListEvents(ctx context.Context, after int64, types []string, limit int) ([]Event, error) {
+	return s.ListVisibleEvents(ctx, after, types, limit, false)
+}
+func (s *Store) ListVisibleEvents(ctx context.Context, after int64, types []string, limit int, hideMCP bool) ([]Event, error) {
 	if limit <= 0 {
 		limit = 100
 	}
 	q := "SELECT " + eventColumns + " FROM job_events WHERE id > ?"
+	if hideMCP {
+		q += " AND job_id IN (SELECT id FROM jobs WHERE coalesce(root_id,id) NOT IN (SELECT id FROM jobs WHERE mcp=1))"
+	}
 	args := []any{after}
 	if len(types) > 0 {
 		encoded, err := json.Marshal(types)
@@ -378,4 +395,16 @@ func (s *Store) inTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// ApprovalSummary never returns the rule, reason or approver.
+func (s *Store) ApprovalSummary(ctx context.Context, id string) (*time.Time, string, error) {
+	var at int64
+	var basis string
+	err := s.db.QueryRowContext(ctx, `SELECT at, CASE WHEN json_extract(detail,'$.basis') LIKE 'auto:%' THEN 'auto' ELSE 'manual' END FROM job_events WHERE job_id=? AND type='approved' ORDER BY id DESC LIMIT 1`, id).Scan(&at, &basis)
+	if err == sql.ErrNoRows {
+		return nil, "", nil
+	}
+	t := msTime(at)
+	return &t, basis, err
 }

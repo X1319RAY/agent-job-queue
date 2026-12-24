@@ -44,6 +44,8 @@ type ApproveLimits struct {
 }
 
 type Principal struct {
+	MCP           bool
+	MaxPending    int
 	ApproveLimits *ApproveLimits
 	Name          string
 	Scopes        map[string]bool
@@ -106,6 +108,8 @@ type TokenStore struct {
 
 type fileFormat struct {
 	Tokens []struct {
+		Profile       json.RawMessage `json:"profile"`
+		MaxPending    int             `json:"max_pending"`
 		ApproveLimits json.RawMessage `json:"approve_limits"`
 		Name          string          `json:"name"`
 		DisplayName   string          `json:"display_name"`
@@ -153,6 +157,9 @@ func decodeStrict(b []byte, dst any) error {
 }
 
 func parse(b []byte) ([]entry, map[string]string, error) {
+	if err := checkKeys(json.NewDecoder(bytes.NewReader(b))); err != nil {
+		return nil, nil, fmt.Errorf("tokens file: %w", err)
+	}
 	var f fileFormat
 	if err := decodeStrict(b, &f); err != nil {
 		return nil, nil, fmt.Errorf("tokens file: %w", err)
@@ -161,6 +168,7 @@ func parse(b []byte) ([]entry, map[string]string, error) {
 		return nil, nil, fmt.Errorf("tokens file: no tokens defined")
 	}
 	var entries []entry
+	hashes := map[string]bool{}
 	seen := map[string]bool{}
 	for _, t := range f.Tokens {
 		if !nameRE.MatchString(t.Name) {
@@ -174,10 +182,24 @@ func parse(b []byte) ([]entry, map[string]string, error) {
 		if err != nil || len(h) != sha256.Size {
 			return nil, nil, fmt.Errorf("tokens file: %s: sha256 must be 64 hex characters", t.Name)
 		}
+		if hashes[string(h)] {
+			return nil, nil, fmt.Errorf("tokens file: duplicate sha256")
+		}
+		hashes[string(h)] = true
 		if len(t.Scopes) == 0 {
 			return nil, nil, fmt.Errorf("tokens file: %s: scopes must not be empty", t.Name)
 		}
 		p := Principal{Name: t.Name, Scopes: map[string]bool{}}
+		if t.Profile != nil {
+			var profile string
+			if json.Unmarshal(t.Profile, &profile) != nil || profile != "mcp" || t.Name == "system" || t.Name == "muse" || t.MaxPending < 1 {
+				return nil, nil, fmt.Errorf("tokens file: invalid profile or max_pending")
+			}
+			p.MCP = true
+			p.MaxPending = t.MaxPending
+		} else if t.MaxPending != 0 {
+			return nil, nil, fmt.Errorf("max_pending requires mcp")
+		}
 		if t.ApproveLimits != nil {
 			if err := decodeStrict(t.ApproveLimits, &p.ApproveLimits); err != nil {
 				return nil, nil, fmt.Errorf("tokens file: %s: approve_limits: %w", t.Name, err)
@@ -194,6 +216,9 @@ func parse(b []byte) ([]entry, map[string]string, error) {
 				return nil, nil, fmt.Errorf("tokens file: %s: unknown scope %q", t.Name, s)
 			}
 			p.Scopes[s] = true
+		}
+		if p.MCP && (len(p.Scopes) != 2 || !p.Has(ScopeRead) || !p.Has(ScopePropose) || p.ApproveLimits != nil) {
+			return nil, nil, fmt.Errorf("invalid mcp scopes")
 		}
 		if len([]rune(t.DisplayName)) > 32 || strings.ContainsAny(t.DisplayName, "\r\n") {
 			return nil, nil, fmt.Errorf("tokens file: %s: display_name must be one line of at most 32 characters", t.Name)
@@ -336,4 +361,38 @@ func (ts *TokenStore) Colors() map[string]string {
 		out[k] = v
 	}
 	return out
+}
+
+// encoding/json otherwise merges repeated objects, including case variants.
+func checkKeys(d *json.Decoder) error {
+	tok, err := d.Token()
+	if err != nil {
+		return err
+	}
+	if tok != json.Delim('{') && tok != json.Delim('[') {
+		return nil
+	}
+	seen := map[string]bool{}
+	for d.More() {
+		if tok == json.Delim('{') {
+			key, err := d.Token()
+			if err != nil {
+				return err
+			}
+			name, ok := key.(string)
+			if !ok {
+				return fmt.Errorf("invalid key")
+			}
+			name = strings.ToLower(name)
+			if seen[name] {
+				return fmt.Errorf("duplicate JSON key")
+			}
+			seen[name] = true
+		}
+		if err := checkKeys(d); err != nil {
+			return err
+		}
+	}
+	_, err = d.Token()
+	return err
 }

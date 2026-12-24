@@ -213,3 +213,21 @@ func TestJobEventsPreservesLargeCursor(t *testing.T) {
 		t.Fatalf("want exact cursor in CLI output, got %s (error %v)", out, err)
 	}
 }
+
+func TestApproveFlags(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]string
+		if r.Method != "POST" || r.URL.Path != "/jobs/id/approve" || json.NewDecoder(r.Body).Decode(&body) != nil || body["basis"] != "auto:rule" || body["reason"] != "checked inputs" {
+			t.Error("wrong approval request")
+		}
+		w.Write([]byte("{}"))
+	}))
+	defer srv.Close()
+	t.Setenv("AJQ_URL", srv.URL)
+	t.Setenv("AJQ_TOKEN", "dummy")
+	for _, args := range [][]string{{"approve", "id", "--basis", "auto:rule", "--reason", "checked inputs"}, {"approve", "--basis", "auto:rule", "--reason", "checked inputs", "id"}} {
+		if err := cmdJob(args); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

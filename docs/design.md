@@ -64,7 +64,7 @@ ajq worker ── adapter ── claude / codex(子プロセス)
 - ワーカー内の同時実行数は permission ごとの枠で決める。`workspace_write` は `concurrency`(既定 1)、`read_only` は別枠の `read_only_concurrency`(既定 8)。片方の枠が埋まると、もう片方の permission だけを claim する。レーンの直列化とセッションの排他はサーバーの claim が受け持つので、枠とは関係なく守られる([operations.md](operations.md#同時実行数))。
 - **フェンシング**: heartbeat / complete / fail は `(lease_owner, attempt)` が現在の値と一致し、かつリースが期限内のときだけ受け付ける(それ以外は 409)。`lease_owner` は認証したトークンの名前なので、別のワーカーのリースは名乗れない。`attempt` は claim ごとに増え、減ることはない。
 - **冪等性**:
-  - 登録: `idempotency_key` の UNIQUE 制約。同じキーなら既存のジョブを返す(200)。
+  - 登録: `created_by` と `request_key` (API の `idempotency_key`) に UNIQUE 制約。同じ登録者・キーで入力のハッシュが一致すれば既存ジョブを返す(200)。不一致・移行前で照合不能なら 409。
   - complete / fail の再送: 同じ試行の報告が既に記録されていれば、成功として現在の状態を返す。
   - ワークフローの子ジョブ: 冪等キーを `<root>:review:<n>`、`<root>:fix:<n>` に固定する。
 - **試行回数を消費しない失敗**: `rate_limited` と `session_busy` は、`attempt` を戻す代わりに `max_attempts` を1増やす(`attempt` をフェンシングに使うため、減らさない)。

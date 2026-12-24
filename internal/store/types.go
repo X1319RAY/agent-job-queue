@@ -55,6 +55,8 @@ const (
 )
 
 var (
+	ErrConflict      = errors.New("idempotency conflict")
+	ErrPending       = errors.New("pending limit reached")
 	ErrNotFound      = errors.New("not found")
 	ErrForbidden     = errors.New("approval forbidden")
 	ErrValidation    = errors.New("validation error")
@@ -155,6 +157,9 @@ type FailInput struct {
 }
 
 type ListFilter struct {
+	ID             string
+	Owner          string
+	HideMCP        bool
 	CreatedBy      string
 	LaneID         string
 	State          string
