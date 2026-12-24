@@ -10,7 +10,7 @@ const MAX_LIST_LIMIT = 1000;
 const view = { expanded: new Set(), pages: 1, state: "", root: "", search: "", selected: "", timer: null, busy: false, me: null,
   lanes: [], laneTab: false, laneID: "", jobs: [], byId: new Map(), agents: [], workers: [], tokens: [], worker: "*", pending: 0 };
 const TERMINAL = new Set(["succeeded", "dead", "cancelled"]);
-const KNOWN_AGENTS = ["claude", "codex"];
+const KNOWN_AGENTS = ["claude", "codex", "agy"];
 const STATE = {
   awaiting_approval: { label: "state.awaiting_approval", icon: "!" },
   retrying: { label: "state.retrying", icon: "↻" },
@@ -468,7 +468,7 @@ function envTag(j) {
 // A colour set in the tokens file ("colors", sent by /whoami) wins. Then the
 // built-in agents and ajq itself; any other name gets one from the palette by
 // a hash, so it keeps the same colour on every screen.
-const KNOWN_COLORS = { system: "var(--ajq-system)", claude: "var(--ajq-claude)", codex: "var(--ajq-codex)" };
+const KNOWN_COLORS = { system: "var(--ajq-system)", claude: "var(--ajq-claude)", codex: "var(--ajq-codex)", agy: "var(--ajq-agy)" };
 
 function setColor(name) {
   const c = view.me && view.me.colors;

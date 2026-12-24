@@ -59,7 +59,7 @@ func (o *Options) setDefaults() {
 		o.PauseMax = 2 * time.Hour
 	}
 	if o.ReviewAgentFor == nil {
-		o.ReviewAgentFor = map[string]string{"claude": "codex", "codex": "claude"}
+		o.ReviewAgentFor = map[string]string{"claude": "codex", "codex": "claude", "agy": "claude"}
 	}
 }
 
@@ -104,7 +104,18 @@ func (s *Store) migrate() error {
 	sort.Strings(names)
 
 	ctx := context.Background()
-	tx, err := s.db.BeginTx(ctx, nil)
+	// Migration 0007 rebuilds a referenced table to extend its CHECK constraint.
+	// SQLite requires foreign_keys to be changed outside the transaction.
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err = conn.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil {
+		return err
+	}
+	defer conn.ExecContext(ctx, "PRAGMA foreign_keys=ON")
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -126,6 +137,15 @@ func (s *Store) migrate() error {
 		}
 		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, i+1)); err != nil {
 			return err
+		}
+	}
+	if version < len(names) {
+		var violations int
+		if err := tx.QueryRow("SELECT count(*) FROM pragma_foreign_key_check").Scan(&violations); err != nil {
+			return err
+		}
+		if violations != 0 {
+			return fmt.Errorf("migration left %d foreign key violations", violations)
 		}
 	}
 	return tx.Commit()

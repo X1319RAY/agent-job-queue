@@ -59,6 +59,7 @@ workers:
     agents:
       claude: { enabled: null, path: null, logged_in: null }
       codex:  { enabled: null, path: null, logged_in: null }
+      agy:    { enabled: false, path: null, logged_in: null }
 
     # Q9. worker をどのユーザーで、どう起動しますか?
     run_as_user: null     # 例: X1319(普段使いのユーザー。CLI はこのユーザーでログイン済みであること。ADR-0005)
@@ -103,11 +104,12 @@ policy:
   auto_review: true       # Q13. produce の後に、別ベンダーのレビューを自動で行いますか?
   max_review_rounds: 2    # Q14. レビューの往復の上限
   max_attempts: 3         # Q15. 1 ジョブの試行回数の上限
-  # 作成担当 → レビュー担当。現在のサーバーは claude⇔codex で固定。
+  # 作成担当 → レビュー担当。既定は claude⇔codex、agy→claude。
   # 違う組み合わせにしたいときは、ジョブの review_agent で指定する。
   review_agent_for:
     claude: codex
     codex: claude
+    agy: claude
 
 # ---------------------------------------------------------------------------
 # 6. セットアップを担当する AI への許可

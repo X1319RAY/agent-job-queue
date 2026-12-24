@@ -232,7 +232,7 @@ func (s *Store) ensureLane(ctx context.Context, tx *sql.Tx, n NewLane, actor str
 		}
 		n.Agent, n.Worker, n.Workdir = a, w, d
 	}
-	if n.Agent != "claude" && n.Agent != "codex" {
+	if n.Agent != "claude" && n.Agent != "codex" && n.Agent != "agy" {
 		return l, false, validationErr("unsupported session agent")
 	}
 	p, err := parsePolicy(n.Policy)

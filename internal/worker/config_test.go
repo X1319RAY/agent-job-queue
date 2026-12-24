@@ -8,12 +8,20 @@ import (
 
 func TestExampleConfigLoads(t *testing.T) {
 	t.Setenv("AJQ_TOKEN", "dummy")
-	for _, name := range []string{"worker.example.json", "worker.dw.example.json"} {
+	for name, agents := range map[string][]string{
+		"worker.example.json":    {"claude", "codex"},
+		"worker.dw.example.json": {"claude", "codex", "agy"},
+	} {
 		cfg, err := LoadConfig(filepath.Join("..", "..", "examples", name), nil)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if len(cfg.Adapters) != 2 || cfg.Timeouts["claude"] == 0 {
+		for _, agent := range agents {
+			if cfg.Adapters[agent] == nil || cfg.Timeouts[agent] <= 0 {
+				t.Fatalf("%s: missing adapter or timeout for %s", name, agent)
+			}
+		}
+		if len(cfg.Adapters) != len(agents) {
 			t.Fatalf("%s: cfg = %+v", name, cfg)
 		}
 	}

@@ -175,7 +175,7 @@ CLI では `ajq job approve ID --basis auto:rule --reason "確認理由"` と指
 
 `approve_limits` がある場合、`jobs:read` と `jobs:approve` 以外のスコープがあれば起動しない。
 `created_by` が `requesters` にあり、かつ `permission` が `permissions` にある場合のみ承認できる。範囲外は 403。上の各リストと配置は必須で、空配列は不可。各依頼主の `destinations` のいずれかの組に、経路決定後のワーカー名と作業場所が完全一致する必要がある。
-担当は claude / codex、tier は light / standard / deep (ジョブの省略時は standard)、権限は read_only / workspace_write から選ぶ。試行回数の上限は 1〜20。produce、new、セッション・レーン・モデル上書きなし、auto_review=false に限る。
+担当は claude / codex / agy、tier は light / standard / deep (ジョブの省略時は standard)、権限は read_only / workspace_write から選ぶ。試行回数の上限は 1〜20。produce、new、セッション・レーン・モデル上書きなし、auto_review=false に限る。
 登録時にその依頼主の代理承認設定があれば、候補者名を `created.detail.eligible_delegates` に記録する。空なら手動承認のみ。候補者であっても承認時の方針を再検査する。記録がない過去の提案には現行の方針を適用する。
 代理承認では `basis` に `auto:` と英数字で始まる規則名(半角英数字・ピリオド・ハイフン・下線)が必要。manual、本文なし、空白だけの理由は 400。
 `require_reason` が true のとき理由の省略、空文字列、空白だけの理由は 400。
@@ -262,7 +262,7 @@ GET /tokens
 `ajq job submit -f job.json --tier light` のように指定でき、`--tier` と `--model` はファイルの同名項目を上書きする。
 
 `GET /models` は現在の表を返す。`PUT /models` は同じ形式の JSON で全体を置換し、保存した表を返す。
-担当は claude / codex のみ。未指定の組は CLI 既定、空の表 `{}` で全解除。不正な担当・tier・モデル名は 400。
+担当は claude / codex / agy のみ。未指定の組は CLI 既定、空の表 `{}` で全解除。不正な担当・tier・モデル名は 400。
 
 ```json
 {"claude":{"light":"haiku","standard":"sonnet","deep":"opus"}}

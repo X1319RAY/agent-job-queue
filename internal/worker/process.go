@@ -38,7 +38,7 @@ func runProcess(ctx context.Context, cmd adapter.Command, env []string, logDir s
 	defer stderr.Close()
 
 	c := exec.CommandContext(ctx, cmd.Args[0], cmd.Args[1:]...)
-	c.Dir, c.Env = cmd.Dir, env
+	c.Dir, c.Env = cmd.Dir, append(env, cmd.Env...)
 	c.Stdin = strings.NewReader(cmd.Stdin)
 	c.Stdout, c.Stderr = stdout, stderr
 	setProcAttr(c)

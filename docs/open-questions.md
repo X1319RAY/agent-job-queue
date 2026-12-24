@@ -105,3 +105,10 @@ Claude のヘルプで --model と --resume、Codex の exec と exec resume の
 UNVERIFIED: 異なるモデルで実セッションを再開した際の履歴維持、モデルの互換性と実際の切替は未確認。
 両 CLI でモデルを変えて再開し、前の内容を参照できるか、Claude の model / modelUsage と
 Codex JSONL の model が実行モデルを示すかを確認する。指定値だけでは実際の切替を証明できない。
+
+## agy
+
+Antigravity CLI 1.6.4 の認証済み DW で、SUCCESS 応答、Gemini Helium の各 effort、
+会話再開、スキーマ出力と成果物保存を確認する。特に [権限ルール](https://antigravity.google/docs/permissions/?tab=cli)
+がヘッドレスでも適用され、plan で書けず、accept-edits でも作業領域外への編集や端末実行ができないことを有効化前に確認する。
+検証環境では認証できず、端末サンドボックス用のユーザー名前空間も作成できなかった。

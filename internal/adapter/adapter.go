@@ -1,5 +1,5 @@
 // Package adapter turns a job into a CLI invocation and judges the CLI's result.
-// Each supported CLI (claude, codex) is one Adapter. Permissions come only from
+// Each supported CLI (claude, codex, agy) is one Adapter. Permissions come only from
 // the job definition (permission, mode), never from the prompt text.
 package adapter
 
@@ -27,6 +27,7 @@ type Command struct {
 	Args  []string
 	Dir   string
 	Stdin string
+	Env   []string
 }
 
 // Result is the adapter's verdict on one finished process.
