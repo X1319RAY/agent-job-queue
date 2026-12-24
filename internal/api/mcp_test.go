@@ -179,3 +179,32 @@ func TestMCPTerminalJobs(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentReasonVisibility(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "jobs.db")
+	srv := testServerAt(t, file)
+	db, err := sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec("INSERT INTO agent_status(agent,paused_until,reason,consecutive_limits,updated_at) VALUES('claude',123,'PRIVATE',1,1)"); err != nil {
+		t.Fatal(err)
+	}
+	for tok, want := range map[string]bool{tokMuse: false, tokReed: true} {
+		c, b := call(t, srv, tok, "GET", "/agents", nil)
+		if c != 200 || !strings.Contains(fmt.Sprint(b), "claude") || strings.Contains(fmt.Sprint(b), "PRIVATE") != want {
+			t.Error(c, b)
+		}
+	}
+}
+
+func TestUnsafeResumeID(t *testing.T) {
+	srv := testServerAt(t, filepath.Join(t.TempDir(), "jobs.db"))
+	b := newJobBody("unsafe")
+	b["mode"] = "resume"
+	b["agent_session_id"] = "--settings"
+	if c, _ := call(t, srv, tokReed, "POST", "/jobs", b); c != 400 {
+		t.Error(c)
+	}
+}

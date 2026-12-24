@@ -273,6 +273,9 @@ func (w *Worker) execute(ctx context.Context, j store.Job, attemptDir, finalDir,
 	case j.Agent == "claude":
 		sessionID = uuid.NewString() // the worker decides the id up front
 	}
+	if err := store.ValidateAgentSessionID(sessionID); err != nil {
+		return nil, &failure{class: "invalid_session_id", msg: err.Error()}, false
+	}
 	if sessionID != "" {
 		release, err := acquireLock(filepath.Join(w.cfg.DataDir, "locks"), "session-"+sessionID, w.timeout(j.Agent)+10*time.Minute)
 		if err != nil {
@@ -311,8 +314,18 @@ func (w *Worker) execute(ctx context.Context, j store.Job, attemptDir, finalDir,
 			w.heartbeatLoop(hbCtx, j, sessionID, func() { cancel(errLeaseLost) })
 		}()
 	}
-	env := append(os.Environ(),
-		"AJQ_JOB_ID="+j.ID, fmt.Sprintf("AJQ_ATTEMPT=%d", j.Attempt), "AJQ_ARTIFACT_DIR="+artDir)
+	// Keep Env non-nil even if the parent has no allowed variables.
+	env := make([]string, 0)
+	for _, key := range []string{
+		"PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TERM",
+		"TMPDIR", "TMP", "TEMP", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
+		"CODEX_HOME", "CLAUDE_CONFIG_DIR", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
+		"SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH",
+	} {
+		if value, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+value)
+		}
+	}
 	if err := w.checkCurrentWorkdir(j.Workdir); err != nil {
 		stopHB()
 		return nil, &failure{class: "forbidden_workdir", msg: err.Error()}, false
@@ -335,6 +348,9 @@ func (w *Worker) execute(ctx context.Context, j store.Job, attemptDir, finalDir,
 
 	outFile, _ := os.ReadFile(run.OutputFile)
 	res := ad.Parse(run, pr.exitCode, pr.stdout, pr.stderr, outFile)
+	if err := store.ValidateAgentSessionID(res.SessionID); err != nil {
+		return nil, &failure{class: "invalid_session_id", msg: err.Error()}, false
+	}
 	if res.SessionID == "" {
 		res.SessionID = sessionID
 	}

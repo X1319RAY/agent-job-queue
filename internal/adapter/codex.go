@@ -51,6 +51,9 @@ func sandboxMode(perm string) string {
 // UNVERIFIED: the sandbox_workspace_write.writable_roots key used for the
 // artifact directory on resume.
 func (c *Codex) Build(r Run) (Command, error) {
+	if err := store.ValidateAgentSessionID(r.sessionID()); err != nil {
+		return Command{}, err
+	}
 	if r.OutputFile == "" {
 		return Command{}, fmt.Errorf("codex: output file is required")
 	}

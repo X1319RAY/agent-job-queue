@@ -657,3 +657,17 @@ func TestApprovalEventRollback(t *testing.T) {
 		t.Fatal(got.State, err)
 	}
 }
+
+func TestRejectUnsafeReportedSession(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	const bad = "--settings"
+	_, hb := s.Heartbeat(ctx, "job", Lease{}, HeartbeatInput{AgentSessionID: bad})
+	_, done := s.Complete(ctx, "job", Lease{}, CompleteInput{AgentSessionID: bad, Result: json.RawMessage("{}")})
+	_, fail := s.Fail(ctx, "job", Lease{}, FailInput{AgentSessionID: bad, ErrorClass: "failed"})
+	for name, err := range map[string]error{"heartbeat": hb, "complete": done, "fail": fail} {
+		if !errors.Is(err, ErrValidation) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

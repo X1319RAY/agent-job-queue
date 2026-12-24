@@ -103,19 +103,21 @@ func CheckForbidden(args []string) error {
 		if forbiddenFlags[a] || (hasVal && forbiddenFlags[name]) {
 			return fmt.Errorf("forbidden flag %q", a)
 		}
-		next := ""
-		if i+1 < len(args) {
-			next = args[i+1]
+		if strings.HasPrefix(a, "-c") || strings.HasPrefix(a, "-s") {
+			name = a[:2]
+			val = strings.TrimPrefix(a[2:], "=")
+			hasVal = len(a) > 2
+		}
+		if !hasVal && i+1 < len(args) {
+			val = args[i+1]
 		}
 		switch {
-		case a == "--permission-mode" && next == "bypassPermissions",
-			name == "--permission-mode" && hasVal && val == "bypassPermissions":
+		case name == "--permission-mode" && val == "bypassPermissions":
 			return fmt.Errorf("forbidden permission mode bypassPermissions")
-		case (a == "--sandbox" || a == "-s") && next == "danger-full-access",
-			name == "--sandbox" && hasVal && val == "danger-full-access":
+		case (name == "--sandbox" || name == "-s") && val == "danger-full-access":
 			return fmt.Errorf("forbidden sandbox danger-full-access")
-		case (a == "-c" || a == "--config") && strings.Contains(next, "danger-full-access"):
-			return fmt.Errorf("forbidden config override %q", next)
+		case (name == "-c" || name == "--config") && strings.Contains(val, "danger-full-access"):
+			return fmt.Errorf("forbidden config override")
 		}
 	}
 	return nil

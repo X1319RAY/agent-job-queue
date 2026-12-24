@@ -74,6 +74,9 @@ func isEditTool(t string) bool {
 //	  [--disallowedTools <edit tools>]   (read_only)
 //	  [--add-dir <artifact dir>]         (workspace_write)
 func (c *Claude) Build(r Run) (Command, error) {
+	if err := store.ValidateAgentSessionID(r.sessionID()); err != nil {
+		return Command{}, err
+	}
 	if r.sessionID() == "" {
 		return Command{}, fmt.Errorf("claude: session id is required")
 	}

@@ -234,6 +234,11 @@ func TestCodexParse(t *testing.T) {
 
 func TestCheckForbidden(t *testing.T) {
 	bad := [][]string{
+		{"-c=sandbox_mode=danger-full-access"},
+		{"--config=sandbox_mode=danger-full-access"},
+		{"-csandbox_mode=danger-full-access"},
+		{"-sdanger-full-access"},
+		{"-s=danger-full-access"},
 		{"claude", "--dangerously-skip-permissions"},
 		{"claude", "--permission-mode", "bypassPermissions"},
 		{"claude", "--permission-mode=bypassPermissions"},
@@ -298,5 +303,17 @@ func TestReportedModel(t *testing.T) {
 	}
 	if got := NewCodex(CodexConfig{}).Parse(Run{}, 0, []byte(`{"type":"turn.completed","model":"actual"}`), nil, nil); got.Model != "actual" {
 		t.Fatal(got)
+	}
+}
+
+func TestUnsafeSession(t *testing.T) {
+	for _, a := range []Adapter{NewClaude(ClaudeConfig{}), NewCodex(CodexConfig{}), NewAgy(nil)} {
+		for _, id := range []string{"--settings", "a b", "a/b", strings.Repeat("a", 129)} {
+			j := job(store.PermReadOnly, store.ModeResume)
+			j.AgentSessionID = id
+			if _, err := a.Build(Run{Job: j, OutputFile: "out"}); err == nil {
+				t.Errorf("%T accepted %q", a, id)
+			}
+		}
 	}
 }

@@ -23,7 +23,7 @@ func TestAgy(t *testing.T) {
 	if cfg.Adapters["agy"] == nil {
 		t.Fatal("missing adapter")
 	}
-	e.w.cfg.Adapters["agy"] = adapter.NewAgy(fakeCommand("agy"))
+	e.w.cfg.Adapters["agy"] = fakeAdapter{adapter.NewAgy(fakeCommand("agy"))}
 	e.w.agents = []string{"agy"}
 	j := e.create(t, func(n *store.NewJob) { n.Agent = "agy"; n.Permission = store.PermReadOnly })
 	e.runOnce(t)

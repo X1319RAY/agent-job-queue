@@ -470,11 +470,17 @@ func (s *server) editDisplayName(w http.ResponseWriter, r *http.Request, p auth.
 	}
 }
 
-func (s *server) agents(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
+func (s *server) agents(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	a, err := s.st.Agents(r.Context())
 	if err != nil {
 		s.storeErr(w, err)
 		return
+	}
+	// Existing pause reasons have no job provenance and may contain MCP output.
+	if visibility(p).HideMCP {
+		for i := range a {
+			a[i].Reason = ""
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"agents": a})
 }

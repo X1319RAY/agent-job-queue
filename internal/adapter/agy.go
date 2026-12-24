@@ -21,6 +21,9 @@ func NewAgy(command []string) *Agy {
 }
 
 func (a *Agy) Build(r Run) (Command, error) {
+	if err := store.ValidateAgentSessionID(r.sessionID()); err != nil {
+		return Command{}, err
+	}
 	mode := "plan"
 	// UNVERIFIED: confirm effective tool restrictions on the logged-in DW host.
 	deny := []string{"command(*)", "mcp(*)", "execute_url(*)", "download_url(*)"}

@@ -78,8 +78,8 @@ func setup(t *testing.T) *env {
 	e.w, err = New(Config{
 		Client: client.New(srv.URL, testWorkerToken),
 		Adapters: map[string]adapter.Adapter{
-			"claude": adapter.NewClaude(adapter.ClaudeConfig{Command: fakeCommand("claude")}),
-			"codex":  adapter.NewCodex(adapter.CodexConfig{Command: fakeCommand("codex")}),
+			"claude": fakeAdapter{adapter.NewClaude(adapter.ClaudeConfig{Command: fakeCommand("claude")})},
+			"codex":  fakeAdapter{adapter.NewCodex(adapter.CodexConfig{Command: fakeCommand("codex")})},
 		},
 		Timeouts:          map[string]time.Duration{"claude": 20 * time.Second, "codex": 20 * time.Second},
 		DataDir:           e.dataDir,
@@ -137,6 +137,10 @@ func (e *env) lastArgs(t *testing.T) []string {
 }
 
 func TestSuccessPromotesArtifacts(t *testing.T) {
+	t.Setenv("AJQ_TOKEN", "dummy")
+	t.Setenv("OTHER_SECRET", "dummy")
+	t.Setenv("FAKE_CHECK_ENV", "1")
+	t.Setenv("CODEX_HOME", "test-home")
 	e := setup(t)
 	t.Setenv("FAKE_CLAUDE", "ok")
 	t.Setenv("FAKE_ARTIFACTS", "report.md sub/data.json")

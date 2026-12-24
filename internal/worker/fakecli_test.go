@@ -17,7 +17,21 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/X1319RAY/agent-job-queue/internal/adapter"
 )
+
+// Supply test controls explicitly, independently of the worker environment.
+type fakeAdapter struct{ adapter.Adapter }
+
+func (a fakeAdapter) Build(r adapter.Run) (adapter.Command, error) {
+	cmd, err := a.Adapter.Build(r)
+	for _, k := range []string{"AJQ_FAKE_CLI", "FAKE_CHECK_ENV", "FAKE_ARGS_FILE", "FAKE_PID_FILE", "FAKE_ARTIFACTS", "FAKE_CLAUDE", "FAKE_CODEX"} {
+		cmd.Env = append(cmd.Env, k+"="+os.Getenv(k))
+	}
+	cmd.Env = append(cmd.Env, "FAKE_DIR="+r.ArtifactDir)
+	return cmd, err
+}
 
 func fakeCommand(cli string) []string {
 	return []string{os.Args[0], "-test.run=^TestFakeCLI$", "--", cli}
@@ -46,6 +60,9 @@ func TestFakeCLI(t *testing.T) {
 		fmt.Println(`{"status":"success","conversation_id":"conv","response":"ok"}`)
 		os.Exit(0)
 	case "claude":
+		if os.Getenv("FAKE_CHECK_ENV") == "1" && (os.Getenv("CODEX_HOME") != "test-home" || os.Getenv("PATH") == "" || os.Getenv("AJQ_TOKEN") != "" || os.Getenv("AJQ_JOB_ID") != "" || os.Getenv("OTHER_SECRET") != "") {
+			os.Exit(98)
+		}
 		os.Exit(fakeClaude(args[1:]))
 	case "codex":
 		os.Exit(fakeCodex(args[1:]))
@@ -67,7 +84,7 @@ func flagValue(args []string, name string) string {
 }
 
 func writeArtifacts() {
-	dir := os.Getenv("AJQ_ARTIFACT_DIR")
+	dir := os.Getenv("FAKE_DIR")
 	for _, name := range strings.Fields(os.Getenv("FAKE_ARTIFACTS")) {
 		p := filepath.Join(dir, filepath.FromSlash(name))
 		_ = os.MkdirAll(filepath.Dir(p), 0o755)

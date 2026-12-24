@@ -20,6 +20,16 @@ import (
 	"github.com/X1319RAY/agent-job-queue/internal/workpath"
 )
 
+var sessionIDRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+
+// ValidateAgentSessionID checks optional IDs before storage or use as CLI arguments.
+func ValidateAgentSessionID(id string) error {
+	if id != "" && !sessionIDRE.MatchString(id) {
+		return validationErr("invalid agent_session_id")
+	}
+	return nil
+}
+
 var agentNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 func validationErr(format string, args ...any) error {
@@ -62,6 +72,9 @@ func validateNewJob(nj *NewJob) error {
 			return validationErr("agent_session_id is only allowed with mode=resume")
 		}
 	case ModeResume:
+		if err := ValidateAgentSessionID(nj.AgentSessionID); err != nil {
+			return err
+		}
 		if nj.AgentSessionID == "" {
 			return validationErr("mode=resume requires agent_session_id")
 		}
@@ -567,6 +580,9 @@ func alreadyReported(ctx context.Context, q querier, jobID, typ string, l Lease)
 }
 
 func (s *Store) Heartbeat(ctx context.Context, id string, l Lease, in HeartbeatInput) (Job, error) {
+	if err := ValidateAgentSessionID(in.AgentSessionID); err != nil {
+		return Job{}, err
+	}
 	var out Job
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		j, err := getJob(ctx, tx, id)
@@ -601,6 +617,9 @@ func (s *Store) Heartbeat(ctx context.Context, id string, l Lease, in HeartbeatI
 
 // Complete records a successful attempt and advances the review workflow.
 func (s *Store) Complete(ctx context.Context, id string, l Lease, in CompleteInput) (Job, error) {
+	if err := ValidateAgentSessionID(in.AgentSessionID); err != nil {
+		return Job{}, err
+	}
 	var out Job
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		j, err := getJob(ctx, tx, id)
@@ -656,6 +675,9 @@ func (s *Store) Complete(ctx context.Context, id string, l Lease, in CompleteInp
 // Fail records a failed attempt. The job is requeued with backoff, or becomes dead
 // once max_attempts is reached. rate_limited and session_busy do not consume an attempt.
 func (s *Store) Fail(ctx context.Context, id string, l Lease, in FailInput) (Job, error) {
+	if err := ValidateAgentSessionID(in.AgentSessionID); err != nil {
+		return Job{}, err
+	}
 	if in.ErrorClass == "" {
 		return Job{}, validationErr("error_class is required")
 	}
