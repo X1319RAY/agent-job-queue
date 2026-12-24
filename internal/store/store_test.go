@@ -616,3 +616,26 @@ func TestCreateResumeFollowsSessionWorker(t *testing.T) {
 		t.Fatalf("resume target_worker = %q, want mv-worker", j.TargetWorker)
 	}
 }
+
+func TestListEventsLimits(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	j := mustCreate(t, s, produceJob("event-limit"))
+	ctx := context.Background()
+	_, err := s.db.ExecContext(ctx, `WITH RECURSIVE numbers(n) AS (
+		VALUES (1) UNION ALL SELECT n + 1 FROM numbers WHERE n < 1001
+	)
+	INSERT INTO job_events(job_id, at, type, actor)
+	SELECT ?, 0, 'test', 'system' FROM numbers`, j.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ limit, want int }{{0, 100}, {1, 1}, {1000, 1000}, {1001, 1000}} {
+		events, err := s.ListEvents(ctx, 1, []string{"test"}, tc.limit)
+		if err != nil || len(events) != tc.want {
+			t.Fatalf("limit %d: got %d events, error %v, want %d events", tc.limit, len(events), err, tc.want)
+		}
+		if events[0].ID != 2 || events[len(events)-1].ID != int64(tc.want+1) {
+			t.Fatalf("limit %d: unexpected ID range %d–%d", tc.limit, events[0].ID, events[len(events)-1].ID)
+		}
+	}
+}

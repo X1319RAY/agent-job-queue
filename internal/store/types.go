@@ -155,6 +155,7 @@ type FailInput struct {
 }
 
 type ListFilter struct {
+	CreatedBy      string
 	LaneID         string
 	State          string
 	RootID         string

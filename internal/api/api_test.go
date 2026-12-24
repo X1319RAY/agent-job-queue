@@ -675,3 +675,54 @@ func TestApprovalLimits(t *testing.T) {
 	check(read, delegate, body, 200)
 	audit(read, "delegate", "auto:readonly", reason)
 }
+
+func TestGlobalEvents(t *testing.T) {
+	srv := newTestServer(t)
+	check := func(path string, wantIDs ...int) {
+		t.Helper()
+		code, body := call(t, srv, tokMuse, "GET", path, nil)
+		events, ok := body["events"].([]any)
+		if code != 200 || !ok || len(events) != len(wantIDs) {
+			t.Fatalf("%s: %d %v, want event IDs %v", path, code, body, wantIDs)
+		}
+		for i, id := range wantIDs {
+			if got := events[i].(map[string]any)["id"]; got != float64(id) {
+				t.Fatalf("%s: event %d has ID %v, want %d", path, i, got, id)
+			}
+		}
+	}
+	check("/events")
+	for _, token := range []string{tokReed, tokMuse} {
+		if code, body := call(t, srv, token, "POST", "/jobs", newJobBody(token)); code != 201 {
+			t.Fatalf("create: %d %v", code, body)
+		}
+	}
+	code, body := call(t, srv, tokReed, "GET", "/jobs?created_by=reed", nil)
+	jobs, ok := body["jobs"].([]any)
+	if code != 200 || !ok || len(jobs) != 1 || jobs[0].(map[string]any)["created_by"] != "reed" {
+		t.Fatalf("creator filter: %d %v", code, body)
+	}
+	id := jobs[0].(map[string]any)["id"].(string)
+	if code, body := call(t, srv, tokReed, "POST", "/jobs/"+id+"/cancel", nil); code != 200 {
+		t.Fatalf("cancel: %d %v", code, body)
+	}
+	check("/events", 1, 2, 3)
+	check("/events?after=1&limit=1", 2)
+	check("/events?after=2", 3)
+	check("/events?after=3")
+	check("/events?type=approved,cancelled&limit=1", 3)
+	check("/events?type=created,cancelled&after=1", 2, 3)
+	for _, path := range []string{"/events", "/jobs?created_by=reed"} {
+		if code, _ := call(t, srv, tokWorker, "GET", path, nil); code != 403 {
+			t.Errorf("worker reading %s: %d", path, code)
+		}
+		if code, _ := call(t, srv, "", "GET", path, nil); code != 401 {
+			t.Errorf("unauthenticated read %s: %d", path, code)
+		}
+	}
+	for _, query := range []string{"after=-1", "after=x", "limit=0", "limit=x"} {
+		if code, _ := call(t, srv, tokMuse, "GET", "/events?"+query, nil); code != 400 {
+			t.Errorf("%s: %d", query, code)
+		}
+	}
+}

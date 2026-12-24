@@ -6,7 +6,7 @@
 
 | スコープ | 許可される操作 | 想定する担当 |
 | --- | --- | --- |
-| `jobs:read` | `GET /sessions` と詳細・履歴、`GET /jobs`、`GET /jobs/{id}`、`GET /jobs/{id}/events`、`GET /agents`、`GET /models`、`GET /workers`、`GET /tokens`、`GET /whoami` | 人間、Muse |
+| `jobs:read` | `GET /sessions` と詳細・履歴、`GET /jobs`、`GET /jobs/{id}`、`GET /jobs/{id}/events`、`GET /events`、`GET /agents`、`GET /models`、`GET /workers`、`GET /tokens`、`GET /whoami` | 人間、Muse |
 | `jobs:create` | セッションの変更、`POST /jobs`(`queued`。`require_approval` で承認待ちにもできる) | 人間、自分の AI(Muse など) |
 | `jobs:propose` | セッションの変更、`POST /jobs`(常に `awaiting_approval`) | 承認を挟みたい依頼主 |
 | `jobs:approve` | `POST /jobs/{id}/approve` | 人間、上限付きの代理承認者 |
@@ -81,15 +81,26 @@
 - `expected_artifacts` は成果物ディレクトリからの相対パス(`/` 区切り、`..` 不可)。
 - 応答: 新規なら 201、同じ `idempotency_key` が既にあれば既存のジョブを 200 で返す(JSON の読み取り後、ジョブ内容の検証やレーンの解決より先に照合するため、再送内容の違いや不正は検証しない)。
 
-### `GET /jobs?state=&root_id=&limit=&include_reviews=`
+### `GET /jobs?state=&root_id=&created_by=&limit=&include_reviews=`
 `{"jobs": [Job...]}`。新しい順。`limit` の既定は 100、最大 1000。
-- `include_reviews=true` の場合は、レビュー以外の最新 `limit` 件を選び、その各ジョブを `parent_id` で参照するレビューを追加します。追加のレビューは件数制限および絞り込みの対象外です。省略時は従来どおり全種別を数えます。
+- `created_by` は登録元のトークン名との完全一致で絞ります。他の条件と組み合わせられます。CLI は `ajq job list --created-by muse`。
+- `include_reviews=true` の場合は、レビュー以外の最新 `limit` 件を選び、その各ジョブを `parent_id` で参照するレビューを追加します。追加のレビューにも `created_by` を適用します。件数制限とその他の絞り込みは、追加のレビューには適用しません。省略時は従来どおり全種別を数えます。
 
 ### `GET /jobs/{id}`
 Job。
 
 ### `GET /jobs/{id}/events`
 `{"events": [{"id","job_id","at","type","from_state","to_state","attempt","actor","detail"}]}`
+
+### `GET /events?after=&type=&limit=`
+`jobs:read` が必要です。全ジョブのイベントを `id` の昇順で返します。応答形式は `GET /jobs/{id}/events` と共通で、該当なしなら `{"events":[]}` を返します。
+
+- `after` は除外境界です。指定したイベント ID より大きい ID を返します。省略時は 0 です。差分を読むには最後に受け取ったイベントの ID を次の `after` に指定します。
+- `type` はカンマ区切りのイベント種別で、指定したいずれかの種別に完全一致するイベントを返します。省略時は全種別です。
+- `limit` の既定は 100 件です。1000 より大きい値は 1000 に丸めます。絞り込んだ後で件数を制限します。
+- `after` に負の値、`limit` に 0 以下の値、またはいずれかに整数として読めない値を指定すると 400 (`validation`) を返します。
+
+CLI 例は `ajq job events --all --after 42 --type created,approved,cancelled --limit 50`。
 
 ### `POST /jobs/claim`(worker)
 ```json

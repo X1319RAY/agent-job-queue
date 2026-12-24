@@ -222,6 +222,10 @@ func (s *Store) List(ctx context.Context, f ListFilter) ([]Job, error) {
 		where = append(where, "root_id = ?")
 		args = append(args, f.RootID)
 	}
+	if f.CreatedBy != "" {
+		where = append(where, "created_by = ?")
+		args = append(args, f.CreatedBy)
+	}
 	limit := f.Limit
 	if limit <= 0 || limit > 1000 {
 		limit = 100
@@ -240,7 +244,12 @@ func (s *Store) List(ctx context.Context, f ListFilter) ([]Job, error) {
 		q = `WITH latest AS (SELECT id` + selection + `)
 			SELECT ` + jobColumns + ` FROM jobs
 			WHERE id IN (SELECT id FROM latest)
-			   OR (kind = 'review' AND parent_id IN (SELECT id FROM latest))` + order
+			   OR (kind = 'review' AND parent_id IN (SELECT id FROM latest)`
+		if f.CreatedBy != "" {
+			q += " AND created_by = ?"
+			args = append(args, f.CreatedBy)
+		}
+		q += ")" + order
 	}
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -258,9 +267,32 @@ func (s *Store) List(ctx context.Context, f ListFilter) ([]Job, error) {
 	return out, rows.Err()
 }
 
+const eventColumns = "id, job_id, at, type, from_state, to_state, attempt, actor, detail"
+
 func (s *Store) Events(ctx context.Context, jobID string) ([]Event, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, job_id, at, type, from_state, to_state, attempt, actor, detail
-		FROM job_events WHERE job_id = ? ORDER BY id`, jobID)
+	return s.queryEvents(ctx, "SELECT "+eventColumns+" FROM job_events WHERE job_id = ? ORDER BY id", jobID)
+}
+
+func (s *Store) ListEvents(ctx context.Context, after int64, types []string, limit int) ([]Event, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	q := "SELECT " + eventColumns + " FROM job_events WHERE id > ?"
+	args := []any{after}
+	if len(types) > 0 {
+		encoded, err := json.Marshal(types)
+		if err != nil {
+			return nil, err
+		}
+		q += " AND type IN (SELECT value FROM json_each(?))"
+		args = append(args, string(encoded))
+	}
+	args = append(args, min(limit, 1000))
+	return s.queryEvents(ctx, q+" ORDER BY id LIMIT ?", args...)
+}
+
+func (s *Store) queryEvents(ctx context.Context, query string, args ...any) ([]Event, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

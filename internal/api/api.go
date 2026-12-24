@@ -38,6 +38,7 @@ func New(st *store.Store, tokens *auth.TokenStore, logger *slog.Logger) http.Han
 	mux.Handle("GET /ui/", uiHandler())
 	mux.Handle("GET /{$}", http.RedirectHandler("/ui/", http.StatusFound))
 	mux.HandleFunc("POST /jobs", s.authed(s.createJob, auth.ScopeCreate, auth.ScopePropose))
+	mux.HandleFunc("GET /events", s.authed(s.listEvents, auth.ScopeRead))
 	mux.HandleFunc("GET /jobs", s.authed(s.listJobs, auth.ScopeRead))
 	mux.HandleFunc("GET /jobs/{id}", s.authed(s.getJob, auth.ScopeRead))
 	mux.HandleFunc("GET /jobs/{id}/events", s.authed(s.getEvents, auth.ScopeRead))
@@ -137,7 +138,7 @@ func (s *server) createJob(w http.ResponseWriter, r *http.Request, p auth.Princi
 func (s *server) listJobs(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
-	jobs, err := s.st.List(r.Context(), store.ListFilter{LaneID: q.Get("lane_id"), State: q.Get("state"), RootID: q.Get("root_id"), Limit: limit, IncludeReviews: q.Get("include_reviews") == "true"})
+	jobs, err := s.st.List(r.Context(), store.ListFilter{CreatedBy: q.Get("created_by"), LaneID: q.Get("lane_id"), State: q.Get("state"), RootID: q.Get("root_id"), Limit: limit, IncludeReviews: q.Get("include_reviews") == "true"})
 	if err != nil {
 		s.storeErr(w, err)
 		return
@@ -161,6 +162,38 @@ func (s *server) getEvents(w http.ResponseWriter, r *http.Request, _ auth.Princi
 		return
 	}
 	evs, err := s.st.Events(r.Context(), id)
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"events": evs})
+}
+
+func (s *server) listEvents(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
+	q := r.URL.Query()
+	var after int64
+	var limit int
+	var types []string
+	if value := q.Get("after"); value != "" {
+		var err error
+		after, err = strconv.ParseInt(value, 10, 64)
+		if err != nil || after < 0 {
+			writeErr(w, http.StatusBadRequest, "validation", "after must be a non-negative event id")
+			return
+		}
+	}
+	if value := q.Get("limit"); value != "" {
+		var err error
+		limit, err = strconv.Atoi(value)
+		if err != nil || limit <= 0 {
+			writeErr(w, http.StatusBadRequest, "validation", "limit must be a positive integer")
+			return
+		}
+	}
+	if value := q.Get("type"); value != "" {
+		types = strings.Split(value, ",")
+	}
+	evs, err := s.st.ListEvents(r.Context(), after, types, limit)
 	if err != nil {
 		s.storeErr(w, err)
 		return

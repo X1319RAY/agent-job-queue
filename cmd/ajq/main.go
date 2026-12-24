@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,8 +38,9 @@ Usage:
   ajq reap    [--db PATH]
   ajq worker  --config FILE
   ajq session list|get|events|rotate|unblock|close
-  ajq job     submit -f FILE [--project P --role R] [--require-approval] [--target-worker W] | list [--state S] [--root ID]
-              | get ID | events ID | approve ID | cancel ID
+  ajq job     submit -f FILE [--project P --role R] [--require-approval] [--target-worker W] | list [--state S] [--root ID] [--created-by NAME]
+              | get ID | events ID | events --all [--after ID] [--type TYPES] [--limit N]
+              | approve ID | cancel ID
   ajq token   new [--out FILE] | hash   (hash reads the token from stdin)
   ajq version
 
@@ -53,9 +55,12 @@ const jobUsage = `Usage: ajq job <subcommand>
 
   submit -f FILE [--project P --role R] [--require-approval] [--target-worker W]
                                         register a job (FILE "-" reads stdin)
-  list [--state S] [--root ID]          list jobs, newest first
+  list [--state S] [--root ID] [--created-by NAME]
+                                        list jobs, newest first
   get ID                                show one job
   events ID                             show a job's event history
+  events --all [--after ID] [--type TYPES] [--limit N]
+                                        list events across jobs in ID order
   approve ID                            approve an awaiting_approval job
   cancel ID                             cancel a job
 
@@ -296,6 +301,7 @@ func cmdJob(args []string) error {
 		fs := flag.NewFlagSet("list", flag.ExitOnError)
 		state := fs.String("state", "", "filter by state: "+jobStates)
 		root := fs.String("root", "", "filter by root job id")
+		createdBy := fs.String("created-by", "", "filter by creator token name")
 		fs.Parse(args[1:])
 		q := url.Values{}
 		if *state != "" {
@@ -304,8 +310,44 @@ func cmdJob(args []string) error {
 		if *root != "" {
 			q.Set("root_id", *root)
 		}
+		if *createdBy != "" {
+			q.Set("created_by", *createdBy)
+		}
 		err = do(http.MethodGet, "/jobs?"+q.Encode(), nil)
-	case "get", "events", "approve", "cancel":
+	case "events":
+		fs := flag.NewFlagSet("events", flag.ContinueOnError)
+		all := fs.Bool("all", false, "list events across all jobs")
+		fs.Int64("after", 0, "return events after this event id")
+		fs.String("type", "", "comma-separated event types")
+		fs.Int("limit", 100, "maximum events to return (up to 1000)")
+		fs.Usage = func() {
+			fmt.Fprintln(fs.Output(), "Usage: ajq job events ID | ajq job events --all [--after ID] [--type TYPES] [--limit N]")
+			fs.PrintDefaults()
+		}
+		if err := fs.Parse(args[1:]); err != nil {
+			if err == flag.ErrHelp {
+				return nil
+			}
+			return err
+		}
+		if *all {
+			if fs.NArg() != 0 {
+				return fmt.Errorf("job events: --all cannot be combined with a job id")
+			}
+			q := url.Values{}
+			fs.Visit(func(f *flag.Flag) {
+				if f.Name != "all" {
+					q.Set(f.Name, f.Value.String())
+				}
+			})
+			err = do(http.MethodGet, "/events?"+q.Encode(), nil)
+		} else {
+			if fs.NArg() != 1 || fs.NFlag() != 0 {
+				return fmt.Errorf("job events: specify one job id or use --all")
+			}
+			err = do(http.MethodGet, "/jobs/"+url.PathEscape(fs.Arg(0))+"/events", nil)
+		}
+	case "get", "approve", "cancel":
 		id, idErr := needID()
 		if idErr != nil {
 			return idErr
@@ -313,8 +355,6 @@ func cmdJob(args []string) error {
 		switch args[0] {
 		case "get":
 			err = do(http.MethodGet, "/jobs/"+id, nil)
-		case "events":
-			err = do(http.MethodGet, "/jobs/"+id+"/events", nil)
 		default:
 			err = do(http.MethodPost, "/jobs/"+id+"/"+args[0], nil)
 		}
@@ -325,7 +365,11 @@ func cmdJob(args []string) error {
 		return err
 	}
 	var pretty any
-	json.Unmarshal(out, &pretty)
+	decoder := json.NewDecoder(bytes.NewReader(out))
+	decoder.UseNumber()
+	if err := decoder.Decode(&pretty); err != nil {
+		return err
+	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(pretty)

@@ -174,3 +174,42 @@ func TestUnblockNeedsReason(t *testing.T) {
 		t.Fatal("missing reason accepted")
 	}
 }
+
+func TestJobEventAndCreatorQueries(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		uri  string
+	}{
+		{[]string{"events", "--all", "--after", "123", "--type", "created,approved", "--limit", "8"}, "/events?after=123&limit=8&type=created%2Capproved"},
+		{[]string{"events", "job-id"}, "/jobs/job-id/events"},
+		{[]string{"list", "--created-by", "name+test", "--state", "queued"}, "/jobs?created_by=name%2Btest&state=queued"},
+	} {
+		t.Run(tc.uri, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.RequestURI() != tc.uri {
+					t.Errorf("request = %s %s, want GET %s", r.Method, r.URL.RequestURI(), tc.uri)
+				}
+				w.Write([]byte("{}"))
+			}))
+			defer srv.Close()
+			t.Setenv("AJQ_URL", srv.URL)
+			t.Setenv("AJQ_TOKEN", "dummy")
+			if err := cmdJob(tc.args); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestJobEventsPreservesLargeCursor(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"events":[{"id":9007199254740993}]}`))
+	}))
+	defer srv.Close()
+	cmd := exec.Command(os.Args[0], "-test.run=^$", "--", "job", "events", "--all")
+	cmd.Env = append(os.Environ(), "AJQ_TEST_RUN_MAIN=1", "AJQ_URL="+srv.URL, "AJQ_TOKEN=dummy", "AJQ_TOKEN_FILE=")
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), `"id": 9007199254740993`) {
+		t.Fatalf("want exact cursor in CLI output, got %s (error %v)", out, err)
+	}
+}
