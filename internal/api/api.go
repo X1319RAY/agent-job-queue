@@ -4,6 +4,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"sort"
@@ -276,7 +277,14 @@ func (s *server) fail(w http.ResponseWriter, r *http.Request, p auth.Principal) 
 }
 
 func (s *server) approve(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	j, err := s.st.Approve(r.Context(), r.PathValue("id"), p.Name)
+	detail := &store.Approval{Basis: "manual"}
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&detail); err != io.EOF && (err != nil || detail == nil || dec.Decode(new(any)) != io.EOF) {
+		writeErr(w, 400, "bad_request", "invalid approval body")
+		return
+	}
+	j, err := s.st.Approve(r.Context(), r.PathValue("id"), p, *detail)
 	if err != nil {
 		s.storeErr(w, err)
 		return
@@ -402,6 +410,8 @@ func (s *server) storeErr(w http.ResponseWriter, err error) {
 		writeErr(w, 409, "lane_closed", err.Error())
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, http.StatusNotFound, "not_found", err.Error())
+	case errors.Is(err, store.ErrForbidden):
+		writeErr(w, http.StatusForbidden, "forbidden", err.Error())
 	case errors.Is(err, store.ErrValidation):
 		writeErr(w, http.StatusBadRequest, "validation", err.Error())
 	case errors.Is(err, store.ErrLeaseMismatch):

@@ -12,7 +12,7 @@ import (
 func TestDisplayName(t *testing.T) {
 	path := writeTokensFile(t)
 	raw, _ := os.ReadFile(path)
-	old := strings.Replace(string(raw), `"tokens":[`, `"colors":{"Claude":"#abcdef"},"tokens":[{"name":"Claude","sha256":"`+HashToken("fake-worker")+`","scopes":["worker"],"extension":true},`, 1)
+	old := strings.Replace(string(raw), `"tokens":[`, `"tokens":[{"name":"Claude","sha256":"`+HashToken("fake-worker")+`","scopes":["worker"]},`, 1)
 	if err := os.WriteFile(path, []byte(old), 0600); err != nil {
 		t.Fatal(err)
 	}

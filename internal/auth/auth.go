@@ -3,6 +3,7 @@
 package auth
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -10,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"sort"
@@ -35,9 +37,16 @@ var knownScopes = map[string]bool{
 
 var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
 
+type ApproveLimits struct {
+	Requesters    []string `json:"requesters"`
+	Permissions   []string `json:"permissions"`
+	RequireReason bool     `json:"require_reason"`
+}
+
 type Principal struct {
-	Name   string
-	Scopes map[string]bool
+	ApproveLimits *ApproveLimits
+	Name          string
+	Scopes        map[string]bool
 }
 
 func (p Principal) Has(scope string) bool { return p.Scopes[scope] }
@@ -97,10 +106,11 @@ type TokenStore struct {
 
 type fileFormat struct {
 	Tokens []struct {
-		Name        string   `json:"name"`
-		DisplayName string   `json:"display_name"`
-		SHA256      string   `json:"sha256"`
-		Scopes      []string `json:"scopes"`
+		ApproveLimits json.RawMessage `json:"approve_limits"`
+		Name          string          `json:"name"`
+		DisplayName   string          `json:"display_name"`
+		SHA256        string          `json:"sha256"`
+		Scopes        []string        `json:"scopes"`
 	} `json:"tokens"`
 	// Colors sets badge colours by name (a requester or worker token, or an
 	// agent such as claude). The UI picks a colour for any name not here.
@@ -130,9 +140,21 @@ func Parse(b []byte) (*TokenStore, error) {
 	return &TokenStore{entries: entries, colors: colors}, nil
 }
 
+func decodeStrict(b []byte, dst any) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	if dec.Decode(new(any)) != io.EOF {
+		return fmt.Errorf("unexpected trailing data")
+	}
+	return nil
+}
+
 func parse(b []byte) ([]entry, map[string]string, error) {
 	var f fileFormat
-	if err := json.Unmarshal(b, &f); err != nil {
+	if err := decodeStrict(b, &f); err != nil {
 		return nil, nil, fmt.Errorf("tokens file: %w", err)
 	}
 	if len(f.Tokens) == 0 {
@@ -156,7 +178,18 @@ func parse(b []byte) ([]entry, map[string]string, error) {
 			return nil, nil, fmt.Errorf("tokens file: %s: scopes must not be empty", t.Name)
 		}
 		p := Principal{Name: t.Name, Scopes: map[string]bool{}}
+		if t.ApproveLimits != nil {
+			if err := decodeStrict(t.ApproveLimits, &p.ApproveLimits); err != nil {
+				return nil, nil, fmt.Errorf("tokens file: %s: approve_limits: %w", t.Name, err)
+			}
+			if p.ApproveLimits == nil {
+				return nil, nil, fmt.Errorf("tokens file: %s: approve_limits must be an object", t.Name)
+			}
+		}
 		for _, s := range t.Scopes {
+			if p.ApproveLimits != nil && s != ScopeRead && s != ScopeApprove {
+				return nil, nil, fmt.Errorf("tokens file: %s: approve_limits incompatible with %q", t.Name, s)
+			}
 			if !knownScopes[s] {
 				return nil, nil, fmt.Errorf("tokens file: %s: unknown scope %q", t.Name, s)
 			}

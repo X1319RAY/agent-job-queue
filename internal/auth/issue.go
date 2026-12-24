@@ -33,7 +33,7 @@ func invalid(format string, a ...any) error {
 // Issue creates a token, adds only its SHA-256 hash to the tokens file and
 // starts accepting it at once, without a restart. The file is read again
 // first, so edits made by hand since the server started are kept (and take
-// effect now too); unknown keys in it are kept as they are. The file is
+// effect now too); unknown keys cause validation to fail. The file is
 // replaced atomically; if anything fails, neither it nor memory changes.
 // The token value is returned only here and is never stored.
 func (ts *TokenStore) Issue(req IssueRequest) (string, TokenInfo, error) {

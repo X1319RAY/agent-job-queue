@@ -56,6 +56,7 @@ const (
 
 var (
 	ErrNotFound      = errors.New("not found")
+	ErrForbidden     = errors.New("approval forbidden")
 	ErrValidation    = errors.New("validation error")
 	ErrInvalidState  = errors.New("invalid state for this operation")
 	ErrLeaseMismatch = errors.New("lease is not held by this attempt")

@@ -9,14 +9,14 @@
 | `jobs:read` | `GET /sessions` と詳細・履歴、`GET /jobs`、`GET /jobs/{id}`、`GET /jobs/{id}/events`、`GET /agents`、`GET /models`、`GET /workers`、`GET /tokens`、`GET /whoami` | 人間、Muse |
 | `jobs:create` | セッションの変更、`POST /jobs`(`queued`。`require_approval` で承認待ちにもできる) | 人間、自分の AI(Muse など) |
 | `jobs:propose` | セッションの変更、`POST /jobs`(常に `awaiting_approval`) | 承認を挟みたい依頼主 |
-| `jobs:approve` | `POST /jobs/{id}/approve` | 人間 |
+| `jobs:approve` | `POST /jobs/{id}/approve` | 人間、上限付きの代理承認者 |
 | `jobs:cancel` | `POST /jobs/{id}/cancel` | 人間 |
 | `models:write` | `PUT /models` | 対応表を管理する人間 |
 | `worker` | claim、heartbeat、complete、fail | ワーカー |
 | `tokens:write` | `POST /tokens`、`PUT /tokens/{name}/display-name` | 持ち主(reed)だけ。AI には付けない |
 
-トークンファイルには、名前・SHA-256 ハッシュ・スコープ(ワーカーには表示名も)だけを書く(`examples/tokens.example.json`)。
-知らないスコープ(以前の `admin` など)があると、サーバーは起動しない。
+トークンファイルの `tokens` には `name`、`sha256`、`scopes` と、任意の `display_name`、`approve_limits` を書く(`examples/tokens.example.json`)。
+知らないキー(廃止済みの `workdirs` など)や未知のスコープがあるとサーバーは起動しない。
 一番上に `colors`(画面のバッジの色。名前 → `#rrggbb`)を書ける。
 ワーカーの `lease_owner` はトークンの名前になる。ワーカーごとに別のトークンを発行する。
 
@@ -132,7 +132,24 @@ Job。
 `error_class` の一覧は [design.md](design.md#エラーの分類error_class)。
 
 ### `POST /jobs/{id}/approve`、`POST /jobs/{id}/cancel`
-本文なし。Job を返す。
+どちらも変更後の Job を返す。`cancel` は本文なし。`approve` は次のような本文を任意で受け取る。
+
+```json
+{"basis":"auto:readonly-v1","reason":"公開資料の要約のみ"}
+```
+
+- `basis` は `manual`(省略時)または `auto:<規則名>`。`reason` の既定値は空文字列。各 500 文字以内。本文なしでも `approved` イベントの `detail` に両方を記録する。
+- 自分が登録したジョブ(`created_by` と承認者のトークン名が一致)の承認は常に 403。
+- 代理承認用のトークンには tokens.json で次のように上限を設定する。
+
+```json
+{"name":"delegate","sha256":"<64桁のハッシュ>","scopes":["jobs:read","jobs:approve"],
+ "approve_limits":{"requesters":["mcp-dots"],"permissions":["read_only"],"require_reason":true}}
+```
+
+`approve_limits` がある場合、`jobs:read` と `jobs:approve` 以外のスコープがあれば起動しない。
+`created_by` が `requesters` にあり、かつ `permission` が `permissions` にある場合のみ承認できる。範囲外は 403。リストが空または省略なら対象はない。
+`require_reason` が true のとき理由の省略、空文字列、空白だけの理由は 400。
 
 ### `GET /workers`
 ```json
@@ -180,7 +197,7 @@ GET /tokens
 - `name` は必須(英数字で始まる英数字と `.` `_` `-`、64 文字まで)。`display_name`(32 文字まで、1行)と `color`(`#rrggbb`)は省略できる。`scopes` は1つ以上の既知のスコープ。
 - 応答は `201` と `{"token": "ajq_...", "info": {GET /tokens の1件と同じ形}}`。`Cache-Control: no-store` を付ける。
 - **トークンの値が返るのはこの応答の1回だけ。** サーバーは sha256 だけを tokens.json に書き、値はどこにも残さない(ログにも出さない。ログには名前・スコープ・発行した人だけを書く)。
-- サーバーは書く直前に tokens.json を読み直し、新しい項目(と `colors`)を足して、一時ファイルから置き換える。手で足した項目や知らないキーは残る。新しいトークンは再起動なしですぐ使える。
+- サーバーは書く直前に tokens.json を読み直し、新しい項目(と `colors`)を足して、一時ファイルから置き換える。手で足した有効な項目は残る。未知のキーがあれば更新に失敗する。新しいトークンは再起動なしですぐ使える。
 - 同じ名前があれば `409`(`exists`)、入力が不正なら `400`(`validation`)。
 
 ### `PUT /tokens/{name}/display-name`

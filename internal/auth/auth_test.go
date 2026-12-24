@@ -151,18 +151,16 @@ func TestRoute(t *testing.T) {
 }
 
 // The admin scope and tokens.json workdirs were withdrawn (ADR-0007 addendum 3): an
-// unknown scope still fails loudly, and a leftover workdirs key is ignored.
+// unknown scope still fails loudly, and a leftover workdirs key is rejected.
 func TestWithdrawnSettings(t *testing.T) {
 	if _, err := Parse([]byte(`{"tokens":[{"name":"r","sha256":"` + HashToken("a") + `","scopes":["jobs:read","admin"]}]}`)); err == nil {
 		t.Error("admin scope accepted")
 	}
-	ts, err := Parse([]byte(`{"tokens":[{"name":"w","sha256":"` + HashToken("a") + `","scopes":["worker"],"workdirs":["C:\\x"]}]}`))
-	if err != nil {
-		t.Fatalf("leftover workdirs: %v", err)
+	_, err := Parse([]byte(`{"tokens":[{"name":"w","sha256":"` + HashToken("a") + `","scopes":["worker"],"workdirs":["C:\\x"]}]}`))
+	if err == nil {
+		t.Fatal("accepted withdrawn workdirs")
 	}
-	if got, err := ts.Route(""); err != nil || got != "w" {
-		t.Fatalf("Route = %q, %v", got, err)
-	}
+
 }
 
 // Badge colours can be set per name (requester, agent or worker token) in the
@@ -206,5 +204,27 @@ func TestTokens(t *testing.T) {
 	}
 	if reflect.TypeOf(TokenInfo{}).NumField() != 5 {
 		t.Fatal("TokenInfo must contain only the five metadata fields")
+	}
+}
+
+func TestApprovalConfig(t *testing.T) {
+	const limits = `"approve_limits":{"requesters":["muse"],"permissions":["read_only"],"require_reason":true}`
+	cfg := func(scope, field string) string {
+		return `{"tokens":[{"name":"delegate","sha256":"` + HashToken("dummy") + `","scopes":["` + scope + `"],` + field + `}]}`
+	}
+	for _, scope := range []string{ScopeRead, ScopeApprove} {
+		if _, err := Parse([]byte(cfg(scope, limits))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, scope := range []string{ScopeCreate, ScopePropose, ScopeCancel, ScopeTokensWrite, ScopeWorker, ScopeModelsWrite} {
+		if _, err := Parse([]byte(cfg(scope, limits))); err == nil {
+			t.Errorf("accepted %s", scope)
+		}
+	}
+	for i, bad := range []string{cfg(ScopeApprove, `"approve_limits":null`), cfg(ScopeApprove, `"approve_limit":{}`), cfg(ScopeApprove, `"approve_limits":{"require_reasons":true}`), `{"note":true,` + cfg(ScopeRead, limits)[1:], cfg(ScopeRead, limits) + `{}`} {
+		if _, err := Parse([]byte(bad)); err == nil {
+			t.Errorf("accepted invalid config %d", i)
+		}
 	}
 }

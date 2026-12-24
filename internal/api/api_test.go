@@ -28,11 +28,12 @@ const (
 func newTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	cfg := fmt.Sprintf(`{"tokens":[
+		{"name":"delegate","sha256":"%s","scopes":["jobs:read","jobs:approve"],"approve_limits":{"requesters":["muse"],"permissions":["read_only"],"require_reason":true}},
 		{"name":"reed","sha256":"%s","scopes":["jobs:read","jobs:create","jobs:approve","jobs:cancel"]},
 		{"name":"admin","sha256":"%s","scopes":["models:write"]},
 		{"name":"win-worker","display_name":"MV","sha256":"%s","scopes":["worker"]},
 		{"name":"muse","sha256":"%s","scopes":["jobs:read","jobs:propose"]}]}`,
-		auth.HashToken(tokReed), auth.HashToken("test-admin"), auth.HashToken(tokWorker), auth.HashToken(tokMuse))
+		auth.HashToken("test-delegate"), auth.HashToken(tokReed), auth.HashToken("test-admin"), auth.HashToken(tokWorker), auth.HashToken(tokMuse))
 	ts, err := auth.Parse([]byte(cfg))
 	if err != nil {
 		t.Fatal(err)
@@ -450,7 +451,7 @@ func TestTokens(t *testing.T) {
 		if bytes.Contains(raw, []byte("sha256")) {
 			t.Fatal("response contains hash field")
 		}
-		for _, token := range []string{tokReed, tokMuse, tokWorker, "test-admin"} {
+		for _, token := range []string{tokReed, tokMuse, tokWorker, "test-admin", "test-delegate"} {
 			if bytes.Contains(raw, []byte(token)) || bytes.Contains(raw, []byte(auth.HashToken(token))) {
 				t.Fatal("response contains credential data")
 			}
@@ -460,7 +461,7 @@ func TestTokens(t *testing.T) {
 			if err := json.Unmarshal(raw, &body); err != nil {
 				t.Fatal("invalid token list")
 			}
-			if len(body.Tokens) != 4 || body.Tokens[0].Name != "admin" || body.Tokens[1].Name != "muse" || body.Tokens[2].Name != "reed" || body.Tokens[3].Name != "win-worker" {
+			if len(body.Tokens) != 5 || body.Tokens[0].Name != "admin" || body.Tokens[1].Name != "delegate" || body.Tokens[2].Name != "muse" || body.Tokens[3].Name != "reed" || body.Tokens[4].Name != "win-worker" {
 				t.Fatal("unexpected token list")
 			}
 		}
@@ -624,4 +625,53 @@ func TestListIncludeReviews(t *testing.T) {
 	if code != 200 || len(out["jobs"].([]any)) != 1 {
 		t.Fatalf("legacy listing: %d %v", code, out)
 	}
+}
+
+func TestApprovalLimits(t *testing.T) {
+	srv := newTestServer(t)
+	const delegate = "test-delegate"
+	if code, _ := call(t, srv, delegate, "POST", "/jobs", newJobBody("denied")); code != 403 {
+		t.Errorf("create = %d", code)
+	}
+	propose := func(key, owner, permission string) string {
+		b := newJobBody(key)
+		b["permission"], b["require_approval"] = permission, true
+		code, j := call(t, srv, owner, "POST", "/jobs", b)
+		if code != 201 {
+			t.Fatalf("create %s = %d %v", key, code, j)
+		}
+		return "/jobs/" + j["id"].(string)
+	}
+	check := func(path, actor string, body any, want int) {
+		t.Helper()
+		if code, _ := call(t, srv, actor, "POST", path+"/approve", body); code != want {
+			t.Errorf("approve = %d, want %d", code, want)
+		}
+	}
+	audit := func(path, actor, basis, reason string) {
+		_, r := call(t, srv, tokReed, "GET", path+"/events", nil)
+		events := r["events"].([]any)
+		e := events[len(events)-1].(map[string]any)
+		if len(events) != 2 || e["type"] != "approved" || e["actor"] != actor || !reflect.DeepEqual(e["detail"], map[string]any{"basis": basis, "reason": reason}) {
+			t.Errorf("events = %v", events)
+		}
+	}
+	reason := strings.Repeat("あ", 500)
+	body := map[string]string{"basis": "auto:readonly", "reason": reason}
+	own := propose("own", tokReed, "read_only")
+	check(own, delegate, body, 403)
+	check(own, tokReed, nil, 403)
+	write := propose("write", tokMuse, "workspace_write")
+	check(write, delegate, body, 403)
+	check(write, tokReed, nil, 200)
+	audit(write, "reed", "manual", "")
+	read := propose("read", tokMuse, "read_only")
+	check(read, delegate, nil, 400)
+	check(read, delegate, map[string]string{"reason": "  "}, 400)
+	for _, basis := range []string{"other", "auto:", "auto:" + strings.Repeat("a", 496)} {
+		check(read, delegate, map[string]string{"basis": basis, "reason": "ok"}, 400)
+	}
+	check(read, delegate, map[string]string{"reason": reason + "x"}, 400)
+	check(read, delegate, body, 200)
+	audit(read, "delegate", "auto:readonly", reason)
 }

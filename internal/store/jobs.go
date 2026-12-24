@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/X1319RAY/agent-job-queue/internal/auth"
 	"github.com/X1319RAY/agent-job-queue/internal/workpath"
 )
 
@@ -224,19 +225,42 @@ func insertJob(ctx context.Context, tx *sql.Tx, now int64, r jobRow) (Job, bool,
 	return j, true, err
 }
 
+type Approval struct {
+	Basis  string `json:"basis"`
+	Reason string `json:"reason"`
+}
+
 // Approve moves an awaiting_approval job to queued.
-func (s *Store) Approve(ctx context.Context, id, actor string) (Job, error) {
+func (s *Store) Approve(ctx context.Context, id string, actor auth.Principal, detail Approval) (Job, error) {
 	var out Job
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		j, err := getJob(ctx, tx, id)
 		if err != nil {
 			return err
 		}
+		if j.CreatedBy == actor.Name {
+			return ErrForbidden
+		}
+		if limits := actor.ApproveLimits; limits != nil {
+			if !slices.Contains(limits.Requesters, j.CreatedBy) || !slices.Contains(limits.Permissions, j.Permission) {
+				return ErrForbidden
+			}
+			if limits.RequireReason && strings.TrimSpace(detail.Reason) == "" {
+				return validationErr("reason is required")
+			}
+		}
+		if utf8.RuneCountInString(detail.Basis) > 500 || utf8.RuneCountInString(detail.Reason) > 500 {
+			return validationErr("basis and reason must each be at most 500 characters")
+		}
+		rule, auto := strings.CutPrefix(detail.Basis, "auto:")
+		if detail.Basis != "manual" && (!auto || strings.TrimSpace(rule) == "") {
+			return validationErr("basis must be manual or auto:<rule>")
+		}
 		if j.State != StateAwaitingApproval {
 			return fmt.Errorf("%w: job is %s", ErrInvalidState, j.State)
 		}
 		now := s.now()
-		if err := setState(ctx, tx, now, j, StateQueued, "approved", actor, nil); err != nil {
+		if err := setState(ctx, tx, now, j, StateQueued, "approved", actor.Name, detail); err != nil {
 			return err
 		}
 		out, err = getJob(ctx, tx, id)

@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/X1319RAY/agent-job-queue/internal/auth"
 )
 
 // fakeClock lets tests move time forward deterministically.
@@ -142,11 +144,11 @@ func TestApprovalGate(t *testing.T) {
 	if got, _ := s.Claim(ctx, "w1", []string{"claude"}); got != nil {
 		t.Fatalf("awaiting_approval job must not be claimable")
 	}
-	if _, err := s.Approve(ctx, j.ID, "reed"); err != nil {
+	if _, err := s.Approve(ctx, j.ID, auth.Principal{Name: "reed"}, Approval{Basis: "manual"}); err != nil {
 		t.Fatal(err)
 	}
 	mustClaim(t, s, "w1")
-	if _, err := s.Approve(ctx, j.ID, "reed"); !errors.Is(err, ErrInvalidState) {
+	if _, err := s.Approve(ctx, j.ID, auth.Principal{Name: "reed"}, Approval{Basis: "manual"}); !errors.Is(err, ErrInvalidState) {
 		t.Fatalf("approving a running job: expected ErrInvalidState, got %v", err)
 	}
 }

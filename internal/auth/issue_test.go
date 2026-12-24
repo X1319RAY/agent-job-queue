@@ -11,12 +11,12 @@ import (
 	"testing"
 )
 
-// writeTokensFile writes a tokens file with one owner token and an unknown
-// top-level key, which Issue must keep.
+// writeTokensFile writes a tokens file with one owner token and a badge
+// colour, which Issue must keep.
 func writeTokensFile(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "tokens.json")
-	cfg := `{"note":"kept","tokens":[{"name":"reed","sha256":"` + HashToken("test-owner") + `","scopes":["jobs:read","tokens:write"]}]}`
+	cfg := `{"colors":{"reed":"#abcdef"},"tokens":[{"name":"reed","sha256":"` + HashToken("test-owner") + `","scopes":["jobs:read","tokens:write"]}]}`
 	if err := os.WriteFile(path, []byte(cfg), 0o640); err != nil {
 		t.Fatal(err)
 	}
@@ -59,10 +59,9 @@ func TestIssue(t *testing.T) {
 		t.Fatal("tokens file lacks the new hash")
 	}
 	var f struct {
-		Note   string            `json:"note"`
 		Colors map[string]string `json:"colors"`
 	}
-	if err := json.Unmarshal(raw, &f); err != nil || f.Note != "kept" || f.Colors["muse"] != "#8e44ad" {
+	if err := json.Unmarshal(raw, &f); err != nil || f.Colors["reed"] != "#abcdef" || f.Colors["muse"] != "#8e44ad" {
 		t.Fatalf("tokens file lost data: %s", raw)
 	}
 	if runtime.GOOS != "windows" {
