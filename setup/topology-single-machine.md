@@ -48,3 +48,14 @@ setup/topology-linux-server-windows-worker.md の V1・V2 と同じです(`AJQ_U
 CLI が1種類しか無い場合、別ベンダーのレビュー(V2)はできません。`auto_review: false` で V1 だけ行います。
 
 セッションを使う場合はサーバーを先に更新し、続いてワーカーを更新します。専用スコープは不要です。履歴消失の判定設定は[運用手順](../docs/operations.md)を参照してください。
+
+## 任意の Antigravity CLI (agy)
+
+ワーカーと同じユーザーでログインし、[DW 設定例](../examples/worker.dw.example.json) のように
+`agents` に `"agy"` を追加します。`agy.command` は実行ファイルの絶対パス 1 個だけを指定します。
+有効にする前に [実機確認項目](../docs/open-questions.md#agy) を確認してください。
+
+- ワーカーは agy にだけ `GEMINI_FORCE_FILE_STORAGE=true` を追加します。プロンプトは `-p` で渡すため、プロセス引数を閲覧できる利用者に注意してください。
+- light / standard / deep は effort の low / medium / high に対応します。モデル表とジョブで指定がなければ CLI の既定モデルを使います。無料枠の残量や課金は ajq では制御しません。
+- read_only は plan と全書き込み禁止、workspace_write は accept-edits と成果物ディレクトリの追加を使います。両方で端末サンドボックスを要求し、端末コマンド全般、MCP、ブラウザー実行とダウンロードを禁止します。ビルドやテストの実行が必要な仕事には向きません。
+- 会話 ID でレーンを継続します。レビュー補助には別担当のジョブで `"review_agent":"agy"` を指定します。agy 作成分の既定レビュアーは claude です。

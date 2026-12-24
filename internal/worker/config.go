@@ -29,6 +29,10 @@ type FileConfig struct {
 		adapter.ClaudeConfig
 		TimeoutSeconds int `json:"timeout_seconds"`
 	} `json:"claude"`
+	Agy struct {
+		Command        []string `json:"command"`
+		TimeoutSeconds int      `json:"timeout_seconds"`
+	} `json:"agy"`
 	Codex struct {
 		adapter.CodexConfig
 		TimeoutSeconds int `json:"timeout_seconds"`
@@ -89,6 +93,12 @@ func LoadConfig(path string, logger *slog.Logger) (Config, error) {
 			}
 			cfg.Adapters[a] = adapter.NewClaude(fc.Claude.ClaudeConfig)
 			cfg.Timeouts[a] = time.Duration(fc.Claude.TimeoutSeconds) * time.Second
+		case "agy":
+			if len(fc.Agy.Command) > 1 {
+				return Config{}, fmt.Errorf("agy.command must contain only the executable")
+			}
+			cfg.Adapters[a] = adapter.NewAgy(fc.Agy.Command)
+			cfg.Timeouts[a] = time.Duration(fc.Agy.TimeoutSeconds) * time.Second
 		case "codex":
 			if err := adapter.CheckForbidden(fc.Codex.ExtraArgs); err != nil {
 				return Config{}, fmt.Errorf("codex.extra_args: %w", err)
@@ -96,7 +106,7 @@ func LoadConfig(path string, logger *slog.Logger) (Config, error) {
 			cfg.Adapters[a] = adapter.NewCodex(fc.Codex.CodexConfig)
 			cfg.Timeouts[a] = time.Duration(fc.Codex.TimeoutSeconds) * time.Second
 		default:
-			return Config{}, fmt.Errorf("unknown agent %q (supported: claude, codex)", a)
+			return Config{}, fmt.Errorf("unknown agent %q (supported: claude, codex, agy)", a)
 		}
 	}
 	return cfg, nil

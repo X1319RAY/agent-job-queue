@@ -38,8 +38,8 @@ func (s *Store) SetModels(ctx context.Context, m Models) error {
 		return validationErr("expected a model table")
 	}
 	for agent, tiers := range m {
-		if (agent != "claude" && agent != "codex") || tiers == nil {
-			return validationErr("expected tiers for claude or codex")
+		if (agent != "claude" && agent != "codex" && agent != "agy") || tiers == nil {
+			return validationErr("expected tiers for claude, codex or agy")
 		}
 		for tier, model := range tiers {
 			if !validTier(tier) || !modelName.MatchString(model) {

@@ -39,6 +39,12 @@ func TestFakeCLI(t *testing.T) {
 		_ = os.WriteFile(f, b, 0o600)
 	}
 	switch args[0] {
+	case "agy":
+		if os.Getenv("GEMINI_FORCE_FILE_STORAGE") != "true" || flagValue(args, "--mode") != "plan" {
+			os.Exit(1)
+		}
+		fmt.Println(`{"status":"success","conversation_id":"conv","response":"ok"}`)
+		os.Exit(0)
 	case "claude":
 		os.Exit(fakeClaude(args[1:]))
 	case "codex":

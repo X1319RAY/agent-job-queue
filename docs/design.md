@@ -7,7 +7,7 @@ ajq server ──── SQLite (WAL)
    ▲   ▲
    │   └── ajq reap(systemd timer。claim の中でも同じ回収を行う)
    │ HTTP(Bearer トークン、Tailscale の内側)
-ajq worker ── adapter ── claude / codex(子プロセス)
+ajq worker ── adapter ── claude / codex / agy(子プロセス)
 ```
 
 | パッケージ | 役割 |
@@ -33,7 +33,7 @@ ajq worker ── adapter ── claude / codex(子プロセス)
 | 列 | 理由 |
 | --- | --- |
 | `root_id` | ワークフロー(produce とその review / fix)のまとまり |
-| `review_agent` | レビュー担当の明示指定(省略時は claude⇔codex) |
+| `review_agent` | レビュー担当の明示指定(省略時は claude⇔codex、agy→claude) |
 | `not_before` | 再試行のバックオフ、一時停止明けまでの待ち |
 | `target_worker` | このジョブを claim できるワーカー(NULL ならどのワーカーでも)。登録時に `target_worker` で指定する(ワーカーが2台以上なら必須)。省くと、ワーカーが1台ならそのワーカー、resume ならそのセッションを実行したワーカーをサーバーが入れる。ワークフローの子ジョブには、ルートの `target_worker`、無ければルートを実行したワーカーが入る(作業ディレクトリとセッションファイルがそのマシンにあるため)。以前の `pin_worker` を改名して一本化した(マイグレーション 0003) |
 | `title` | 一覧に出る1行の説明(任意)。子ジョブはルートのものを引き継ぐ |
@@ -75,7 +75,7 @@ ajq worker ── adapter ── claude / codex(子プロセス)
 `internal/store/workflow.go`。complete と同じトランザクションの中で次のジョブを作る。
 
 1. produce(`auto_review=true`)が成功 → `review_status=pending`、review ジョブ(round 1)を作る。
-   - 担当: `review_agent` か、既定の対応(claude→codex、codex→claude)。同じ担当になる場合は escalated。
+   - 担当: `review_agent` か、既定の対応(claude→codex、codex→claude、agy→claude)。同じ担当になる場合は escalated。
    - `permission=read_only`、出力スキーマは `ReviewOutputSchema`(`{verdict, severity, issues[{id,title,detail}]}`、strict 形式)。
 2. review が成功 → ワーカーが検証した `result_json.output` を読む。
    - approved → `review_status=approved`

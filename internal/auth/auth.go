@@ -467,5 +467,5 @@ func (l *ApproveLimits) valid() bool {
 		}
 		return true
 	}
-	return allowed(l.Permissions, "read_only", "workspace_write") && allowed(l.Tiers, "light", "standard", "deep") && allowed(l.Agents, "claude", "codex")
+	return allowed(l.Permissions, "read_only", "workspace_write") && allowed(l.Tiers, "light", "standard", "deep") && allowed(l.Agents, "claude", "codex", "agy")
 }
