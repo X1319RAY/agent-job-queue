@@ -33,18 +33,21 @@
 
 ## MCP ゲートウェイの未確認事項
 
-設計: [mcp-gateway-design.md](mcp-gateway-design.md)(未実装)。2026-12-24 の設計作業(初回と修正)では Web の取得・検索・GitHub の読み取りが許可されず、MCP 仕様 2025-11-25 の Transports と Authorization 以外は読めていない。
-下の項目は実装計画の M0(Web の取得を許可した調査ジョブ)で確かめる。項目ごとの仮定と確認先は設計書 §11.2。
+設計: [mcp-gateway-design.md](mcp-gateway-design.md)(未実装)。M0 の調査(2026-12-24)の結果を反映した。出典・対象版の詳細は設計書 §11.3。
+**全出典の確認日は 2026-12-24(UTC)。** 対象版は同日閲覧した Claude.ai Web カスタムコネクタと ChatGPT Web カスタム MCP(両 Web 製品のビルド番号は公式資料に記載なし)。契約の照合・管理画面の確認・実通信の測定は未実施。
+「公式資料に記載なし」の項目は対応可能とみなさず、許可リスト(`allowed_origins`・`allowed_redirect_uris`)は空から始める。接続の許可は M0 の調査完了とは別で、保留のまま。
 
-| # | 前提 | 扱い |
-| --- | --- | --- |
-| U-M1 | 対象とする MCP 仕様の版は 2025-11-25(それより新しい版があるかは未確認) | 実装前に仕様の一覧を確かめる |
-| U-M2 | 公式 Go SDK(`github.com/modelcontextprotocol/go-sdk`)の版、ライセンス、Streamable HTTP サーバーとステートレスモード、認可の補助 | M4 の最初に確認し、採用するなら ADR を書く。満たさなければ標準ライブラリで書く |
-| U-M3 | ChatGPT・Claude.ai のコネクタが Streamable HTTP を話す(旧 HTTP+SSE だけではない) | Streamable HTTP だけ実装する |
-| U-M4 | コネクタが送る `Origin` ヘッダーの値(送らない可能性もある) | 許可リストを設定で持つ。ヘッダーが無ければ通す(仕様どおり) |
-| U-M5 | Claude.ai のカスタムコネクタの認証方式(OAuth と DCR、クライアント ID とシークレットの手入力、固定ヘッダーの可否)、コールバック URL(`https://claude.ai/api/mcp/auth_callback` は記憶による)、書き込みツールの利用条件、必要なプラン | 事前登録と DCR を実装し、設定 `client_registration` で選ぶ。redirect_uri は設定の許可リスト |
-| U-M6 | ChatGPT のコネクタ(開発者モード、Apps SDK)の認証方式(DCR、CIMD、固定キー)、書き込みツールの扱い(確認の表示)、必要なプランやベータの条件、コールバック URL | 同上 |
-| U-M7 | Client ID Metadata Documents に対応したコネクタがあるか | 初期は事前登録と DCR。CIMD は対応が確認できてから |
+| # | 状態 | 確認した内容 | 残り・扱い |
+| --- | --- | --- | --- |
+| U-M1 | 確認済み | MCP の現行版は 2026-07-28(リクエスト単位の版)。両社が提示する版の固定一覧は公式資料に記載なし | **2025-11-25 のみに限定**(採用版・交渉可能な版)。M4 で SDK の対応範囲を制限できることを検証。移行は R21 |
+| U-M2 | 確認済み | go-sdk v1.9.1。既定 2026-07-28(2025-11-25 ほかにも対応)。ライセンスは移行中(Apache-2.0 / 再許諾未同意の MIT / 文書 CC-BY-4.0)。Streamable HTTP・Stateless・JSONResponse・認可補助あり | 採否は M4 の ADR。ライセンスの許容は R20。認可サーバー・登録・失効は自前 |
+| U-M3 | 一部確認、残りは実測 | ChatGPT は streaming HTTP と SSE を明記。Claude は掲載ポリシーが Streamable HTTP 推奨・SSE 許容。私設接続での選択順・フォールバックは公式資料に記載なし | 提供元別に Streamable HTTP 単独で初期化・一覧・呼び出しを実測(後工程)。旧 HTTP+SSE は有効にしない |
+| U-M4 | 記載なし(実測が必要) | 両社とも Origin の送信有無・値は公式資料に記載なし。接続元 IP は公開 | `allowed_origins` は空から。未知は 403、欠落時も OAuth 必須。提供元別に実測。IP で認証しない |
+| U-M5 | 確認済み(契約は未判定) | Claude.ai: OAuth(CIMD・DCR・事前登録)・API キー・認証なし。redirect は `https://claude.ai/api/mcp/auth_callback`。書き込みは操作ごとの確認設定。Web で書き込みだけに要る追加条件は記載なし | ajq は OAuth のみ。許可リストは空から。契約の可否は R19 |
+| U-M6 | 確認済み(契約は未判定) | ChatGPT: OAuth 2.1(PKCE S256)・認証なし・混在。事前登録・CIMD・DCR。redirect は RFC 9207 の条件で固定 URL か `{callback_id}` 付きかが分かれる(個別 ID の実値は記載なし)。書き込みは既定で確認。Web のフル MCP は Business・Enterprise・Edu で明記、個人プランは記載なし | 同上。固定 URL を使うには AS が RFC 9207 の条件を満たす必要がある(M5) |
+| U-M7 | 対応は確認済み、安全な取得は未検証 | 両社が CIMD に対応。仕様は HTTPS 取得・client_id 一致・redirect 照合・SSRF 対策を要求 | **安全な取得方式の検証まで CIMD は実装も広告もしない** |
+
+新たに Reed の判断が要る事項は設計書 §10.3 の R19(提供元・契約と有効化の順)、R20(SDK のライセンスの許容)、R21(MCP の版の限定の追認と移行時期)。いずれも未決。
 
 ## 試運転で確認できた事実
 

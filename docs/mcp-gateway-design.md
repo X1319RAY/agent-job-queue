@@ -5,6 +5,7 @@
   採用されたのは方針で、実装はこれからである。実施の条件は公開と段階 1 で別々である。
   - **公開(Funnel。R9・R13)**: §5.5(M1c)と §8.1 の隔離が実装され、M7 の確認(公開プロセスの隔離を含む)が通るまで行わない。
   - **段階 1(Muse の自動承認。R2・R3・R16)**: §6.3 の承認の実行環境の分離と M7 の分離の確認、M1c、§6.4 の専用ワーカー環境(R16)がそろうまで行わない。専用ワーカー環境は段階 1 の条件で、公開の条件ではない。
+- **2026-12-24 の M0 調査(U-M1〜U-M7)を反映した(§11.3)。** 確認済みの項目は出典・確認日・対象版付き。「公式資料に記載なし」の項目は対応可能とみなさず、許可リスト(`allowed_origins`・`allowed_redirect_uris`)は空から始める前提を維持する。MCP の版は **2025-11-25 に限定**し、CIMD は安全な取得方式の検証まで実装を保留する。新たに要る Reed の判断は R19〜R21(§10.3、未決)。
 - 関係: [ADR-0011](adr/0011-mcp-gateway-separate-process.md)(形態)、[ADR-0012](adr/0012-delegated-approval.md)(Muse による代理承認。現行運用ルールの変更)
 - 公開の入口は **Tailscale Funnel を予定**(R9、2026-12-24 Reed 決定)。Funnel の設定・デプロイは後工程で Reed と行う。この文書は接続点だけを決める。
 
@@ -66,15 +67,18 @@ ajq にジョブを**提案**し、結果を読めるようにする。
 
 ### 3.2 MCP 仕様への準拠範囲
 
-対象の版: **2025-11-25**(確認済み。出典は §11)。新しい版があるかは未確認(U-M1)。
+対象の版: **2025-11-25 のみ**(採用版・交渉可能な版とも。M0 の判断、2026-12-24)。出典は §11.1・§11.3。
+MCP の現行版は 2026-07-28(確認済み、U-M1)で、リクエスト単位で版を扱い事前の版確認が任意など、初期化の手順が異なる。この設計は従来の初期化手順を維持するので、2026-07-28 固有の初期化なしの要求や旧版への切替は対象外とする。
+initialize で 2025-11-25 を要求されたら同版を返し、他の版を要求されても対応版として 2025-11-25 を提示する。クライアントが対応しなければ切断を推奨する([Lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle))。
+両社が実際に提示する版の固定一覧は公式資料に記載なし。M4 で、SDK の既定の対応範囲(§3.3)を 2025-11-25 だけに制限できることを検証する。2026-07-28 への移行は R21(§10.3)。
 
 | 項目 | 扱い |
 | --- | --- |
 | transport | Streamable HTTP のみ。単一エンドポイント `/mcp`。POST のリクエストは JSON 応答(1リクエスト1応答)で返す。POST で受けた通知(`notifications/initialized` など)と応答は、受理したら**本文なしの HTTP 202**(仕様の要件)。サーバー起点の通知は無いので、GET は 405(仕様で許される) |
-| 旧 HTTP+SSE transport(2024-11-05) | 対応しない(仕様で非推奨)。コネクタが旧方式しか話さないと分かったら見直す(U-M3) |
+| 旧 HTTP+SSE transport(2024-11-05) | 対応しない(仕様で非推奨。有効にしない)。ChatGPT は streaming HTTP と SSE の両方を明記、Claude.ai の私設接続での選択順・フォールバックは公式資料に記載なし(U-M3)。提供元ごとに Streamable HTTP 単独での初期化・一覧取得・呼び出しを後工程で実測し、通らなければ見直す |
 | セッション | `MCP-Session-Id` を発行するが、サーバーに会話状態は持たない(再起動で失効 → 仕様どおり 404 でクライアントが再初期化)。SDK のステートレスモードが使えればそれを使う |
 | `MCP-Protocol-Version` | 検証する。未対応の値は 400 |
-| `Origin` | 仕様の MUST。ヘッダーがあり、許可リスト(コネクタの提供元)に無ければ 403。許可リストは設定で持つ(実際に送られる値は未確認 U-M4) |
+| `Origin` | 仕様の MUST。ヘッダーがあり、許可リストに無ければ 403。許可リストは設定で持ち、**空から始める**。両社とも Origin の送信有無・値は公式資料に記載なし(U-M4)なので、Web 画面や callback のホスト名を転用せず、提供元ごとに実測した値だけを足す。ヘッダーが無い場合も OAuth を必須とする。接続元 IP は公開されている(Claude は顧客間で共有)が、IP では利用者を認証しない |
 | 機能(capabilities) | `tools` だけ。`resources`、`prompts`、`sampling`、`elicitation` は使わない |
 | 認可 | 仕様の Authorization(OAuth 2.1、RFC 9728 Protected Resource Metadata、RFC 8414 AS メタデータ、PKCE S256、RFC 8707 `resource`、401 で `WWW-Authenticate`)。§5 |
 
@@ -83,8 +87,11 @@ ajq にジョブを**提案**し、結果を読めるようにする。
 - Go で実装できる。MCP の部分は JSON-RPC と数個のメソッドなので標準ライブラリでも書けるが、
   版の交渉・ヘッダー検証・セッションの扱いを仕様に合わせ続ける手間を避けるため、
   **公式の Go SDK(`github.com/modelcontextprotocol/go-sdk`)を候補にする**。採用するときは ADR を書く(AGENTS.md)。
-  版・ライセンス・Streamable HTTP サーバーとステートレスモードの有無は、今回は確認できなかった(U-M2)。
-  実装ジョブの最初に確かめ、要件を満たさなければ標準ライブラリで `initialize` / `tools/list` / `tools/call` / `ping` だけを書く。
+  確認済み(2026-12-24、候補版 **v1.9.1**、U-M2):
+  - 対応表([README](https://github.com/modelcontextprotocol/go-sdk/blob/v1.9.1/README.md))は既定 2026-07-28、ほかに 2025-11-25(クライアント側 OAuth は実験的)、2025-06-18、2025-03-26、2024-11-05。これは SDK の能力で、この設計の対象版(2025-11-25 のみ)とは別。
+  - ライセンス([LICENSE](https://github.com/modelcontextprotocol/go-sdk/blob/v1.9.1/LICENSE))は移行中。新規コード・仕様と再許諾済みの寄与は Apache-2.0、再許諾未同意の既存 MIT 部分は MIT、仕様以外の文書の寄与は CC-BY-4.0。許容するかは R20。
+  - Streamable HTTP は `NewStreamableHTTPHandler`、`StreamableHTTPOptions.Stateless`、`JSONResponse`([streamable.go](https://github.com/modelcontextprotocol/go-sdk/blob/v1.9.1/mcp/streamable.go))。認可の補助は `RequireBearerToken`(検証関数を渡す)と `ProtectedResourceMetadataHandler`([auth.go](https://github.com/modelcontextprotocol/go-sdk/blob/v1.9.1/auth/auth.go))。これだけで ajq の認可サーバー・登録・発行・失効が揃うとは判断しない(§5.2 は自前)。
+  採否は M4 の ADR。M4 の最初に、版を 2025-11-25 だけに制限できること、ステートレスモードと JSON 応答が要件どおり動くことを確かめ、満たさなければ標準ライブラリで `initialize` / `tools/list` / `tools/call` / `ping` だけを書く。
 - OAuth の認可サーバーは、範囲が狭い(下記の 5 エンドポイント)ので標準ライブラリで書く。OAuth ライブラリは入れない。
 - 保存は既存の `modernc.org/sqlite`(ADR-0002)で別ファイル `mcp.db`。依存は増えない。
 
@@ -213,17 +220,18 @@ ajq にジョブを**提案**し、結果を読めるようにする。
 ### 5.2 OAuth(コネクタの要件に合わせる)
 
 MCP 仕様(確認済み)は HTTP の認可を OAuth で定め、クライアントの登録方法を「事前登録 → Client ID Metadata Documents(CIMD)→ 動的クライアント登録(DCR)→ 利用者に入力を求める」の優先順で試すとしている。
-各コネクタがこのうちどれに対応し、コールバック URL が何か、固定ヘッダーを付けられるかは、まだ公式資料で確かめられていない(§11.2、U-M5〜U-M7)。
+M0 の調査(2026-12-24、§11.3)で、両社とも OAuth、事前登録、DCR、CIMD を案内していることを確認した。初期の候補は事前登録と DCR で、CIMD は下記のとおり保留する。
+提供元ごとの callback の確認済みの値は §11.3(U-M5・U-M6)。ただし**値を確認できたことは接続の許可ではない**。許可リストは空から始め、契約・管理画面・実通信で確かめた組み合わせだけを足す。「公式資料に記載なし」の項目は対応可能とみなさない。
 そこで `ajq mcp` 自身が最小の認可サーバーを兼ね、**登録方式は複数を用意して、どれを有効にするかを設定で選ぶ**。こうすると、調査(M0)の結果で変わるのは設定と既定値だけになり、設計の骨格は変わらない。
 
 | 登録方式 | 実装 | 有効にする条件 |
 | --- | --- | --- |
 | 事前登録(クライアント ID とシークレットを手で入れる) | `ajq mcp client new dots --oauth-client --out <file>` が client_id と client_secret をファイルに書く(値は表示しない)。Reed がコネクタの設定画面に貼る | コネクタに手入力の欄があると確認できたとき。最も閉じた方式なので、使えるならこれを優先 |
 | DCR(`POST /oauth/register`) | `redirect_uris` が設定の許可リストに一致するときだけ登録する | コネクタが DCR を使うと確認できたとき |
-| CIMD | `client_id` の URL を取得して `redirect_uris` を照合する。取得先は設定の許可リスト(提供元のドメイン)だけ | コネクタが CIMD を使うと確認できたとき(初期は無効) |
+| CIMD | `client_id` の URL を取得して `redirect_uris` を照合する。取得先は設定の許可リスト(提供元のドメイン)だけ | **実装も広告もしない(保留)**。両社の対応は確認済みだが、仕様(2025-11-25 Authorization)が求める HTTPS の文書取得・client_id の一致・redirect URI の照合・SSRF 対策を ajq で安全に行えることは未検証。取得先の制限と検証方法が確定するまで保留(U-M7) |
 
 どの方式でも、許可を出すには Reed の**接続コード**(下記)が要る。登録方式は「誰がクライアントを名乗れるか」を決めるだけで、「誰の許可で動くか」は接続コードで決まる。
-コールバック URL は設計に書き込まず、設定の `allowed_redirect_uris` に M0 で確かめた値を入れる(下の例の値は記憶に基づく仮置き)。
+コールバック URL は設定の `allowed_redirect_uris` で持つ。**空から始め**、M0 で確認済みの値(§11.3)を、その提供元を有効にするときに完全一致で足す。ChatGPT の個別 ID 形式の実値は公式資料に記載なしで、管理画面の本番 URI 全体を完全一致で登録する(テンプレート・ワイルドカードは登録しない)。
 固定の Bearer ヘッダーは、コネクタが対応すると確認できても既定では使わない。漏れたときに失効させる仕組み(期限、交換)が無いため。
 
 | エンドポイント | 内容 |
@@ -246,7 +254,7 @@ MCP 仕様(確認済み)は HTTP の認可を OAuth で定め、クライアン�
 - 認可画面に参加者の表示名・クライアント・callback の宛先・scope を表示する。ブラウザの取引に結び付けた CSRF 対策を行う。画面は `Cache-Control: no-store`、`Referrer-Policy: no-referrer`。
 - `redirect_uri` は登録値と完全一致。不正なら転送せずにエラー画面を出す。
 - 認可コードは短命(例: 60 秒)で、`client_id`・`redirect_uri`・S256 の `code_challenge`・`resource`・scope に束縛し、交換時にすべて再検証する。機密クライアントはクライアント認証も必須。
-- リフレッシュで scope を広げない。交換済みのリフレッシュトークンが再び使われたら、同じ許可から出た後続のトークンもすべて失効させる。
+- リフレッシュで scope を広げない。交換済みのリフレッシュトークンが再び使われたら、同じ許可から出た後続のトークンもすべて失効させる(RFC 9700 §4.14.2 は、公開クライアントに refresh token を発行するなら送信者への束縛またはローテーションを必須とし、後者では旧トークンの再使用を検知したら有効な後継も失効させるとする。2026-12-24 確認)。
 - 取り消し・`disabled` は、未交換の認可コード・発行済みのトークン・既存の MCP セッションにも即時に効かせる(`tools/call` のたびに許可の有効性を確かめる)。
 
 取り消し: `ajq mcp client revoke dots` でその参加者の許可とトークンをすべて消す。`mcp.json` で `"disabled": true` にしても止まる。
@@ -270,9 +278,9 @@ OAuth の `scope` で要求されても、`mcp.json` でその参加者に許し
   "public_url": "https://example.ts.net",
   "listen": "127.0.0.1:8091",
   "ajq_url": "http://100.64.0.1:8080",
-  "allowed_origins": ["https://claude.ai", "https://chatgpt.com"],
-  "allowed_redirect_uris": ["https://claude.ai/api/mcp/auth_callback"],   // 仮置き(未確認 U-M5)。M0 で確かめた値にする
-  "client_registration": ["preregistered", "dcr"],                        // M0 の結果で決める
+  "allowed_origins": [],                                                  // 空から始める。実測した Origin(U-M4)だけを足す
+  "allowed_redirect_uris": [],                                            // 空から始める。有効にする提供元の確認済みの値(§11.3)を足す
+  "client_registration": ["preregistered"],                               // 初期候補は preregistered と dcr。CIMD は保留(U-M7)
   "workspaces": {
     "video-x": {"description": "動画Xの素材", "target_worker": "win-worker", "workdir": "C:\\work\\video-x",
                 "agents": ["codex", "claude"], "default_agent": "codex", "max_permission": "read_only"}
@@ -527,7 +535,7 @@ Codex に実装させ、各段階を Claude がレビューする。どの段階
 | M6 | CLI・運用・文書 | `ajq mcp serve`、`ajq mcp client new/list/revoke`、`ajq mcp publish`(§4.6。R12)、systemd の例(R13 の隔離。R18 の決定により、DW 上の専用 UID のシステムサービス。ユニットは専用ユーザーで動かし、ajq server・ワーカー・承認の処理の権限を渡さない)、operations.md・api.md・muse-integration.md(代理承認のルール)・setup の質問票と手順書・open-questions | 文書と実装の食い違いが無いこと(レビューで確認)。setup・operations・design.md(「会話層を後から足すとき」の API の範囲)との照合。接続コードと client_secret の作成が Reed の手順として書かれていること |
 | M7 | 実機確認(Reed 同席) | tailnet 内で §8 の手順。公開の入口とコネクタの登録は、その後 Reed と行う | 提案 → 承認 → 公開した写しの照会が一巡。段階 0 で承認用トークンの承認が 403 になること。**分離の確認**: 承認用の SSH 鍵で `ajq job submit`、`cat ~/.config/ajq/muse.token`、シェルの起動がすべて拒否される。Muse 側の承認の処理の実行環境に `muse` の鍵とトークンのパス・共有ファイル・SSH agent のソケットが無いことを Reed が確かめる。模擬の外部指示が通常の Muse の登録経路に届かない。**公開プロセスの隔離の確認**(§8.1。R18 の専用 UID のシステムサービスで): ゲートウェイのサービス権限から、ダミーの承認ファイル・サーバーの DB・設定・SSH 鍵・サービス制御のソケットへのアクセスが拒否される。段階 1 の境界は隔離した試験環境で確かめ、段階 0 への戻しも確かめる |
 
-M0 は実装より先に行う(M5 の登録方式とコールバック URL が M0 の結果に依存する)。M1・M2 は実装済み。M1c は R11・R14・R15(2026-12-25 採用)に沿って入れ、M1b はその後。M3 → M4 → M5 は順番に。
+M0 は 2026-12-24 に調査が完了した(結果は §11.3。実測・契約の確認・接続の許可は含まない)。M5 の登録方式とコールバック URL は M0 の結果に依存する。M1・M2 は実装済み。M1c は R11・R14・R15(2026-12-25 採用)に沿って入れ、M1b はその後。M3 → M4 → M5 は順番に。
 公開(Funnel)は §5.5(M1c)・§8.1 の隔離・M7 の確認がそろってから。段階 1 への移行は §6.4 の条件がそろってから。
 
 ## 10. Reed の判断が要る事項
@@ -579,11 +587,16 @@ R11〜R17 の採用(2026-12-25)により、次の古い決定は右の列のと�
 
 R1・R4・R7・R8・R10 は食い違わない(R4 の通知の中身は R17 で確認した)。
 
-### 10.3 採用後に新たに要る判断(R18 は 2026-12-25 に採用)
+### 10.3 採用後に新たに要る判断(R18 は 2026-12-25 に採用。R19〜R21 は未決)
+
+R19〜R21 は M0 の調査(2026-12-24)で新たに出た。**決定欄は未決で、Reed の判断まで進めない**(提案は参考で、採用されたものではない)。
 
 | # | 事項 | 提案 | 関係する決定 | 決定 |
 | --- | --- | --- | --- | --- |
 | R18 | R13 の隔離を、具体的にどの形で行うか(§8.1)。R13 は「専用 UID(システムユーザー + systemd のシステムサービス)、または別ホスト・VM」までしか決めていない | 提案は付けない(DW に専用のシステムユーザーを作るか、別ホスト・VM にするかは、Reed の環境と運用の手間で決まるため)。選ぶまで M6 の systemd の例と M7 の隔離の確認は具体化できず、公開もしない | R13、R9 | 採用(2026-12-25、Reed。DW 上の専用 UID で、systemd のシステムサービスとして動かす。別ホスト・VM は取らない。普段使いのユーザーのユーザーサービスでは公開しない)。専用ユーザーの作成と systemd 設定は後工程で行う(M6 の例・M7 の確認はこれを前提にする) |
+| R19 | どの提供元・契約で、どの順に接続を有効にするか(U-M5・U-M6)。Claude.ai は Free(カスタム 1 件)から Enterprise まで、ChatGPT の Web のフル MCP は Business・Enterprise・Edu で明記され、個人プランでの書き込みは公式資料に記載なし。Reed の契約での可否は未判定 | 提案は付けない(契約と運用の手間で決まる)。決まるまで両方とも無効(許可リストは空のまま) | R9、R1 | **未決** |
+| R20 | 公式 Go SDK(候補 v1.9.1)のライセンスが移行中(Apache-2.0 と、再許諾未同意の MIT 部分の混在。文書は CC-BY-4.0)であることの許容(U-M2)。R8 の「問題なければ足す」の「問題」の範囲 | 許容して M4 の ADR に条件を書く。許容しないなら標準ライブラリで書く | R8 | **未決** |
+| R21 | MCP の版を 2025-11-25 に限定した(M0 の判断)ことの追認と、現行の 2026-07-28 へ移す時期・条件(U-M1) | 追認する。移行は、提供元の対応が公式資料で確認でき、2026-07-28 の初期化と認可を設計に反映してから、別の判断として行う | R1(対象版) | **未決** |
 
 ## 11. 出典と未確認事項
 
@@ -595,7 +608,9 @@ R1・R4・R7・R8・R10 は食い違わない(R4 の通知の中身は R17 で�
 - MCP 仕様 2025-11-25 Authorization: <https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization>
   (RFC 9728 の Protected Resource Metadata が MUST、401 で `WWW-Authenticate` の `resource_metadata`、RFC 8414、PKCE S256、RFC 8707 の `resource`、自分宛てのトークンだけ受け付ける、token passthrough の禁止、事前登録 → Client ID Metadata Documents → DCR の優先順、403 `insufficient_scope`)
 
-### 11.2 未確認(M0 で確かめる)
+### 11.2 未確認(M0 の前の状態。経緯として残す)
+
+**この表は M0 の前の仮定で、M0 の調査(2026-12-24)の結果は §11.3 に置き換わった。「現在の仮定」は現行の根拠にしない。**
 
 2026-12-24 の設計作業(初回と修正の2回)では、この実行環境で Web の取得・Web 検索・GitHub の読み取り(`gh api`、GitHub コネクタ)がすべて許可されず、上の2ページ以外は読めなかった。
 手元(Go のモジュールキャッシュなど)にも写しは無かった。下の表の「現在の仮定」は記憶か推測で、公式資料による確認ではない。
@@ -612,7 +627,7 @@ R1・R4・R7・R8・R10 は食い違わない(R4 の通知の中身は R17 で�
 | 接続元 IP | 未確認 | 未確認 | IP では絞らない(OAuth と接続コードで守る) |
 | 公式 Go SDK | 版・ライセンス・Streamable HTTP サーバー・ステートレスモード・認可の補助、すべて未確認 | — | M4 で採否を決める |
 
-§5.2 で引いた RFC 9700(OAuth 2.0 Security Best Current Practice)§4.14 <https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14> は、2026-12-24 の継続レビューの引用で、この文書の更新作業では取得して確かめていない。M5 の前に確かめる。
+§5.2 で引いた RFC 9700(OAuth 2.0 Security Best Current Practice)§4.14 <https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14> は M0 で確認した(§11.3 の補足)。
 
 M0 で読む公式資料(候補):
 
@@ -620,3 +635,21 @@ M0 で読む公式資料(候補):
 - ChatGPT: <https://developers.openai.com/apps-sdk/build/auth>、<https://developers.openai.com/apps-sdk/deploy/connect-chatgpt>、<https://platform.openai.com/docs/guides/developer-mode>、<https://platform.openai.com/docs/mcp>
 - Go SDK: <https://github.com/modelcontextprotocol/go-sdk>
 - MCP 仕様の版の一覧: <https://modelcontextprotocol.io/specification>
+
+### 11.3 M0 調査の結果(2026-12-24 確認)
+
+**全出典の確認日は 2026-12-24(UTC)。** 対象版は、同日閲覧した Claude.ai Web のカスタムコネクタと ChatGPT Web のカスタム MCP(開発者モード/Apps SDK、現行資料では Plugins)。両 Web 製品のビルド番号は公式資料に記載なし。API 経由の直接接続と CLI は対象外。「公式資料に記載なし」は、参照した公開資料の範囲を示す。
+M0 の read_only ジョブ(ajq ジョブ 01a2a8b0 の `final/report.md`)の回答による。契約の照合・管理画面の確認・実通信の測定は行っていない。
+
+**接続の許可は保留のまま。** 許可リストは空から始め、確認できていない組み合わせは無効とする。「公式資料に記載なし」の項目は対応可能とみなさない。
+
+| 項目 | 確認結果 | 設計での扱い |
+| --- | --- | --- |
+| U-M1 版 | 確認済み。[MCP Versioning](https://modelcontextprotocol.io/docs/2026-07-28/learn/versioning) の現行版は 2026-07-28(リクエスト単位の版、事前の版確認は任意)。両社が提示する版の固定一覧は公式資料に記載なし | 採用版・交渉可能な版とも **2025-11-25 のみ**(§3.2)。移行は R21 |
+| U-M2 Go SDK | 確認済み(候補 v1.9.1、[リリース](https://github.com/modelcontextprotocol/go-sdk/releases/tag/v1.9.1))。対応版・ライセンス・Streamable HTTP・認可補助は §3.3 | 採否は M4 の ADR。ライセンスは R20 |
+| U-M3 transport | Claude: [Directory Policy §F](https://support.claude.com/en/articles/13145358-anthropic-software-directory-policy) は Streamable HTTP を推奨し SSE も当面許容。私設接続での選択順・フォールバックは公式資料に記載なし。§11.2 の候補に挙げた旧記事 11503834 は 404。ChatGPT: [開発者モード](https://platform.openai.com/docs/guides/developer-mode) に streaming HTTP と SSE の両方を明記 | Streamable HTTP のみ有効。提供元別に実測(後工程)。掲載ポリシーだけで私設接続の成功は保証できない |
+| U-M4 Origin・接続元 | 両社とも Origin の送信有無・値は公式資料に記載なし。接続元 IP は公開(Claude: [Outbound IP addresses](https://platform.claude.com/docs/en/api/ip-addresses)、顧客間で共有。ChatGPT: [IP egress ranges](https://developers.openai.com/api/docs/guides/ip-addresses) の ChatGPT integrations、変更あり) | `allowed_origins` は空から。未知の Origin は 403、欠落時も OAuth 必須([Transports 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports))。IP で利用者を認証しない |
+| U-M5 Claude.ai | 確認済み([設定](https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp)、[権限管理](https://support.claude.com/en/articles/11176164-use-connectors-to-extend-claude-s-capabilities))。認証は OAuth・API キー・なしを選択可(キーは Bearer、接頭辞なしの Authorization、承認されたカスタムヘッダー)。OAuth は CIMD・DCR・事前登録(client ID と secret を手入力)。redirect URI は `https://claude.ai/api/mcp/auth_callback`(他方式で別 URI が要るとの記述は公式資料に記載なし)。書き込みは分類・操作ごとに毎回確認/常時許可/ブロック(組織の制限が優先)。全書き込みで必ず出る確認文言の保証は公式資料に記載なし。Free(カスタム 1 件)、Pro、Max、Ultra、Team(Owner/Primary Owner が追加)、Enterprise(カスタムロール可)。Web で書き込みだけに要る追加契約・ベータ条件は公式資料に記載なし | ajq は OAuth のみ使う。固定ヘッダーは使わない(§5.2)。callback は有効化時に `allowed_redirect_uris` へ。契約の可否は R19 |
+| U-M6 ChatGPT | 確認済み([開発者モード](https://platform.openai.com/docs/guides/developer-mode)、[OAuth と redirect URL](https://developers.openai.com/plugins/build/auth)、[契約と管理権限](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt))。OAuth 2.1(認可コード、PKCE S256)・認証なし・混在。独自 API キーの提示は非対応、任意の固定ヘッダーは公式資料に記載なし。事前登録・CIMD・DCR に対応。redirect: RFC 9207 の条件(AS が `authorization_response_iss_parameter_supported` を true とし、issuer と保護リソースの `authorization_servers` を一致させ、成功・エラーの全認可応答で同一の `iss` を返す)を満たせば `https://chatgpt.com/connector_platform_oauth_redirect`、満たさない新規接続は `https://chatgpt.com/connector/oauth/{callback_id}`(実値は公式資料に記載なし。管理画面の URI を完全一致で登録、ワイルドカード不可)。書き込みは既定で入力を確認して承認/拒否(`readOnlyHint` の省略は書き込み扱い)。Web のフル MCP は Business・Enterprise・Edu で明記。個人プランの書き込みと追加のベータ条件は公式資料に記載なし | `ajq_create_job` は承認待ちを作るので読み取り専用にしない。画面上の確認は ajq の実行承認を兼ねない。固定 URL を使うには §5.2 の AS が上記 RFC 9207 の条件を満たす必要がある(M5 で扱う)。契約の可否は R19 |
+| U-M7 CIMD | 両社対応を確認済み。Claude は設定画面で選択可。ChatGPT は `client_id_metadata_document_supported` が true のとき CIMD を優先(両方式の提供時は DCR も選べる)。トークン交換は none または private_key_jwt。client_id は(U-M6 の issuer 条件を満たす場合)`https://chatgpt.com/oauth/client.json`、それ以外は `https://chatgpt.com/oauth/{callback_id}/client.json`(メタデータの URL)。[MCP Authorization 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) は HTTPS の文書取得、client_id の一致、redirect URI の照合、SSRF 対策を要求 | **安全な取得方式の検証まで実装・広告を保留**(§5.2) |
+| 補足 RFC 9700 | [§4.14.2(2025-01)](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2) 確認済み | §5.2 の認可の結び付けに反映 |
