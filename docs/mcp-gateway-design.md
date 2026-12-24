@@ -2,7 +2,7 @@
 
 - 状態: **設計案**(2026-12-24 起票。§10 の判断事項 R1〜R10 は 2026-12-24 に Reed が提案どおり採用)。サーバーの承認機能(M1)は実装済み。ゲートウェイは未実装。
 - 関係: [ADR-0011](adr/0011-mcp-gateway-separate-process.md)(形態)、[ADR-0012](adr/0012-delegated-approval.md)(Muse による代理承認。現行運用ルールの変更)
-- 公開(Tailscale Funnel / Cloudflare Tunnel)は後工程。この文書は接続点だけを決める。
+- 公開の入口は **Tailscale Funnel を予定**(R9、2026-12-24 Reed 決定)。Funnel の設定・デプロイは後工程で Reed と行う。この文書は接続点だけを決める。
 
 ## 1. 目的と範囲
 
@@ -19,7 +19,7 @@ ajq にジョブを**提案**し、結果を読めるようにする。
 [ChatGPT / Claude.ai のコネクタ]           (インターネット)
         │ HTTPS  Streamable HTTP + OAuth 2.1 アクセストークン
         ▼
-[公開の入口: Funnel / Cloudflare Tunnel]   ← 後工程。/mcp, /oauth/*, /.well-known/* だけを転送
+[公開の入口: Tailscale Funnel(予定、設定は後工程)]   ← /mcp, /oauth/*, /.well-known/* だけを転送
         │ http://127.0.0.1:8091
         ▼
 [ajq mcp(別プロセス、同じバイナリ)]       ← MCP の口、OAuth の認可サーバー、方針の強制、レート制限
@@ -377,10 +377,10 @@ Muse が通知に入れる(すべて `GET /jobs/{id}` と `GET /events` から�
 
 - 常駐: DW(ajq server と同じ Ubuntu)で systemd ユーザーサービス `ajq-mcp.service`(`ajq mcp serve --config ~/.config/ajq/mcp.json --db ~/.local/share/ajq/mcp.db`)。例を `deploy/systemd/` に置く。サーバーと同じく普段使いのユーザーで動かす。
 - 待ち受け: `127.0.0.1:8091`(既定)。tailnet にも出さない。上流は ajq server の待ち受けアドレス(`ajq_url`)。
-- **公開の接続点(後工程。今回は設定しない)**:
+- **公開の接続点(Tailscale Funnel 予定。設定は後工程で Reed と行う。今回は設定しない)**:
   - 公開する URL は `public_url` の1つだけ。OAuth の `issuer` と MCP の `resource` はここから作るので、公開の入口を決めたら `public_url` を合わせる。
   - 転送するパス: `/mcp`、`/oauth/`、`/.well-known/oauth-protected-resource`、`/.well-known/oauth-authorization-server`。それ以外は転送しない(ゲートウェイも 404 を返す)。
-  - Funnel でも Cloudflare Tunnel でも、`127.0.0.1:8091` に HTTP で転送する形にする。TLS は入口が終端する。
+  - 入口は Tailscale Funnel(予定)。`127.0.0.1:8091` に HTTP で転送する形にする。TLS は入口(Funnel)が終端する。入口を変えるなら、この形は同じまま保つ。
   - 入口が付ける `X-Forwarded-For` を、レート制限の IP として信じるかは設定(`trust_forwarded_for`)で入口に合わせる。
 - ローカル(tailnet 内)での検証:
   1. 単体・結合テスト: 偽の ajq server(`httptest`)と SDK のクライアント(または生の JSON-RPC)で、ツール・方針・エラー・OAuth を確かめる。実在の CLI やネットワークには依存させない(AGENTS.md)。
@@ -421,7 +421,7 @@ M0 は実装より先に行う(M5 の登録方式とコールバック URL が M
 | R6 | 上流トークンの「自分のジョブだけ読む」をサーバーでも強制するか | 初期はゲートウェイだけで絞る。参加者が増えたらサーバーに読み取り範囲を足す | 採用(2026-12-24、Reed) |
 | R7 | 作業場所の初期リストと、各参加者に許す作業場所 | 1か所から始める | 採用(2026-12-24、Reed) |
 | R8 | 公式 Go SDK を依存に足すか | M4 の最初に確認し、問題なければ足す(ADR を書く) | 採用(2026-12-24、Reed) |
-| R9 | 公開の入口(Funnel か Cloudflare Tunnel か)とドメイン | 後工程で決める。`public_url` だけ合わせればよい | 採用(2026-12-24、Reed) |
+| R9 | 公開の入口(Funnel か Cloudflare Tunnel か)とドメイン | 後工程で決める。`public_url` だけ合わせればよい | 採用(2026-12-24、Reed)。公開の入口は Tailscale Funnel 予定(設定は後工程で Reed と実施) |
 | R10 | 承認待ちを放置したときの扱い(期限で自動取り消しするか) | 初期は無し。`max_pending` で溜まりすぎを防ぐ | 採用(2026-12-24、Reed) |
 
 ## 11. 出典と未確認事項
