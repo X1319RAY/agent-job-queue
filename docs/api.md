@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | `jobs:read` | `GET /sessions` と詳細・履歴、`GET /jobs`、`GET /jobs/{id}`、`GET /jobs/{id}/events`、`GET /events`、`GET /agents`、`GET /models`、`GET /workers`、`GET /tokens`、`GET /whoami` | 人間、Muse |
 | `jobs:create` | セッションの変更、`POST /jobs`(`queued`。`require_approval` で承認待ちにもできる) | 人間、自分の AI(Muse など) |
-| `jobs:propose` | セッションの変更、`POST /jobs`(常に `awaiting_approval`) | 承認を挟みたい依頼主 |
+| `jobs:propose` | `POST /jobs`(常に `awaiting_approval`)。セッションの変更はできない | 承認を挟みたい依頼主 |
 | `jobs:approve` | `POST /jobs/{id}/approve` | 人間、上限付きの代理承認者 |
 | `jobs:cancel` | `POST /jobs/{id}/cancel` | 人間 |
 | `models:write` | `PUT /models` | 対応表を管理する人間 |
@@ -293,7 +293,7 @@ Claude の modelUsage が複数で主モデルを特定できない場合も指�
 
 引き継ぎジョブの冪等キーが競合すると、レーンは blocked になり、理由に handoff_conflict を記録する。閉鎖済みレーンや旧世代の ID を明示した resume はレーン外で実行する。
 
-閲覧は jobs:read、変更は jobs:create または jobs:propose。閲覧権限がない場合のレーン変更応答は id と state のみ。切り替えと解除の理由および実行者はイベントに残る。
+閲覧は jobs:read、変更(POST /sessions、PUT、rotate、unblock、close)は jobs:create が必要で、jobs:propose だけでは 403。既存レーンの変更は、レーンの作成者(created_by)か、持ち主(tokens:write、または上限なしの jobs:approve)に限る。それ以外は 403。adopt_session_id で取り込めるのは、そのセッションを最後に使ったジョブの登録者と同じ主体のセッションだけ(持ち主は除く)。他人のセッションは、存在しないセッションと同じ 400 になる。閲覧権限がない場合のレーン変更応答は id と state のみ。切り替えと解除の理由および実行者はイベントに残る。
 claim で `"features":["session_lanes"]` を送るワーカーだけにレーンのジョブを渡す。complete / fail の result に session_signal と usage を指定できる。履歴が見つからない再開失敗は session_not_found。各項目の形式は[設計書 §4](session-management-design.md)を参照。
 
 ## 外部 MCP の入口

@@ -17,7 +17,7 @@ ajq にジョブを**提案**し、結果を読めるようにする。
 - やること: ジョブの登録(常に承認待ち)、自分が登録したジョブの照会と一覧、使える作業場所の一覧。
 - やらないこと: 承認・取り消し・トークン発行・モデル表の変更・セッション(レーン)の操作。MCP からは**どの経路でも**できない。
   これはゲートウェイのツールが無いことだけでなく、**上流トークンでも ajq server が拒否する**ことで保証する(§5.5)。
-  通常の `jobs:propose` はセッションを操作できる。上流には必ず `profile: "mcp"` を指定し、M1c 完了までゲートウェイは動かさない。
+  通常の `jobs:propose` も、今はセッションを変更できない(`jobs:create` が必要)。上流には引き続き必ず `profile: "mcp"` を指定する。
 - 将来: Agent Talkroom の共通ログ(`room_read_unread`、`room_post`)を同じゲートウェイに載せる(§4.5)。
 
 ## 2. 全体構成
@@ -43,8 +43,8 @@ ajq にジョブを**提案**し、結果を読めるようにする。
 - **ajq server は公開しない。** 公開するのは `ajq mcp` の口だけ。ajq server のパス(`/jobs/{id}/approve`、`/ui/` など)は公開の入口に載らない。
 - **承認の強制はサーバーが行う。** ゲートウェイの上流トークンは `jobs:propose` だけを持つので、ゲートウェイに不具合があっても
   新規の通常ジョブは必ず `awaiting_approval` になる(`internal/api/api.go` の `requireApproval := req.RequireApproval || !p.Has(auth.ScopeCreate)`)。
-  ただしこれだけでは足りない。`jobs:propose` はセッション API にも通り、引き継ぎの切り替えでは system 名義の read_only / resume ジョブが承認なしで `queued` になる
-  (`internal/api/sessions.go`、`internal/store/rotation.go`)。上流トークンに許す操作をサーバーで列挙して閉じる(§5.5)。
+  以前は `jobs:propose` がセッション API にも通り、引き継ぎの切り替えで system 名義の read_only / resume ジョブが承認なしで `queued` になった。
+  今はセッションの変更に `jobs:create` とレーンの所有者確認が必要(`internal/api/sessions.go`)。加えて、上流トークンに許す操作をサーバーで列挙して閉じる(§5.5)。
 - **公開するプロセスは、承認の資格情報・サーバーの DB・設定から隔離する。** 同じ OS ユーザーの 0600 ファイルは同じユーザーのプロセスから読めるので、
   ファイルの権限や別トークンだけでは隔離にならない(§8.1)。
 - **トークンを素通しさせない。** MCP クライアントの OAuth トークンと ajq のトークンは別物。ゲートウェイはクライアントのトークンを上流へ送らない(MCP 仕様の token passthrough 禁止)。

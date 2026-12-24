@@ -191,7 +191,7 @@ ajq worker ── 今までどおり new / resume を実行。結果に「切り
   - レーンが `closed` なら 409(`lane_closed`)。`blocked` / `rotating` なら受け付けて `queued` にする(実行は待つ)。
   - `charter` は無視する(変えるのは `PUT /sessions/{id}`)。
 - 応答の Job に `lane_id` が入る。冪等キーは登録者ごとに照合し、入力の異なる再送は 409 にする。
-- 必要なスコープは今と同じ(`jobs:create` / `jobs:propose`)。レーンの自動作成にも追加のスコープは要らない。
+- 必要なスコープは今と同じ(`jobs:create` / `jobs:propose`)。レーンの自動作成にも追加のスコープは要らない(`jobs:propose` のジョブは承認待ちのまま)。ただし `/sessions` での変更は `jobs:create` と所有者確認が要る(§4.3)。
 
 ### 4.2 Job の表現に足す項目
 
@@ -205,11 +205,11 @@ ajq worker ── 今までどおり new / resume を実行。結果に「切り
 | `GET /sessions?project=&state=` | `jobs:read` | レーンの一覧。各レーンに現在の世代の要約(世代番号、状態、IDの有無、`job_count`、`last_used_at`、`degraded`)、待ちと実行中のジョブ数、ワーカーのオンライン状態を付ける |
 | `GET /sessions/{lane_id}` | `jobs:read` | レーン、全世代(新しい順。引き継ぎ書を含む)、保留中の切り替え要求 |
 | `GET /sessions/{lane_id}/events` | `jobs:read` | `session_events` |
-| `POST /sessions` | `jobs:create` または `jobs:propose` | レーンを明示的に作る。`{project, agent, role, target_worker, workdir, charter, policy, adopt_session_id}`。同じキーがあり内容が同じなら 200 で既存を返し、違えば 409(`lane_conflict`)。`adopt_session_id`(任意)は既存の CLI セッションを第 1 世代として取り込む(§10) |
-| `PUT /sessions/{lane_id}` | `jobs:create` または `jobs:propose` | `charter` と `policy` だけを変える(`target_worker` / `workdir` は変えられない。変えたいときは切り替えで行う) |
-| `POST /sessions/{lane_id}/rotate` | `jobs:create` または `jobs:propose` | 手動の切り替え。空白以外の説明(detail)が必須。`{"reason": "manual", "detail": "...", "handoff": "agent" \| "digest", "target_worker": 任意, "workdir": 任意}`。`target_worker` / `workdir` を変えると、新世代から実行先が変わる(旧マシンが壊れたときの移設) |
-| `POST /sessions/{lane_id}/unblock` | `jobs:create` または `jobs:propose` | `blocked` を解く。`{"action": "retry" \| "rotate", "detail": "..."}`。`retry` は同じ世代でもう一度試す、`rotate` は切り替える(`handoff` は必ず `digest` になる) |
-| `POST /sessions/{lane_id}/close` | `jobs:create` または `jobs:propose` | レーンを閉じる。待ちのジョブがあれば 409(先に取り消す)。閉じたレーンの名前は再利用できない |
+| `POST /sessions` | `jobs:create`(既存レーンは作成者か持ち主だけ) | レーンを明示的に作る。`{project, agent, role, target_worker, workdir, charter, policy, adopt_session_id}`。同じキーがあり内容が同じなら 200 で既存を返し、違えば 409(`lane_conflict`)。`adopt_session_id`(任意)は既存の CLI セッションを第 1 世代として取り込む(§10) |
+| `PUT /sessions/{lane_id}` | `jobs:create`(既存レーンは作成者か持ち主だけ) | `charter` と `policy` だけを変える(`target_worker` / `workdir` は変えられない。変えたいときは切り替えで行う) |
+| `POST /sessions/{lane_id}/rotate` | `jobs:create`(既存レーンは作成者か持ち主だけ) | 手動の切り替え。空白以外の説明(detail)が必須。`{"reason": "manual", "detail": "...", "handoff": "agent" \| "digest", "target_worker": 任意, "workdir": 任意}`。`target_worker` / `workdir` を変えると、新世代から実行先が変わる(旧マシンが壊れたときの移設) |
+| `POST /sessions/{lane_id}/unblock` | `jobs:create`(既存レーンは作成者か持ち主だけ) | `blocked` を解く。`{"action": "retry" \| "rotate", "detail": "..."}`。`retry` は同じ世代でもう一度試す、`rotate` は切り替える(`handoff` は必ず `digest` になる) |
+| `POST /sessions/{lane_id}/close` | `jobs:create`(既存レーンは作成者か持ち主だけ) | レーンを閉じる。待ちのジョブがあれば 409(先に取り消す)。閉じたレーンの名前は再利用できない |
 
 セッションの変更はジョブ登録権限で行う。手動切り替えと解除は理由を必須とし、認証された実行者とともに session_events に残す。
 読み取り権限がない場合、変更の応答は id と state のみ。従来のジョブ承認条件は変えない。

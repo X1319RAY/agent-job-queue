@@ -17,8 +17,22 @@ var (
 	ErrLaneConflict = errors.New("lane conflict")
 	ErrLaneMismatch = errors.New("lane mismatch")
 	ErrLaneClosed   = errors.New("lane closed")
-	laneName        = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	// ErrUnknownSession is also returned for sessions owned by someone else,
+	// so adopt_session_id does not reveal which sessions exist.
+	ErrUnknownSession = validationErr("unknown or mismatched session")
+	laneName          = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 )
+
+// SessionCreator returns created_by of the latest attempted job that used
+// the CLI session, the same job adopt_session_id copies its target from.
+func (s *Store) SessionCreator(ctx context.Context, session string) (string, error) {
+	var by string
+	err := s.db.QueryRowContext(ctx, "SELECT created_by FROM jobs WHERE agent_session_id=? AND attempt>0 ORDER BY updated_at DESC,id DESC LIMIT 1", session).Scan(&by)
+	if err == sql.ErrNoRows {
+		return "", ErrNotFound
+	}
+	return by, err
+}
 
 type SessionSpec struct {
 	Project string `json:"project"`
@@ -228,7 +242,7 @@ func (s *Store) ensureLane(ctx context.Context, tx *sql.Tx, n NewLane, actor str
 			return l, false, err
 		}
 		if err != nil || n.Agent != "" && n.Agent != a || n.Worker != "" && n.Worker != w || n.Workdir != "" && !sameDir(n.Workdir, d) {
-			return l, false, validationErr("unknown or mismatched session")
+			return l, false, ErrUnknownSession
 		}
 		n.Agent, n.Worker, n.Workdir = a, w, d
 	}

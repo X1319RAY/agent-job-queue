@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"github.com/X1319RAY/agent-job-queue/internal/auth"
 	"github.com/X1319RAY/agent-job-queue/internal/store"
 	"net/http"
@@ -12,8 +13,17 @@ func (s *server) sessionRoutes(m *http.ServeMux) {
 		m.HandleFunc(path, s.authed(s.readSessions, auth.ScopeRead))
 	}
 	for _, path := range []string{"POST /sessions", "PUT /sessions/{id}", "POST /sessions/{id}/rotate", "POST /sessions/{id}/unblock", "POST /sessions/{id}/close"} {
-		m.HandleFunc(path, s.authed(s.writeSession, auth.ScopeCreate, auth.ScopePropose))
+		// Lane writes can queue system handoff jobs without approval, so
+		// propose-only principals must not reach them.
+		m.HandleFunc(path, s.authed(s.writeSession, auth.ScopeCreate))
 	}
+}
+
+// laneAdmin reports whether p may manage lanes it did not create: the
+// owner (tokens:write) or an unlimited approver, who can already approve
+// any job.
+func laneAdmin(p auth.Principal) bool {
+	return p.Has(auth.ScopeTokensWrite) || p.Has(auth.ScopeApprove) && p.ApproveLimits == nil
 }
 func (s *server) readSessions(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
 	id := r.PathValue("id")
@@ -57,6 +67,15 @@ func (s *server) writeSession(w http.ResponseWriter, r *http.Request, p auth.Pri
 		if !decode(w, r, &n) {
 			return
 		}
+		if n.Adopt != "" && !laneAdmin(p) {
+			if owner, e := s.st.SessionCreator(r.Context(), n.Adopt); e != nil || owner != p.Name {
+				if e == nil || errors.Is(e, store.ErrNotFound) {
+					e = store.ErrUnknownSession
+				}
+				s.storeErr(w, e)
+				return
+			}
+		}
 		l, created, e := s.st.CreateLane(r.Context(), n, p.Name)
 		if e != nil {
 			s.storeErr(w, e)
@@ -72,6 +91,16 @@ func (s *server) writeSession(w http.ResponseWriter, r *http.Request, p auth.Pri
 	op := "update"
 	if r.Method == "POST" {
 		op = path.Base(r.Pattern)
+	}
+	cur, e := s.st.Lane(r.Context(), id)
+	if e != nil {
+		s.storeErr(w, e)
+		return
+	}
+	// created_by never changes, so checking outside the update is safe.
+	if cur.Creator != p.Name && !laneAdmin(p) {
+		writeErr(w, http.StatusForbidden, "forbidden", "only the lane creator or owner can change this lane")
+		return
 	}
 	var in store.LaneChange
 	if (op != "close" || r.ContentLength != 0) && !decode(w, r, &in) {

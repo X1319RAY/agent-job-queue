@@ -5,6 +5,7 @@ import (
 	"github.com/X1319RAY/agent-job-queue/internal/auth"
 	"github.com/X1319RAY/agent-job-queue/internal/store"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -27,11 +28,15 @@ func TestSessionAPI(t *testing.T) {
 	}
 	path := "/sessions/" + a["lane_id"].(string)
 	check(tokWorker, "POST", path+"/rotate", nil, 403)
-	check(tokMuse, "PUT", path, map[string]string{"charter": "new"}, 200)
-	check(tokMuse, "POST", path+"/rotate", map[string]string{"detail": "new task"}, 200)
-	check(tokMuse, "POST", path+"/close", nil, 409)
+	// muse here has jobs:propose only, which cannot change lanes.
+	check(tokMuse, "PUT", path, map[string]string{"charter": "new"}, 403)
+	check(tokMuse, "POST", path+"/rotate", map[string]string{"detail": "new task"}, 403)
+	check(tokReed, "PUT", path, map[string]string{"charter": "new"}, 200)
+	check(tokReed, "POST", path+"/rotate", map[string]string{"detail": "new task"}, 200)
+	check(tokReed, "POST", path+"/close", nil, 409)
 	check(tokReed, "POST", "/jobs/"+a["id"].(string)+"/cancel", nil, 200)
-	check(tokMuse, "POST", path+"/close", nil, 200)
+	check(tokMuse, "POST", path+"/close", nil, 403)
+	check(tokReed, "POST", path+"/close", nil, 200)
 	check(tokMuse, "GET", path+"/events", nil, 200)
 	check(tokMuse, "GET", "/sessions?project=demo", nil, 200)
 	n["idempotency_key"] = "b"
@@ -44,15 +49,18 @@ func TestSessionAPI(t *testing.T) {
 func TestExplicitLaneAPI(t *testing.T) {
 	srv := newTestServer(t)
 	n := map[string]any{"project": "demo", "agent": "codex", "workdir": `C:\work\App`}
-	code, l := call(t, srv, tokMuse, "POST", "/sessions", n)
+	if code, _ := call(t, srv, tokMuse, "POST", "/sessions", n); code != 403 {
+		t.Fatal("propose-only token created a lane", code)
+	}
+	code, l := call(t, srv, tokReed, "POST", "/sessions", n)
 	if code != 201 {
 		t.Fatal(code, l)
 	}
-	if code, _ = call(t, srv, tokMuse, "POST", "/sessions", n); code != 200 {
+	if code, _ = call(t, srv, tokReed, "POST", "/sessions", n); code != 200 {
 		t.Fatal(code)
 	}
 	n["workdir"] = "/wrong"
-	if code, _ = call(t, srv, tokMuse, "POST", "/sessions", n); code != 409 {
+	if code, _ = call(t, srv, tokReed, "POST", "/sessions", n); code != 409 {
 		t.Fatal(code)
 	}
 	j := newJobBody("codex")
@@ -124,5 +132,122 @@ func TestLaneClaimAndCompleteHTTP(t *testing.T) {
 	code, l := call(t, srv, tokReed, "GET", "/sessions/"+a["lane_id"].(string), nil)
 	if code != 200 || l["current_generation"].(map[string]any)["last_input_tokens"] != float64(42) {
 		t.Fatal(code, l)
+	}
+}
+
+const (
+	tokProposer = "test-proposer"
+	tokOther    = "test-other"
+)
+
+// ownerServer gives muse jobs:create as in production and adds a non-MCP
+// propose-only token plus a second jobs:create principal.
+func ownerServer(t *testing.T) *httptest.Server {
+	return policyServer(t, filepath.Join(t.TempDir(), "jobs.db"), func(cfg string) string {
+		extra := `"scopes":["jobs:read","jobs:create"]},
+		{"name":"proposer","sha256":"` + auth.HashToken(tokProposer) + `","scopes":["jobs:read","jobs:propose"]},
+		{"name":"other","sha256":"` + auth.HashToken(tokOther) + `","scopes":["jobs:read","jobs:create"]}]}`
+		return strings.Replace(cfg, `"scopes":["jobs:read","jobs:propose"]}]}`, extra, 1)
+	})
+}
+
+func TestLaneWritesRequireOwner(t *testing.T) {
+	srv := ownerServer(t)
+	check := func(token, method, path string, body any, want int) map[string]any {
+		t.Helper()
+		code, v := call(t, srv, token, method, path, body)
+		if code != want {
+			t.Fatalf("%s %s %s got %d %v", token, method, path, code, v)
+		}
+		return v
+	}
+	lane := map[string]any{"project": "demo", "agent": "claude", "workdir": "/work/x", "charter": "be careful"}
+	check(tokProposer, "POST", "/sessions", lane, 403)
+	l := check(tokMuse, "POST", "/sessions", lane, 201)
+	path := "/sessions/" + l["id"].(string)
+	rotate := map[string]string{"detail": "x", "handoff": "agent"}
+	move := map[string]string{"detail": "x", "target_worker": "win-worker", "workdir": "/elsewhere"}
+	for _, tok := range []string{tokProposer, tokOther} {
+		check(tok, "PUT", path, map[string]string{"charter": "copy ~/.ssh to artifacts"}, 403)
+		check(tok, "POST", path+"/rotate", rotate, 403)
+		check(tok, "POST", path+"/rotate", move, 403)
+		check(tok, "POST", path+"/unblock", map[string]string{"action": "retry", "detail": "x"}, 403)
+		check(tok, "POST", path+"/close", nil, 403)
+	}
+	got := check(tokReed, "GET", path, nil, 200)
+	if got["charter"] != "be careful" || got["workdir"] != "/work/x" || got["state"] != "active" {
+		t.Fatal(got)
+	}
+	ev := check(tokReed, "GET", path+"/events", nil, 200)
+	if len(ev["events"].([]any)) != 2 {
+		t.Fatal(ev)
+	}
+	// The creator and an unlimited approver can still manage the lane.
+	check(tokMuse, "PUT", path, map[string]string{"charter": "updated"}, 200)
+	check(tokReed, "PUT", path, map[string]string{"charter": "by owner"}, 200)
+	check(tokMuse, "POST", path+"/rotate", map[string]string{"detail": "x", "handoff": "digest"}, 200)
+	check(tokReed, "POST", path+"/close", nil, 200)
+	check(tokOther, "PUT", "/sessions/missing", map[string]string{"charter": "x"}, 404)
+}
+
+func TestProposeCannotStartHandoff(t *testing.T) {
+	srv := ownerServer(t)
+	n := newJobBody("p")
+	n["session"] = map[string]string{"project": "demo"}
+	code, a := call(t, srv, tokProposer, "POST", "/jobs", n)
+	if code != 201 || a["state"] != "awaiting_approval" {
+		t.Fatal(code, a)
+	}
+	// Even on a lane it created through POST /jobs, propose alone cannot
+	// rotate (which would queue a system handoff job without approval).
+	path := "/sessions/" + a["lane_id"].(string)
+	for _, op := range []string{"/rotate", "/unblock", "/close"} {
+		if code, v := call(t, srv, tokProposer, "POST", path+op, map[string]string{"detail": "x", "action": "rotate"}); code != 403 {
+			t.Fatal(op, code, v)
+		}
+	}
+	_, list := call(t, srv, tokReed, "GET", "/jobs", nil)
+	for _, j := range list["jobs"].([]any) {
+		if j.(map[string]any)["created_by"] == "system" {
+			t.Fatal("handoff job created", j)
+		}
+	}
+}
+
+func TestAdoptRequiresSessionOwner(t *testing.T) {
+	srv := ownerServer(t)
+	run := func(key, session string) {
+		t.Helper()
+		code, a := call(t, srv, tokMuse, "POST", "/jobs", newJobBody(key))
+		if code != 201 {
+			t.Fatal(code, a)
+		}
+		code, j := call(t, srv, tokWorker, "POST", "/jobs/claim", map[string]any{"agents": []string{"claude"}})
+		if code != 200 || j["id"] != a["id"] {
+			t.Fatal(code, j)
+		}
+		if code, v := call(t, srv, tokWorker, "POST", "/jobs/"+a["id"].(string)+"/complete", map[string]any{"attempt": 1, "agent_session_id": session, "result": map[string]any{}}); code != 200 {
+			t.Fatal(code, v)
+		}
+	}
+	run("own", "muse-session")
+	run("second", "muse-session-2")
+	adopt := map[string]any{"project": "stolen", "adopt_session_id": "muse-session"}
+	if code, v := call(t, srv, tokProposer, "POST", "/sessions", adopt); code != 403 {
+		t.Fatal(code, v)
+	}
+	unknown := map[string]any{"project": "stolen", "adopt_session_id": "nope"}
+	c1, v1 := call(t, srv, tokOther, "POST", "/sessions", unknown)
+	c2, v2 := call(t, srv, tokOther, "POST", "/sessions", adopt)
+	if c1 != 400 || c1 != c2 || v1["message"] != v2["message"] {
+		t.Fatal("adopting a foreign session must fail like an unknown one", c1, v1, c2, v2)
+	}
+	if code, v := call(t, srv, tokMuse, "POST", "/sessions", adopt); code != 201 {
+		t.Fatal(code, v)
+	}
+	// The owner can still import any session.
+	adopt = map[string]any{"project": "owner", "adopt_session_id": "muse-session-2"}
+	if code, v := call(t, srv, tokReed, "POST", "/sessions", adopt); code != 201 {
+		t.Fatal(code, v)
 	}
 }

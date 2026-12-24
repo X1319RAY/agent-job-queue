@@ -333,9 +333,11 @@ test("lane selection pins the destination and uses job submission scopes", () =>
   assert.equal(form.workdir.value, "/a");
   assert.equal(form.target_worker.disabled, true);
   assert.equal(form.project.value, "p");
-  for (const [scope, allowed] of [["jobs:read",false],["jobs:propose",true],["jobs:create",true]]) {
-    vm.runInContext('view.me={scopes:["'+scope+'"]}',c);
-    assert.equal(c.laneActions({state:"active"}).length > 0, allowed);
+  for (const [scopes, creator, allowed] of [
+    [["jobs:read"],"me",false], [["jobs:propose"],"me",false], [["jobs:create"],"me",true],
+    [["jobs:create"],"other",false], [["jobs:create","tokens:write"],"other",true]]) {
+    vm.runInContext('view.me={name:"me",scopes:'+JSON.stringify(scopes)+'}',c);
+    assert.equal(c.laneActions({state:"active",created_by:creator}).length > 0, allowed);
   }
 });
 

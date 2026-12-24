@@ -1138,7 +1138,7 @@ function drawDetail(id, j, ev) {
       t("lane.tab") + " · " + j.lane_id + (j.generation ? " #" + j.generation : "")));
     if (j.session_preamble) parts.push(laneDisclosure("lane.pre", j.session_preamble));
     if (j.result_json?.session_signal) parts.push(laneDisclosure("lane.signal", pretty(j.result_json.session_signal)));
-  } else if (j.agent_session_id && TERMINAL.has(j.state) && canSubmit()) {
+  } else if (j.agent_session_id && TERMINAL.has(j.state) && canManage(j.created_by)) {
     actions.append(el("button", {class:"btn text", onclick: () => adoptSession(j)}, t("lane.adopt")));
   }
   if (actions.childElementCount) parts.push(actions);
@@ -1517,8 +1517,14 @@ function showLanes(on, id = "") {
 function laneDisclosure(key, text) {
   return el("details", {"data-key":key}, el("summary", {}, t(key)), el("pre", {}, text));
 }
+// Lane changes need jobs:create and the lane's creator or the owner (see
+// laneAdmin in sessions.go). Approvers holding jobs:create are unlimited,
+// because limited approvers cannot also submit.
+function canManage(creator) {
+  return can("jobs:create") && (creator === view.me.name || can("tokens:write") || can("jobs:approve"));
+}
 function laneActions(l) {
-  if (!canSubmit() || l.state === "closed") return [];
+  if (!canManage(l.created_by) || l.state === "closed") return [];
   const actions = ["edit"];
   if (l.state === "active" && !l.rotation_request) actions.push("rotate");
   if (l.state === "blocked") actions.push("retry", "replace");
