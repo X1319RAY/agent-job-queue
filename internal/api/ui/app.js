@@ -7,12 +7,13 @@ const TOKEN_KEY = "ajq.token";
 const $ = (id) => document.getElementById(id);
 const PAGE_SIZE = 10;
 const MAX_LIST_LIMIT = 1000;
-const view = { pages: 1, state: "", root: "", search: "", selected: "", timer: null, busy: false, me: null,
+const view = { expanded: new Set(), pages: 1, state: "", root: "", search: "", selected: "", timer: null, busy: false, me: null,
   lanes: [], laneTab: false, laneID: "", jobs: [], byId: new Map(), agents: [], workers: [], tokens: [], worker: "*", pending: 0 };
 const TERMINAL = new Set(["succeeded", "dead", "cancelled"]);
 const KNOWN_AGENTS = ["claude", "codex"];
 const STATE = {
   awaiting_approval: { label: "state.awaiting_approval", icon: "!" },
+  retrying: { label: "state.retrying", icon: "↻" },
   queued: { label: "state.queued", icon: "…" },
   running: { label: "state.running", icon: "▶" },
   succeeded: { label: "state.succeeded", icon: "✓" },
@@ -467,13 +468,13 @@ function envTag(j) {
 // A colour set in the tokens file ("colors", sent by /whoami) wins. Then the
 // built-in agents and ajq itself; any other name gets one from the palette by
 // a hash, so it keeps the same colour on every screen.
-const KNOWN_COLORS = { system: "#6b6b75", claude: "#d4702a", codex: "#178a73" };
+const KNOWN_COLORS = { system: "var(--ajq-system)", claude: "var(--ajq-claude)", codex: "var(--ajq-codex)" };
 
 function setColor(name) {
   const c = view.me && view.me.colors;
   return c && Object.hasOwn(c, name) ? c[name] : "";
 }
-const PALETTE = ["#c2417a", "#5b6ee1", "#2f8f9e", "#9a7b16", "#7a52c7", "#3d8b3d", "#c4542d", "#4f6b8a"];
+const PALETTE = Array.from({ length: 8 }, (_, i) => `var(--ajq-name-${i + 1})`);
 
 function colorFor(name) {
   if (setColor(name)) return setColor(name);
@@ -493,7 +494,7 @@ function initials(name, isAgent) {
 // Machines (workers) get their own palette and shape, a pill with the short
 // name, so "MV" and "DW" never look like a person or an agent. The colour
 // comes from the token name, so it stays the same however many are added.
-const MACHINE_PALETTE = ["#0f766e", "#7c5a12", "#a21caf", "#4338ca", "#be123c", "#15803d", "#c2410c", "#0369a1"];
+const MACHINE_PALETTE = Array.from({ length: 8 }, (_, i) => `var(--ajq-machine-${i + 1})`);
 
 function machineColor(name) {
   if (setColor(name)) return setColor(name);
@@ -525,6 +526,10 @@ function flow(j, big) {
     el("span", { class: "who" }, mini(who, false), who === "system" ? t("flow.auto") : who),
     el("span", { class: "arrow", "aria-label": t("flow.from") }, "→"),
     el("span", { class: "env" + (w ? "" : " unset") }, mini(j.agent, true), agentName(j.agent), machine(w)));
+}
+
+function displayState(j) {
+  return j.state === "queued" && j.attempt > 1 ? "retrying" : j.state;
 }
 
 function statePill(state) {
@@ -783,8 +788,23 @@ function ordered(jobs) {
   const out = [];
   for (const j of jobs) {
     if (j.root_id && shown.has(j.root_id)) continue;
-    out.push([j, false]);
-    for (const c of (children.get(j.id) || []).reverse()) out.push([c, true]);
+    const group = (children.get(j.id) || []).reverse();
+    const reviews = group.filter(c => c.kind === "review");
+    const open = group.length > 0 && view.expanded.has(j.id);
+    out.push([j, { open, reviews: reviews.length, total: group.length }]);
+    if (!open) continue;
+    // List responses omit verdicts. A fix confirms a change request in that round.
+    const fixes = new Set(group.filter(c => c.kind === "fix").map(c => c.review_round));
+    for (const c of group) {
+      let verdict = "";
+      if (c.kind === "review" && c.review_round) {
+        if (fixes.has(c.review_round)) verdict = "changes_requested";
+        else if (c === reviews.at(-1) && !view.state && !view.search.trim() && view.worker === "*") {
+          verdict = j.review_status;
+        }
+      }
+      out.push([c, { child: true, last: c === group.at(-1), verdict }]);
+    }
   }
   return out;
 }
@@ -805,11 +825,27 @@ function errorTag(j) {
     j.error_class || t("detail.error"));
 }
 
-function jobRow(j, child) {
+function reviewToggle(id, group) {
+  const { open, reviews, total } = group;
+  const button = el("button", { type: "button", class: "review-toggle", "aria-expanded": String(open),
+    onclick: (e) => {
+      e.stopPropagation();
+      if (open) view.expanded.delete(id);
+      else view.expanded.add(id);
+      renderJobs();
+      const row = Array.from($("jobs").children).find(li => li.dataset.id === id);
+      row?.querySelector(".review-toggle")?.focus({ preventScroll: true });
+    } }, open ? "▾ " : "▸ ", reviews ? t("job.reviews", { count: reviews }) : t("job.children", { count: total }));
+  return button;
+}
+
+function jobRow(j, group = {}) {
+  const branch = group.child ? (group.last ? " child last" : " child") : group.open ? " parent" : "";
   const kind = kindLabel(j);
   const meta = el("div", { class: "meta" },
-    statePill(j.state),
-    reviewPill(j.kind === "produce" ? j.review_status : ""),
+    statePill(displayState(j)),
+    group.total ? reviewToggle(j.id, group) : "",
+    reviewPill(j.kind === "produce" ? j.review_status : group.verdict),
     el("div", { class: "flow-row" }, flow(j)),
     j.tier && j.tier !== "standard" ? el("span", { class: "tag" }, j.tier) : "",
     permTag(j.permission),
@@ -824,22 +860,22 @@ function jobRow(j, child) {
     side.append(el("button", { type: "button", class: "btn approve small",
       onclick: (e) => { e.stopPropagation(); act(j, "approve"); } }, t("action.approve")));
   }
-  const li = el("li", { class: "job" + (child ? " child" : "") + (j.id === view.selected ? " selected" : ""),
+  const li = el("li", { class: "job" + branch + (j.id === view.selected ? " selected" : ""),
     tabindex: "0", "data-id": j.id, title: (j.prompt || "").slice(0, 400) },
-    avatar(j.state),
+    avatar(displayState(j)),
     el("div", { class: "job-main" },
       el("div", { class: "title" }, kind ? el("span", { class: "kind" }, kind + " ·") : "", jobTitle(j)),
       meta),
     side);
   li.addEventListener("click", () => select(j.id));
-  li.addEventListener("keydown", (e) => { if (e.key === "Enter") select(j.id); });
+  li.addEventListener("keydown", (e) => { if (e.target === li && e.key === "Enter") select(j.id); });
   return li;
 }
 
 function renderJobs() {
   const list = $("jobs");
   const rows = visibleJobs();
-  list.replaceChildren(...rows.map(([j, child]) => jobRow(j, child)));
+  list.replaceChildren(...rows.map(([j, group]) => jobRow(j, group)));
   $("empty").hidden = rows.length > 0;
   $("empty").textContent = view.jobs.length ? t("jobs.no_match") : t("jobs.empty");
   const limit = listLimit();
@@ -885,6 +921,7 @@ function step(delta) {
 function setRoot(root) {
   if (view.root !== root) view.pages = 1;
   view.root = root;
+  if (root) view.expanded.add(root);
   if (isFiltered()) $("more").hidden = true;
   $("root-filter").hidden = !root;
   $("root-id").textContent = root ? shortID(root) : "";
@@ -1083,12 +1120,12 @@ function drawDetail(id, j, ev) {
 
   const parts = [
     el("div", { class: "detail-head" },
-      avatar(j.state),
+      avatar(displayState(j)),
       // Clamped to two lines by CSS; the full text is in the tooltip and the prompt below.
       el("h2", { title: (kind ? kind + " · " : "") + jobTitle(j) }, kind ? kind + " · " : "", jobTitle(j)),
       el("button", { type: "button", class: "icon-btn", title: t("action.close_key"), "aria-label": t("action.close"), onclick: closeDetail }, "✕")),
     el("div", { class: "detail-sub" },
-      statePill(j.state), reviewPill(j.review_status),
+      statePill(displayState(j)), reviewPill(j.review_status),
       el("div", { class: "flow-row" }, flow(j, true)), permTag(j.permission),
       el("span", { class: "tag mono", title: t("detail.workdir_prefix") + j.workdir }, project(j.workdir)),
       el("span", { class: "muted small" }, ago(j.created_at, t("detail.created_prefix"), t("detail.registered")))),
@@ -1567,7 +1604,7 @@ async function renderLanes() {
       el("button",{class:"btn outlined",onclick:()=>changeLane(l,a)},t(`lane.${a}`)))));
     const addJobs = gen => {
       for (const j of list.jobs.filter(j => j.generation_id === gen))
-        nodes.push(el("div",{},laneJobLink(j.id,jobTitle(j)),statePill(j.state)));
+        nodes.push(el("div",{},laneJobLink(j.id,jobTitle(j)),statePill(displayState(j))));
     };
     if (list.jobs.some(j => !j.generation_id)) { nodes.push(el("h3",{},t("lane.unbound"))); addJobs(undefined); }
     for (const g of l.generations) {

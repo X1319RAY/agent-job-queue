@@ -25,7 +25,7 @@ const fixture = String.raw`document.addEventListener("DOMContentLoaded", async (
       const style = getComputedStyle(button);
       const theme = getComputedStyle(document.documentElement);
       const sample = document.createElement("span");
-      sample.style.backgroundColor = theme.getPropertyValue("--action-bg").trim();
+      sample.style.backgroundColor = theme.getPropertyValue("--ajq-action-bg").trim();
       document.body.append(sample);
       const expected = getComputedStyle(sample).backgroundColor;
       sample.remove();

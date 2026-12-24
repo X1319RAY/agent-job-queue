@@ -444,3 +444,24 @@ test("older jobs button counts non-reviews, resets on filters and caps at 1000",
   assert.equal(nodes.more.hidden, true);
   assert.equal(new URLSearchParams(context.jobListQuery()).get("limit"), "1000");
 });
+
+test("only queued attempts after the first display as retrying", () => {
+  const c = vm.createContext({ document: { addEventListener() {} } });
+  vm.runInContext(read("app.js").toString(), c);
+  for (const [state, attempt, expected] of [["queued", 1, "queued"], ["queued", 2, "retrying"], ["running", 2, "running"]]) {
+    assert.equal(c.displayState({ state, attempt }), expected);
+  }
+});
+
+test("review tree folds by root and keeps orphan rows visible", () => {
+  const c = vm.createContext({ document: { addEventListener() {} } });
+  vm.runInContext(read("app.js").toString(), c);
+  const jobs = [{id:"b", kind:"review"}, {id:"f", kind:"fix"}, {id:"a", kind:"review"}]
+    .map(j => ({...j, root_id:"p"}));
+  jobs.push({id:"p", kind:"produce", review_status:"approved"});
+  const ids = rows => Array.from(rows, ([j]) => j.id);
+  assert.deepEqual(ids(c.ordered(jobs)), ["p"]);
+  assert.deepEqual(ids(c.ordered(jobs.slice(0, 1))), ["b"]);
+  vm.runInContext('view.expanded.add("p")', c);
+  assert.deepEqual(ids(c.ordered(jobs)), ["p", "a", "f", "b"]);
+});

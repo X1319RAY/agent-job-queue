@@ -39,7 +39,7 @@ const fixture = String.raw`document.addEventListener("DOMContentLoaded", () => {
             created_by:"AI", target_worker:"pc", permission, review_status, mode:"execute", workdir:"/tmp/project"};
           const frame = document.createElement("div");
           frame.style.width = mobile ? "260px" : "900px";
-          frame.append(jobRow(job, false));
+          frame.append(jobRow(job));
           document.body.append(frame);
           verifyLayout(frame.querySelector(".meta"));
           view.selected = job.id;
@@ -49,6 +49,25 @@ const fixture = String.raw`document.addEventListener("DOMContentLoaded", () => {
         }
       }
     }
+    const root = { id: "p", title: "Workflow", kind: "produce", state: "succeeded", review_status: "approved",
+      agent: "codex", permission: "read_only", workdir: "/tmp/project" };
+    view.jobs = [
+      { ...root, review_status: "", id: "r2", root_id: "p", kind: "review", review_round: 2 },
+      { ...root, review_status: "", id: "f", root_id: "p", kind: "fix", review_round: 1 },
+      { ...root, review_status: "", id: "r1", root_id: "p", kind: "review", review_round: 1 },
+      root,
+    ];
+    renderJobs();
+    const list = $("jobs");
+    const toggle = () => list.querySelector(".review-toggle");
+    verify(list.children.length === 1 && toggle().textContent.includes("Reviews 2"), "folded summary");
+    toggle().click();
+    renderJobs();
+    verify(list.querySelector(".parent") && list.querySelectorAll(".child").length === 3, "expanded tree");
+    verify(list.querySelector(".child .rv-changes_requested") && list.querySelector(".last .rv-approved"), "review outcomes");
+    for (const row of list.children) verify(row.scrollWidth <= row.clientWidth, "tree fits");
+    toggle().click();
+    verify(list.children.length === 1 && toggle().getAttribute("aria-expanded") === "false", "fold again");
     result.textContent = "PASS";
   } catch (err) { result.textContent = "FAIL " + err.message; }
 });`;
