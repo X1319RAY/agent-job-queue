@@ -1,6 +1,6 @@
 # ADR-0011: MCP ゲートウェイを別プロセス(`ajq mcp`)にする
 
-- 状態: 提案(2026-12-24。Reed の判断待ち)
+- 状態: 採用(2026-12-24、Reed)
 - 関係: [mcp-gateway-design.md](../mcp-gateway-design.md)、[ADR-0001](0001-go-single-binary.md)、[ADR-0005](0005-worker-runs-as-everyday-user.md)、[ADR-0012](0012-delegated-approval.md)
 
 ## 背景

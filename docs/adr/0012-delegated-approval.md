@@ -1,6 +1,6 @@
 # ADR-0012: 上限付きで Muse に承認を任せる(代理承認)
 
-- 状態: 提案(2026-12-24。Reed の判断待ち)
+- 状態: 採用(2026-12-24、Reed。ただし段階 1 への移行は M7 の分離の確認が通ってから)
 - 関係: [mcp-gateway-design.md](../mcp-gateway-design.md) §6、[ADR-0011](0011-mcp-gateway-separate-process.md)、[muse-integration.md](../muse-integration.md)
 
 ## 背景
