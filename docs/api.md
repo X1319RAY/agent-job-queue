@@ -26,7 +26,7 @@
 
 参加者ごとに別の名前を使い、トークンの設定に `"profile":"mcp"` と正の整数の `max_pending` (例 5) を指定する。スコープは `jobs:read` と `jobs:propose` の2つだけ。`system` と `muse` は上流名に使えない。ファイル内の重複キーや sha256 の重複も起動時に拒否する。
 
-- 認証付き API は `GET /whoami`、`POST /jobs`、`GET /jobs`、`GET /jobs/{id}` のみ許可し、イベント・セッションなどは 403。`whoami` は名前とスコープに加え `"restriction":{"profile":"mcp","version":1}` を返す。
+- 認証付き API は `GET /whoami`、`POST /jobs`、`GET /jobs`、`GET /jobs/{id}` のみ許可し、イベント・セッションなどは 403。`whoami` は名前とスコープに加え、設定した上限 `max_pending` と `"restriction":{"profile":"mcp","version":1}` を返す。
 - 登録には `kind=produce` と `mode=new` が必須。`session`、`agent_session_id`、`model`、`review_agent`、`output_schema` は指定不可。常に承認待ち、`auto_review=false`。登録者の承認待ちが上限に達すると新規登録は 429。
 - 自分が登録したルートとその子のみを一覧の件数制限前に選ぶ。範囲外の詳細は 404。通常の `muse` からは MCP として登録したルートと子をジョブとイベントの両方で除外する。
 - 登録・再送・一覧・詳細では `id, title, state, review_status, kind, agent, permission, tier, root_id, parent_id, created_at, started_at, finished_at` と、該当時の `approved_at`、`approval_basis` (manual / auto)、`error_class` (固定コード) だけを返す。

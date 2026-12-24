@@ -170,7 +170,7 @@ func decodeStrict(b []byte, dst any) error {
 }
 
 func parse(b []byte) ([]entry, map[string]string, error) {
-	if err := checkKeys(json.NewDecoder(bytes.NewReader(b))); err != nil {
+	if err := CheckJSONKeys(b); err != nil {
 		return nil, nil, fmt.Errorf("tokens file: %w", err)
 	}
 	var f fileFormat
@@ -396,6 +396,11 @@ func (ts *TokenStore) Colors() map[string]string {
 		out[k] = v
 	}
 	return out
+}
+
+// CheckJSONKeys rejects null and duplicate keys in configuration and tool inputs.
+func CheckJSONKeys(b []byte) error {
+	return checkKeys(json.NewDecoder(bytes.NewReader(b)))
 }
 
 // encoding/json otherwise merges repeated objects, including case variants.

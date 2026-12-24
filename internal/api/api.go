@@ -396,7 +396,7 @@ func (s *server) whoami(w http.ResponseWriter, _ *http.Request, p auth.Principal
 	}
 	sort.Strings(scopes)
 	if p.MCP {
-		writeJSON(w, 200, map[string]any{"name": p.Name, "scopes": scopes, "restriction": map[string]any{"profile": "mcp", "version": 1}})
+		writeJSON(w, 200, map[string]any{"name": p.Name, "scopes": scopes, "max_pending": p.MaxPending, "restriction": map[string]any{"profile": "mcp", "version": 1}})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"name": p.Name, "scopes": scopes, "colors": s.tokens.Colors()})
