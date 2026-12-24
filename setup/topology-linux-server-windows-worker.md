@@ -184,3 +184,7 @@ ajq job get <id>
 確認: codex の review ジョブができて `succeeded` になり、ルートの `review_status` が `approved` か `escalated` になる。
 
 セッションを使う場合はサーバーを先に更新し、続いてワーカーを更新します。専用スコープは不要です。履歴消失の判定設定は[運用手順](../docs/operations.md)を参照してください。
+
+## 任意の MCP 連携
+
+質問票の mcp_gateway が requested=true の場合も、通常のセットアップでは希望と接続先だけを記録します。DW 上の専用 UID とシステムサービスが必要です。Windows ワーカーや普段のユーザーサービスには追加しません。[運用手順](../docs/operations.md#mcp-ゲートウェイの運用)に沿って Reed が上流資格情報を用意し、M7 の隔離と承認境界を確認します。許可リストは空から開始します。接続コードと client_secret の作成・入力、確認済みの写しの公開は Reed が行います。秘密値を質問票や会話に記録しません。

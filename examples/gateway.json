@@ -1,0 +1,23 @@
+{
+  "public_url": "https://gateway.example.invalid",
+  "listen": "127.0.0.1:8091",
+  "ajq_url": "http://127.0.0.1:8090",
+  "allowed_origins": [],
+  "allowed_redirect_uris": [],
+  "client_registration": ["preregistered"],
+  "trust_forwarded_for": false,
+  "workspaces": {
+    "demo": {
+      "description": "Example", "target_worker": "worker-example",
+      "workdir": "/srv/demo", "agents": ["codex"], "default_agent": "codex",
+      "max_permission": "read_only", "max_attempts": 2
+    }
+  },
+  "clients": [{
+    "name": "dots", "display_name": "Dots",
+    "upstream_token_file": "/etc/ajq-mcp/dots.token",
+    "scopes": ["ajq.jobs.read", "ajq.jobs.propose"],
+    "workspaces": ["demo"], "max_permission": "read_only",
+    "limits": {"calls_per_minute": 30, "creates_per_hour": 3, "creates_per_day": 10, "max_pending": 2}
+  }]
+}

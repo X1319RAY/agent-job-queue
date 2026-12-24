@@ -293,3 +293,10 @@ Claude の modelUsage が複数で主モデルを特定できない場合も指�
 
 閲覧は jobs:read、変更は jobs:create または jobs:propose。閲覧権限がない場合のレーン変更応答は id と state のみ。切り替えと解除の理由および実行者はイベントに残る。
 claim で `"features":["session_lanes"]` を送るワーカーだけにレーンのジョブを渡す。complete / fail の result に session_signal と usage を指定できる。履歴が見つからない再開失敗は session_not_found。各項目の形式は[設計書 §4](session-management-design.md)を参照。
+
+## 外部 MCP の入口
+
+別プロセスの `POST /mcp` は MCP 2025-11-25 の JSON-RPC を OAuth Bearer で受け付けます。認可コードと PKCE S256 を使用し、resource は public_url の /mcp です。発見用の GET は /.well-known/oauth-protected-resource (末尾 /mcp も可) と /.well-known/oauth-authorization-server です。認可は GET/POST /oauth/authorize、交換・更新は POST /oauth/token、DCR 有効時の登録は POST /oauth/register です。
+
+- `ajq.jobs.read` で ajq_list_workspaces、ajq_list_jobs、ajq_get_job を使えます。参加者の範囲外の詳細は not_found です。生の結果やイベントは返しません。published=true のときだけ Reed が公開した写しを result.text と result.truncated で返します(上限8,000文字)。
+- `ajq.jobs.propose` の ajq_create_job は承認待ちを作ります。承認、公開、接続コード発行、失効は MCP ツールに含みません。[管理手順](operations.md#mcp-ゲートウェイの運用)を参照してください。

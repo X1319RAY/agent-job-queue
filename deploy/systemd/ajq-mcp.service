@@ -1,0 +1,29 @@
+[Unit]
+Description=AJQ OAuth MCP gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ajq-mcp
+Group=ajq-mcp
+ExecStart=/usr/local/libexec/ajq-mcp/ajq mcp serve --config /etc/ajq-mcp/mcp.json --db /var/lib/ajq-mcp/mcp.db
+StateDirectory=ajq-mcp
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+InaccessiblePaths=-/etc/ajq -/var/lib/ajq -/run -/usr/local/bin/ajq
+
+[Install]
+WantedBy=multi-user.target

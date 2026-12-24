@@ -34,6 +34,7 @@ const docsURL = "https://github.com/X1319RAY/agent-job-queue/blob/main/"
 const usage = `ajq - a reliable job queue for CLI AI agents
 
 Usage:
+  ajq mcp serve|client|publish --help
   ajq server  [--db PATH] [--listen ADDR] [--tokens FILE] [--lease DURATION]
   ajq reap    [--db PATH]
   ajq worker  --config FILE
@@ -81,6 +82,8 @@ func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	var err error
 	switch os.Args[1] {
+	case "mcp":
+		err = gatewayCommand(os.Args[2:], os.Stdout)
 	case "server":
 		err = cmdServer(os.Args[2:], logger)
 	case "reap":

@@ -67,6 +67,15 @@ func token(path string) (string, error) {
 
 // Open verifies every participant before accepting calls. Close stops periodic checks.
 func Open(ctx context.Context, path, dbPath string) (*Gateway, error) {
+	return openGateway(ctx, path, dbPath, false)
+}
+
+// OpenLocal skips network checks and token access for offline administration.
+func OpenLocal(ctx context.Context, path, dbPath string) (*Gateway, error) {
+	return openGateway(ctx, path, dbPath, true)
+}
+
+func openGateway(ctx context.Context, path, dbPath string, local bool) (*Gateway, error) {
 	cfg, e := Load(path)
 	if e != nil {
 		return nil, e
@@ -74,6 +83,10 @@ func Open(ctx context.Context, path, dbPath string) (*Gateway, error) {
 	g := &Gateway{configPath: path, cfg: cfg, clients: map[string]*participant{}, done: make(chan struct{})}
 	for _, a := range cfg.Clients {
 		if a.Disabled {
+			continue
+		}
+		if local {
+			g.clients[a.Name] = &participant{Client: a}
 			continue
 		}
 		v, e := token(a.TokenFile)
@@ -84,7 +97,10 @@ func Open(ctx context.Context, path, dbPath string) (*Gateway, error) {
 		up.HTTP.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		g.clients[a.Name] = &participant{Client: a, upstream: up}
 	}
-	if e = g.Check(ctx); e != nil {
+	if !local {
+		e = g.Check(ctx)
+	}
+	if e != nil {
 		return nil, e
 	}
 	g.db, e = sql.Open("sqlite", dbPath)
@@ -95,6 +111,9 @@ func Open(ctx context.Context, path, dbPath string) (*Gateway, error) {
 	if _, e = g.db.ExecContext(ctx, schema+oauthSchema); e != nil {
 		g.db.Close()
 		return nil, e
+	}
+	if local {
+		return g, nil
 	}
 	ctx, g.cancel = context.WithCancel(ctx)
 	go func() {
@@ -117,8 +136,10 @@ func Open(ctx context.Context, path, dbPath string) (*Gateway, error) {
 }
 
 func (g *Gateway) Close() error {
-	g.cancel()
-	<-g.done
+	if g.cancel != nil {
+		g.cancel()
+		<-g.done
+	}
 	return g.db.Close()
 }
 
@@ -338,3 +359,5 @@ func (g *Gateway) view(ctx context.Context, a *participant, j job) (map[string]a
 	}
 	return v, g.publication(ctx, a.Name, j.ID, v)
 }
+
+func (g *Gateway) Address() string { return g.cfg.Listen }

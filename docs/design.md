@@ -143,6 +143,8 @@ review と fix のジョブは、ルートの `title`(一覧に出る1行の説�
 
 会話層(メッセージング OSS や Muse との連携)は、このキューの「依頼する側」として、`POST /jobs`(`jobs:create` ならすぐに実行、`jobs:propose` だけなら承認待ち)と `GET /jobs/{id}` だけを使えば足りる形にしてある。完了の判定はキュー側に残す。Muse での実際のつなぎ方は [muse-integration.md](muse-integration.md)。
 
+外部 MCP は別プロセスで、提案と詳細に加えて一覧 GET /jobs を使う。起動時と定期検査では GET /whoami の制限情報と GET /sessions、/events、/tokens の拒否を確認する。承認は独立した経路に限定し、結果は Reed が専用 DB に登録した写しだけを返す。[運用手順](operations.md#mcp-ゲートウェイの運用)を参照。
+
 ## モデルの選択
 
 対応表はサーバーの SQLite の `model_tiers` に置き、担当と tier を主キーにする。

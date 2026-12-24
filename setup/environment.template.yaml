@@ -120,6 +120,15 @@ ai_operator:
   may_run_sudo: false             # sudo、apt、サービスの登録などのシステム変更
   may_edit_firewall_or_acl: false # ファイアウォール、Tailscale ACL
   may_git_push: false
+# 任意の MCP 連携。Reed が後工程で設定する。秘密値は記入しない。
+mcp_gateway:
+  requested: false  # DW の専用 UID・システムサービスを用意するか
+  public_url: null  # HTTPS の発行元はどこか
+  ajq_url: null     # 内部の上流はどこか
+  participants: []  # 参加者名と許可する作業場所は何か
+  allowed_origins: []
+  allowed_redirect_uris: []  # 初期は空、確認後に Claude.ai のみ
+
 
 # ---------------------------------------------------------------------------
 # 7. 進み具合(AI と人が更新する)

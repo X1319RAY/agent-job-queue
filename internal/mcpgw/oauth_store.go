@@ -53,6 +53,9 @@ func (g *Gateway) cleanupOAuth(now time.Time) error {
 var errGrant = errors.New("invalid OAuth grant")
 
 func (g *Gateway) register(uri string, confidential bool) (string, string, error) {
+	return g.registerOwned(uri, confidential, "")
+}
+func (g *Gateway) registerOwned(uri string, confidential bool, owner string) (string, string, error) {
 	mode, secret, hash := "dcr", "", ""
 	if confidential {
 		mode = "preregistered"
@@ -63,8 +66,8 @@ func (g *Gateway) register(uri string, confidential bool) (string, string, error
 		return "", "", errGrant
 	}
 	id := opaque()
-	r, e := g.db.Exec(`INSERT INTO oauth_clients(id,uri,secret,pending_until)
- SELECT ?,?,?,? WHERE (SELECT count(*) FROM oauth_clients)<1024`, id, uri, hash, time.Now().Unix()+86400)
+	r, e := g.db.Exec(`INSERT INTO oauth_clients(id,uri,secret,pending_until,owner)
+ SELECT ?,?,?,?,? WHERE (SELECT count(*) FROM oauth_clients)<1024`, id, uri, hash, time.Now().Unix()+86400, owner)
 	if e != nil {
 		return "", "", e
 	}
@@ -157,4 +160,38 @@ func (g *Gateway) authenticate(ctx context.Context, bearer string) (string, stri
 		}
 	}
 	return "", "", nil
+}
+
+func (g *Gateway) ActiveParticipant(name string) bool { return g.enabled(name, "") }
+
+func (g *Gateway) Provision(name string) (string, string, error) {
+	if !g.ActiveParticipant(name) || len(g.cfg.Redirects) != 1 {
+		return "", "", errGrant
+	}
+	return g.registerOwned(g.cfg.Redirects[0], true, name)
+}
+
+type ClientInfo struct {
+	ClientID     string `json:"client_id"`
+	Participant  string `json:"participant"`
+	Redirect     string `json:"redirect_uri"`
+	Confidential bool   `json:"confidential"`
+}
+
+func (g *Gateway) ListClients() ([]ClientInfo, error) {
+	rows, err := g.db.Query(`SELECT id,owner,uri,secret != '' FROM oauth_clients
+ WHERE owner != '' OR pending_until > ? ORDER BY owner,id`, time.Now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []ClientInfo{}
+	for rows.Next() {
+		var c ClientInfo
+		if err := rows.Scan(&c.ClientID, &c.Participant, &c.Redirect, &c.Confidential); err != nil {
+			return nil, err
+		}
+		result = append(result, c)
+	}
+	return result, rows.Err()
 }

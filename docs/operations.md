@@ -85,8 +85,8 @@ ajq server --db /var/lib/ajq/ajq.db --tokens /etc/ajq/tokens.json --listen 100.x
 
 ### systemd
 
-普段使いのユーザーの、systemd ユーザーサービスとして動かします。sudo も専用ユーザーも要りません([ADR-0005](adr/0005-worker-runs-as-everyday-user.md))。
-ユニットの例は `deploy/systemd/` にあります(既定のパスは `~/.local/bin/ajq`、`~/.local/share/ajq/ajq.db`、`~/.config/ajq/tokens.json`)。
+サーバーとワーカーは普段使いのユーザーの systemd ユーザーサービスとして動かします。sudo も専用ユーザーも要りません([ADR-0005](adr/0005-worker-runs-as-everyday-user.md))。
+サーバーとワーカーのユニット例は `deploy/systemd/` にあります(既定のパスは `~/.local/bin/ajq`、`~/.local/share/ajq/ajq.db`、`~/.config/ajq/tokens.json`)。
 
 ```bash
 install -D -m 0755 ajq ~/.local/bin/ajq
@@ -426,3 +426,47 @@ ajq session unblock video-x/claude/editor --action retry --reason '履歴を復�
 ```
 
 各コマンドは状態に合わせて選ぶ。移設する場合は事前に待機中のジョブと新しい実行先の allowed_workdirs を確認する。既に登録したジョブの実行先は自動変更されない。移設後に不一致のジョブがあれば取り消し、理由付きで解除して再登録する。
+
+## MCP ゲートウェイの運用
+
+### DW の隔離と起動
+
+R18 の対象はゲートウェイだけです。Reed が DW にログイン不可の専用システムユーザーと同名グループ `ajq-mcp` を用意します。兼用・追加グループ・sudo 権限は禁止です。[システムユニット例](../deploy/systemd/ajq-mcp.service)を /etc/systemd/system に置き、管理者所有で書き換え不可の専用バイナリを ExecStart の場所に置きます。ユーザーサービスには登録しません。
+
+- [設定例](../examples/gateway.json)を /etc/ajq-mcp/mcp.json に置きます(root:ajq-mcp、0640)。listen は loopback IP とポートを明記し、ajq_url は内部サーバーの実アドレス、public_url は HTTPS の発行元に合わせます。作業場所はワーカー側の絶対パスです。DW にマウントしません。
+- Reed が参加者ごとに `ajq token new --out <新規ファイル>` で上流用を用意します。専用 UID 所有の通常ファイル 0600 で配置し、サーバー側にハッシュ、名前 mcp-dots、profile=mcp、jobs:propose と jobs:read のみ、例では max_pending=2 を設定します。起動時と10分ごとに whoami の応答(200)と sessions、events、tokens の GET がそれぞれ 403 になることを検査します。起動時の不一致は起動失敗、稼働中は上流操作を停止します。
+- 書き込み先は専用の /var/lib/ajq-mcp (0700)です。既存のサーバー DB、tokens.json、承認用ファイル、SSH 鍵、制御ソケットの実パスを確認し、例の InaccessiblePaths を補います。通信先もホスト側で上流に制限します。Reed がシステム側で daemon-reload 後に ajq-mcp.service を起動し、停止時は同サービスだけを止めます。設定変更後は再起動します。
+- M7 で Reed 同席のもと、サービス内からダミーの保護対象への読み書きと制御ソケットへの接続が拒否されること、tailnet 内での一巡と段階0の承認拒否を確認します。確認前は外部公開しません。入口は[設計 §8](mcp-gateway-design.md)の MCP・OAuth・メタデータ経路だけを転送し、ajq server と UI は非公開です。入口でもヘッダー・クエリ・本文を記録せず、転送元 IP の上書きが保証されるまで trust_forwarded_for は false とします。
+
+### Reed が行う登録と失効
+
+以下は Reed が専用 UID で実行する例です。AI や Muse には作成を依頼しません。設定例の許可リストは空です。契約・管理画面・通信条件を確認後、Claude.ai のみ `https://claude.ai/api/mcp/auth_callback` を allowed_redirect_uris に完全一致で設定します。allowed_origins には確認した HTTPS Origin だけを追加します。ChatGPT は無効のままです。
+
+事前登録なら Reed が次の手順で client_secret を作成し、非公開の JSON から client_id とともにコネクタの設定画面へ入力します。DCR なら client_registration に dcr を許可し、new --oauth-client の行を省いて登録後24時間以内に一覧を確認します。
+
+```sh
+cd /var/lib/ajq-mcp
+umask 077
+cfg=/etc/ajq-mcp/mcp.json
+ajq=/usr/local/libexec/ajq-mcp/ajq
+"$ajq" mcp client new dots --oauth-client --out oauth.json --config "$cfg" --db mcp.db
+"$ajq" mcp client list --config "$cfg" --db mcp.db
+```
+
+一覧は登録 ID、参加者、転送先、秘密の有無を返します。Reed が接続先の登録 ID と転送先を照合し、下の CLIENT_ID を置き換えて接続コードを作ります。認可画面で Reed が入力します。10分間有効で使い捨て、同じ ID で再発行すると旧コードは失効します。いずれの new も新規ファイル(0600)にだけ値を書き、標準出力は秘密値の SHA-256 のみです。使用後はファイルを安全に削除します。
+
+```sh
+"$ajq" mcp client new dots --client-id CLIENT_ID --out connect.json --config "$cfg" --db mcp.db
+```
+
+切断時は `"$ajq" mcp client revoke dots --config "$cfg" --db mcp.db` で参加者の接続コードと認可を失効させます。登録自体は残ります。継続停止には設定の当該参加者に disabled=true を指定します。管理コマンドは上流停止中にも使えます。DB の指定を誤ると別の DB が作られるため、サービスと同じパスを確認してください。
+
+### Reed が行う写しの公開
+
+実行承認と公開判断は別です。Reed が宛先、ジョブ ID、元の試行番号を照合し、外部に渡せる部分だけを UTF-8 の reviewed.txt に書きます。下の JOB_ID と試行番号を置き換えます。CLI は上流との照合を行いません。
+
+```sh
+"$ajq" mcp publish JOB_ID --client dots --attempt 1 --from-file reviewed.txt --config "$cfg" --db mcp.db
+```
+
+専用 DB に写し、SHA-256、登録時刻、元の試行を記録します。同じ参加者・ジョブへの再登録は上書きです。外部には先頭8,000文字まで返します。
