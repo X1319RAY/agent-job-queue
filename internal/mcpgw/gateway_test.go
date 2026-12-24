@@ -143,6 +143,15 @@ func TestReal(t *testing.T) {
 	s := httptest.NewServer(api.New(st, ts, nil))
 	defer s.Close()
 	p, d := fixture(t, s.URL)
+	t.Run("OAuth", func(t *testing.T) {
+		path, db := fixture(t, s.URL)
+		gateway, err := Open(t.Context(), path, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer gateway.Close()
+		exerciseOAuth(t, gateway, path)
+	})
 	open := func() *Gateway {
 		g, e := Open(ctx, p, d)
 		if e != nil {

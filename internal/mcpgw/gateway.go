@@ -22,13 +22,14 @@ import (
 )
 
 type Gateway struct {
-	cfg     Config
-	db      *sql.DB
-	clients map[string]*participant
-	healthy atomic.Bool
-	checkMu sync.Mutex
-	cancel  context.CancelFunc
-	done    chan struct{}
+	configPath string
+	cfg        Config
+	db         *sql.DB
+	clients    map[string]*participant
+	healthy    atomic.Bool
+	checkMu    sync.Mutex
+	cancel     context.CancelFunc
+	done       chan struct{}
 }
 
 type participant struct {
@@ -70,7 +71,7 @@ func Open(ctx context.Context, path, dbPath string) (*Gateway, error) {
 	if e != nil {
 		return nil, e
 	}
-	g := &Gateway{cfg: cfg, clients: map[string]*participant{}, done: make(chan struct{})}
+	g := &Gateway{configPath: path, cfg: cfg, clients: map[string]*participant{}, done: make(chan struct{})}
 	for _, a := range cfg.Clients {
 		if a.Disabled {
 			continue
@@ -91,7 +92,7 @@ func Open(ctx context.Context, path, dbPath string) (*Gateway, error) {
 		return nil, e
 	}
 	g.db.SetMaxOpenConns(1)
-	if _, e = g.db.ExecContext(ctx, schema); e != nil {
+	if _, e = g.db.ExecContext(ctx, schema+oauthSchema); e != nil {
 		g.db.Close()
 		return nil, e
 	}
@@ -106,6 +107,7 @@ func Open(ctx context.Context, path, dbPath string) (*Gateway, error) {
 				g.healthy.Store(false)
 				return
 			case <-tick.C:
+				g.cleanupOAuth(time.Now())
 				g.db.ExecContext(ctx, "DELETE FROM proposals WHERE job_id IS NULL AND reserved<=?", time.Now().Add(-24*time.Hour).UnixNano())
 				g.Check(ctx)
 			}
