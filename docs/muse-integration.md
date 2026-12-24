@@ -22,7 +22,7 @@ API の詳細は [api.md](api.md)、状態の意味は [state-machine.md](state-
 
 - Muse は Tailscale のネットワーク(tailnet)に入り、**サーバーに SSH して `ajq job ...` を実行**します。
   API を直接呼ぶのではなく、サーバー上の `ajq` CLI を使います。API をインターネットに公開する必要はありません。
-- Muse は**ジョブを作って読むだけ**です。承認と取り消しは人間に残します(Muse が試すと 403)。
+- 通常の Muse は**ジョブを作って読むだけ**です。承認は Reed または分離した代理承認の処理が行い、取り消しは人間が行います。
 - 完了の判定はキューとワーカーが行います。Muse は結果を読んで、次の工程と報告を決めます。
 
 ## 1. トークンを用意する(人間)
@@ -171,7 +171,7 @@ Muse での実績では、次の分担がうまくいきました。
   1件ずつ調べさせるのではなく、まとめて集計するスクリプトを作らせて、それを実行させると回避できます。
 - **作業ディレクトリの登録漏れ**: `forbidden_workdir` は設定の問題なので、再試行しても直りません。
   `dead` になるまで待たずに、人間に `allowed_workdirs` への追加を頼んでください。
-- **承認と取り消しはできない**: Muse のトークンでは 403 になります。止めたいジョブは人間に取り消しを頼みます。
+- **通常の Muse のトークン**: 承認・取り消しは 403 になります。止めたいジョブは人間に取り消しを頼みます。
 - **完了の通知はフックだけ**: メールなどでの完了通知は、ajq には無い機能です。
 
 ## 投入時の tier
@@ -187,3 +187,84 @@ review は最低 standard、fix は元の tier に戻ります。Muse に表の�
 初回に workdir と実行先を指定する。次回から同じ agent と project、role で依頼すれば実行先と履歴を引き継ぐ。mode=resume と ID の手入力は不要。独立した依頼は従来どおり session を省いて new で送る。
 
 待ちが長ければ GET /sessions/{id} を確認する。blocked なら lane_id、blocked_reason、直近のジョブを Reed に伝え、再試行か切り替えの判断を頼む。別レーンに重複登録しない。劣化した引き継ぎでは成果物と未完了の作業を再確認する。
+
+## 代理承認の運用(R2・R17)
+
+初期の段階 0 では Reed が全件を承認し、承認用の `muse-approver` は `jobs:read` で通知だけを行います。
+段階 1 では Reed がこのトークンに `jobs:approve` と `approve_limits` を付け、承認の処理に
+上限内の `read_only` ジョブの自動承認を委ねます。`workspace_write` の承認と取り消しは引き続き人間が行います。
+M1c・設計書 §5.5、承認環境の分離と M7 の確認、専用ワーカー環境(R16)がそろってから Reed が切り替えます。
+専用ワーカーには公開してよい入力だけを置き、ホーム・他案件・認証情報のマウントと不要な外向き通信を遮断します。
+上限と段階の変更は Reed が管理し、承認の処理は変更できません。
+条件の詳細は [ゲートウェイ設計 §6.3〜6.5](mcp-gateway-design.md#64-導入段階) と [ADR-0012](adr/0012-delegated-approval.md) を参照してください。
+
+### 代理承認の基準
+
+Reed が承認した規則だけを使い、承認時に `--basis auto:<規則名>` と `--reason` を指定します。
+初版案 `auto:readonly-v1` では、MCP 参加者による許可済み作業場所の `read_only` 依頼を対象とします。
+作業場所の外や認証情報を読む指示、外部に送信・投稿する指示、秘密を結果に含める指示がある場合や、
+判断に迷う場合は Reed に回します。承認理由には適用した基準を記録します。
+
+### 強制コマンドと実行環境の準備(Reed)
+
+1. 承認のフックと判定処理を通常の Muse から隔離します。承認環境から通常の鍵・トークン・実行の入口・共有ファイル・SSH agent ソケットへの到達を遮断します。通常の Muse はサーバー側で MCP 参加者のジョブの読み取りを制限する `muse` 名義の資格情報を使います。
+2. OpenSSH サーバーに Python 3 と承認用の専用鍵の公開部分を用意します。保護された絶対パスに `scripts/ajq-approve-gate` を実行可能で配置し、次の鍵オプションを付けます。鍵の行、ゲート、CLI、起動環境は管理者が保護し、利用者からの環境変数取り込みを許可しない設定にします。
+
+   ```text
+   restrict,command="/usr/local/libexec/ajq-approve-gate" ssh-ed25519 <承認専用の公開鍵>
+   ```
+
+3. ゲートの配備コピーで、管理者が固定値 `AJQ`、`URL`、`TOKEN_FILE` を確認します。既定は `/usr/local/bin/ajq`、`http://127.0.0.1:8080`、`/etc/ajq/muse-approver.token` です。tailnet の IP だけで待ち受ける場合は実際の内部接続先に合わせます。トークンファイルは承認専用とし、実行ユーザーの読み取りだけに絞ります。段階 0 のスコープと既存のトークン設定の版を確認する手順は [運用ガイド](operations.md#トークン設定の移行) を参照してください。
+
+ゲートが受け付けるコマンドは次の文法です。空白区切りは半角スペース 1 個、ID は小文字の標準形式 UUID です。
+オプションは各 1 回までで、値を別の語に置きます。SSH へはコマンド全体を 1 個の引数として渡します。
+
+```text
+ajq job list [--state STATE] [--root ID] [--created-by NAME]
+ajq job get ID
+ajq job events ID
+ajq job events --all [--after EVENT_ID] [--type created,approved,cancelled] [--limit N]
+ajq job approve ID --basis auto:readonly-v1 --reason 確認済み checked inputs
+```
+
+`STATE` は `awaiting_approval`、`queued`、`running`、`succeeded`、`dead`、`cancelled`、
+`NAME` は英数字で始まる英数字・ピリオド・ハイフン・アンダースコア 128 字以内です。
+`--type` は上記 3 種の重複しない部分集合、`--after` は非負の 64 ビット符号付き整数、
+`--limit` は 1〜1000 の十進数です。規則名は英数字で始まり、英数字・ピリオド・ハイフン・アンダースコアを使います。
+`--reason` の後ろは一つの理由です。引用符をコマンド文字列に含めず、英数字または日本語などの文字で始まる
+500 字以内の理由を指定します。空白と `_.,:!?/-、。！？` を使用でき、ハイフンで始まる語は拒否されます。
+
+### フックと通知
+
+承認環境で `scripts/ajq-approve-hook` を定期実行します。Linux の Python 3 と OpenSSH クライアントを使います。
+専用の SSH 設定に `Host ajq-approver` を作り、接続先・実行ユーザー・承認専用の `IdentityFile` と信頼済みホスト鍵を
+指定します。`IdentitiesOnly yes` と `IdentityAgent none` を設定します。
+
+```sh
+/path/to/ajq-approve-hook --config /path/to/hook.json \
+  --ssh-config /path/to/approver-ssh.conf --state-dir /path/to/private-state
+```
+
+状態ディレクトリを事前に用意し、承認のフックだけに書き込みを許可します。次は Reed が管理する設定例です。
+
+```json
+{
+  "ui_url": "https://ajq.example/ui/",
+  "requesters": {"mcp-example": "参加者の表示名"},
+  "workdirs": {"/srv/example": "作業場所の表示名"},
+  "rules": ["auto:readonly-v1"]
+}
+```
+
+通知先は状態ディレクトリの `notifications/` です。Reed の閲覧経路にはこの受信箱の読み取りを許可します。
+フックは承認待ちの作成・承認・取り消しをイベント ID 順に処理し、通知を `<イベント ID>.json` として確定してから
+`cursor` を保存します。停止や配信エラーの後は同じ状態ディレクトリで再実行します。
+通知の確定直後に止まった場合も、既存の通知を使って位置を進めます。
+通知を移動・削除する運用では、保存済みの `cursor` 以下の ID だけを対象とします。
+受信箱から別の配送先へ連携する場合も、イベント ID を重複除去キーにします。
+初回はイベント ID 0 から読み始めるので、過去分も通知対象です。
+
+R17 に従い、通知には ID、詳細画面のリンク、イベントと状態、時刻、設定済み表示名、列挙値の担当・permission・tier、
+承認根拠の種類を載せます。自動承認には画面から取り消す案内を添えます。
+外部依頼のタイトル・プロンプト・理由・結果・要約は通知に載せず、必要な本文は Reed が専用画面で読みます。
+通常の Muse に通知を中継する場合は、ID・列挙した状態・件数だけを渡します。

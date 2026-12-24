@@ -1,0 +1,194 @@
+#!/usr/bin/python3 -I
+"""Poll the approval SSH gate and deliver JSON notifications to Reed's inbox."""
+
+import argparse
+from datetime import datetime
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from urllib.parse import urlsplit
+
+PAGE_SIZE = 100
+JOB_ID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+EVENT_STATES = {
+    "created": "awaiting_approval",
+    "approved": "queued",
+    "cancelled": "cancelled",
+}
+
+
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def write_synced(path, content):
+    with path.open("w", encoding="utf-8") as stream:
+        stream.write(content)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def publish(inbox, event_id, notification):
+    # A committed inbox entry doubles as the receipt across a restart.
+    target = inbox / f"{event_id}.json"
+    pending = inbox.parent / ".notification.tmp"
+    write_synced(pending, json.dumps(notification, ensure_ascii=False) + "\n")
+    try:
+        try:
+            os.link(pending, target)
+        except FileExistsError:
+            pass
+        sync_directory(inbox)
+    finally:
+        pending.unlink()
+
+
+def save_position(path, event_id):
+    pending = path.with_name(".cursor.tmp")
+    write_synced(pending, f"{event_id}\n")
+    pending.replace(path)
+    sync_directory(path.parent)
+
+
+def notification_for(event, config, request):
+    job_id = event["job_id"]
+    if not re.fullmatch(JOB_ID, job_id):
+        raise ValueError("invalid job ID")
+    job = request(f"ajq job get {job_id}")
+    if job["id"] != job_id:
+        raise ValueError("job ID mismatch")
+    at = event["at"]
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})", at):
+        raise ValueError("invalid event time")
+    datetime.fromisoformat(at)
+    notice = {
+        "event_id": event["id"],
+        "job_id": job_id,
+        "url": f"{config['ui_url']}#job={job_id}",
+        "event": event["type"],
+        "state": EVENT_STATES[event["type"]],
+        "at": at,
+        "requester": config["requesters"].get(job.get("created_by"), "未登録"),
+        "workdir": config["workdirs"].get(job.get("workdir"), "未登録"),
+    }
+    for field, allowed in {
+        "agent": {"claude", "codex"},
+        "permission": {"read_only", "workspace_write"},
+        "tier": {"light", "standard", "deep"},
+    }.items():
+        value = job.get(field)
+        if field == "tier" and value in ("", None):
+            value = "standard"
+        if value in allowed:
+            notice[field] = value
+    if event["type"] == "approved":
+        basis = (event.get("detail") or {}).get("basis")
+        if basis == "manual" or basis in config["rules"]:
+            notice["basis"] = basis
+        elif isinstance(basis, str) and basis.startswith("auto:"):
+            notice["basis"] = "auto"
+        if notice.get("basis", "").startswith("auto"):
+            notice["action"] = "取り消すなら画面で取り消し"
+    return notice
+
+
+def poll(root, config, request):
+    inbox = root / "notifications"
+    inbox.mkdir(mode=0o700, exist_ok=True)
+    sync_directory(root)
+    cursor = root / "cursor"
+    try:
+        saved = cursor.read_text(encoding="ascii").strip()
+        if not re.fullmatch(r"0|[1-9][0-9]{0,18}", saved) or int(saved) > 2**63 - 1:
+            raise ValueError("invalid cursor")
+        position = int(saved)
+    except FileNotFoundError:
+        position = 0
+
+    while True:
+        page = request(
+            f"ajq job events --all --after {position} --type created,approved,cancelled --limit {PAGE_SIZE}"
+        )["events"]
+        if not isinstance(page, list):
+            raise ValueError("invalid events page")
+        if not page:
+            return
+        ids = [event["id"] for event in page]
+        if (any(type(i) is not int or not 0 < i <= 2**63 - 1 for i in ids)
+                or ids != sorted(ids) or ids[-1] <= position):
+            raise ValueError("invalid event order")
+        for event in page:
+            event_id = event["id"]
+            if event_id <= position:
+                continue
+            kind = event["type"]
+            if kind not in EVENT_STATES:
+                raise ValueError("unexpected event type")
+            if event["to_state"] == EVENT_STATES[kind]:
+                target = inbox / f"{event_id}.json"
+                if target.is_file():
+                    sync_directory(inbox)
+                else:
+                    publish(inbox, event_id, notification_for(event, config, request))
+            elif kind != "created":
+                raise ValueError("unexpected event state")
+            save_position(cursor, event_id)
+            position = event_id
+
+
+def read_config(path):
+    config = json.loads(path.read_text(encoding="utf-8"))
+    ui = urlsplit(config["ui_url"])
+    if (ui.scheme not in {"http", "https"} or not ui.hostname or ui.username is not None
+            or ui.path != "/ui/" or ui.query or ui.fragment):
+        raise ValueError("invalid UI URL")
+    for field in ("requesters", "workdirs"):
+        if not isinstance(config[field], dict) or not all(
+            isinstance(label, str) for label in config[field].values()
+        ):
+            raise ValueError("invalid display labels")
+    rules = config["rules"]
+    if not isinstance(rules, list) or not all(
+        re.fullmatch(r"auto:[A-Za-z0-9][A-Za-z0-9_.-]{0,494}", rule) for rule in rules
+    ):
+        raise ValueError("invalid approval rules")
+    return config
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--ssh-config", type=Path, required=True)
+    parser.add_argument("--state-dir", type=Path, required=True)
+    args = parser.parse_args()
+    os.umask(0o077)
+
+    def request(command):
+        result = subprocess.run(
+            ["/usr/bin/ssh", "-F", str(args.ssh_config.resolve()), "-T",
+             "-oBatchMode=yes", "-oClearAllForwardings=yes", "-oForwardAgent=no",
+             "-oStrictHostKeyChecking=yes", "ajq-approver", command],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            check=True, timeout=30,
+        )
+        return json.loads(result.stdout)
+
+    try:
+        config = read_config(args.config)
+        with (args.state_dir / "lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            poll(args.state_dir, config, request)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        sys.exit("approval hook failed; retry from the saved cursor")
+
+
+if __name__ == "__main__":
+    main()

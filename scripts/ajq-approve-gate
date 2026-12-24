@@ -1,0 +1,79 @@
+#!/usr/bin/python3 -I
+"""Parse the SSH forced-command protocol and execute the fixed approval CLI."""
+
+import os
+import re
+import sys
+
+AJQ = "/usr/local/bin/ajq"
+URL = "http://127.0.0.1:8080"
+TOKEN_FILE = "/etc/ajq/muse-approver.token"
+JOB_ID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+STATE = r"awaiting_approval|queued|running|succeeded|dead|cancelled"
+EVENT_TYPES = {"created", "approved", "cancelled"}
+
+
+def flag_pairs(words, validators):
+    seen = set()
+    if len(words) % 2:
+        raise ValueError
+    for flag, value in zip(words[::2], words[1::2]):
+        if flag in seen or flag not in validators or not validators[flag](value):
+            raise ValueError
+        seen.add(flag)
+
+
+def event_types(value):
+    names = value.split(",")
+    return len(names) == len(set(names)) and set(names) <= EVENT_TYPES
+
+
+def parse(command):
+    if len(command) > 2048:
+        raise ValueError
+    prefix, sep, rest = command.partition(" --reason ")
+    words = prefix.split(" ")
+    if words[:2] != ["ajq", "job"] or len(words) < 3:
+        raise ValueError
+    verb, *args = words[2:]
+    if verb == "approve" and sep and len(args) == 3:
+        job, flag, basis = args
+        if (re.fullmatch(JOB_ID, job) and flag == "--basis"
+                and re.fullmatch(r"auto:[A-Za-z0-9][A-Za-z0-9_.-]{0,494}", basis)
+                and 1 <= len(rest) <= 500 and rest == rest.strip(" ")
+                and all(c.isalnum() or c in " _.,:!?/-、。！？" for c in rest)
+                and not any(word.startswith("-") for word in rest.split(" "))
+                and rest[0].isalnum()):
+            return words[1:] + ["--reason", rest]
+    elif not sep:
+        if verb in {"get", "events"} and len(args) == 1 and re.fullmatch(JOB_ID, args[0]):
+            return words[1:]
+        if verb == "list":
+            flag_pairs(args, {
+                "--state": lambda v: re.fullmatch(STATE, v),
+                "--root": lambda v: re.fullmatch(JOB_ID, v),
+                "--created-by": lambda v: re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", v),
+            })
+            return words[1:]
+        if verb == "events" and args[:1] == ["--all"]:
+            flag_pairs(args[1:], {
+                "--after": lambda v: re.fullmatch(r"0|[1-9][0-9]{0,18}", v) and int(v) <= 2**63 - 1,
+                "--type": event_types,
+                "--limit": lambda v: re.fullmatch(r"[1-9][0-9]{0,3}", v) and int(v) <= 1000,
+            })
+            return words[1:]
+    raise ValueError
+
+
+def main():
+    try:
+        args = parse(os.environ.get("SSH_ORIGINAL_COMMAND", ""))
+        if len(sys.argv) != 1:
+            raise ValueError
+    except ValueError:
+        sys.exit(2)
+    os.execve(AJQ, [AJQ, *args], {"AJQ_URL": URL, "AJQ_TOKEN_FILE": TOKEN_FILE})
+
+
+if __name__ == "__main__":
+    main()
