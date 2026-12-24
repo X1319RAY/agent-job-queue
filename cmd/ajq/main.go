@@ -42,6 +42,7 @@ Usage:
               | get ID | events ID | events --all [--after ID] [--type TYPES] [--limit N]
               | approve ID | cancel ID
   ajq token   new [--out FILE] | hash   (hash reads the token from stdin)
+  ajq token   migrate --in OLD --out NEW [--unlimited NAME]
   ajq version
 
 Environment: AJQ_DB, AJQ_LISTEN, AJQ_TOKENS_FILE (server); AJQ_URL, AJQ_TOKEN or AJQ_TOKEN_FILE (job);
@@ -399,9 +400,21 @@ func cmdJob(args []string) error {
 
 func cmdToken(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("token: missing subcommand (new | hash)")
+		return fmt.Errorf("token: missing subcommand (new | hash | migrate)")
 	}
 	switch args[0] {
+	case "migrate":
+		fs := flag.NewFlagSet("token migrate", flag.ContinueOnError)
+		in := fs.String("in", "", "unversioned input file")
+		out := fs.String("out", "", "new version 1 file (must not exist)")
+		owner := fs.String("unlimited", "", "explicit owner name for unlimited approval")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *in == "" || *out == "" || fs.NArg() != 0 {
+			return fmt.Errorf("usage: ajq token migrate --in OLD --out NEW [--unlimited NAME]")
+		}
+		return auth.MigrateFile(*in, *out, *owner)
 	case "new":
 		fs := flag.NewFlagSet("token new", flag.ExitOnError)
 		out := fs.String("out", "", "write the token to this file (0600, never overwritten) and print only its sha256")

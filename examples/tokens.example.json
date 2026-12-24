@@ -1,7 +1,9 @@
 {
+  "version": 1,
   "tokens": [
     {
       "name": "reed",
+      "approve_unlimited": true,
       "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
       "scopes": [
         "jobs:read",

@@ -10,7 +10,7 @@ import (
 
 func TestAuthenticate(t *testing.T) {
 	tok := "ajq_dummy-token-for-tests"
-	cfg := `{"tokens":[{"name":"worker-1","sha256":"` + HashToken(tok) + `","scopes":["worker"]}]}`
+	cfg := `{"version":1,"tokens":[{"name":"worker-1","sha256":"` + HashToken(tok) + `","scopes":["worker"]}]}`
 	ts, err := Parse([]byte(cfg))
 	if err != nil {
 		t.Fatal(err)
@@ -30,11 +30,11 @@ func TestAuthenticate(t *testing.T) {
 func TestParseRejectsBadConfig(t *testing.T) {
 	h := HashToken("x")
 	cases := map[string]string{
-		"unknown scope":  `{"tokens":[{"name":"a","sha256":"` + h + `","scopes":["root"]}]}`,
-		"bad hash":       `{"tokens":[{"name":"a","sha256":"abc","scopes":["worker"]}]}`,
-		"duplicate name": `{"tokens":[{"name":"a","sha256":"` + h + `","scopes":["worker"]},{"name":"a","sha256":"` + HashToken("y") + `","scopes":["worker"]}]}`,
-		"no scopes":      `{"tokens":[{"name":"a","sha256":"` + h + `","scopes":[]}]}`,
-		"empty":          `{"tokens":[]}`,
+		"unknown scope":  `{"version":1,"tokens":[{"name":"a","sha256":"` + h + `","scopes":["root"]}]}`,
+		"bad hash":       `{"version":1,"tokens":[{"name":"a","sha256":"abc","scopes":["worker"]}]}`,
+		"duplicate name": `{"version":1,"tokens":[{"name":"a","sha256":"` + h + `","scopes":["worker"]},{"name":"a","sha256":"` + HashToken("y") + `","scopes":["worker"]}]}`,
+		"no scopes":      `{"version":1,"tokens":[{"name":"a","sha256":"` + h + `","scopes":[]}]}`,
+		"empty":          `{"version":1,"tokens":[]}`,
 	}
 	for name, cfg := range cases {
 		if _, err := Parse([]byte(cfg)); err == nil {
@@ -89,7 +89,7 @@ func TestWriteNewToken(t *testing.T) {
 
 // Workers are the tokens with the worker scope; display_name is optional.
 func TestWorkers(t *testing.T) {
-	cfg := `{"tokens":[
+	cfg := `{"version":1,"tokens":[
 		{"name":"reed","sha256":"` + HashToken("a") + `","scopes":["jobs:read"]},
 		{"name":"win-worker","display_name":"MV","sha256":"` + HashToken("b") + `","scopes":["worker"]},
 		{"name":"ubuntu-worker","sha256":"` + HashToken("c") + `","scopes":["worker"]}]}`
@@ -105,7 +105,7 @@ func TestWorkers(t *testing.T) {
 	if !ts.IsWorker("win-worker") || ts.IsWorker("reed") || ts.IsWorker("nobody") {
 		t.Fatalf("IsWorker is wrong")
 	}
-	bad := `{"tokens":[{"name":"w","display_name":"two\nlines","sha256":"` + HashToken("b") + `","scopes":["worker"]}]}`
+	bad := `{"version":1,"tokens":[{"name":"w","display_name":"two\nlines","sha256":"` + HashToken("b") + `","scopes":["worker"]}]}`
 	if _, err := Parse([]byte(bad)); err == nil {
 		t.Fatalf("multi-line display_name accepted")
 	}
@@ -113,7 +113,7 @@ func TestWorkers(t *testing.T) {
 
 func tokensWithWorkers(t *testing.T, workers ...string) *TokenStore {
 	t.Helper()
-	cfg := `{"tokens":[{"name":"reed","sha256":"` + HashToken("a") + `","scopes":["jobs:read"]}`
+	cfg := `{"version":1,"tokens":[{"name":"reed","sha256":"` + HashToken("a") + `","scopes":["jobs:read"]}`
 	for i, w := range workers {
 		cfg += `,{"name":"` + w + `","display_name":"` + strings.ToUpper(w) + `","sha256":"` + HashToken(w+string(rune('0'+i))) + `","scopes":["worker"]}`
 	}
@@ -153,10 +153,10 @@ func TestRoute(t *testing.T) {
 // The admin scope and tokens.json workdirs were withdrawn (ADR-0007 addendum 3): an
 // unknown scope still fails loudly, and a leftover workdirs key is rejected.
 func TestWithdrawnSettings(t *testing.T) {
-	if _, err := Parse([]byte(`{"tokens":[{"name":"r","sha256":"` + HashToken("a") + `","scopes":["jobs:read","admin"]}]}`)); err == nil {
+	if _, err := Parse([]byte(`{"version":1,"tokens":[{"name":"r","sha256":"` + HashToken("a") + `","scopes":["jobs:read","admin"]}]}`)); err == nil {
 		t.Error("admin scope accepted")
 	}
-	_, err := Parse([]byte(`{"tokens":[{"name":"w","sha256":"` + HashToken("a") + `","scopes":["worker"],"workdirs":["C:\\x"]}]}`))
+	_, err := Parse([]byte(`{"version":1,"tokens":[{"name":"w","sha256":"` + HashToken("a") + `","scopes":["worker"],"workdirs":["C:\\x"]}]}`))
 	if err == nil {
 		t.Fatal("accepted withdrawn workdirs")
 	}
@@ -166,7 +166,7 @@ func TestWithdrawnSettings(t *testing.T) {
 // Badge colours can be set per name (requester, agent or worker token) in the
 // tokens file's "colors"; anything unset keeps the UI's automatic colour.
 func TestColors(t *testing.T) {
-	tok := `"tokens":[{"name":"r","sha256":"` + HashToken("a") + `","scopes":["jobs:read"]}]`
+	tok := `"version":1,"tokens":[{"name":"r","sha256":"` + HashToken("a") + `","scopes":["jobs:read"]}]`
 	ts, err := Parse([]byte(`{` + tok + `,"colors":{"r":"#3F6FD8","claude":" #d4702a "}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -190,7 +190,7 @@ func TestColors(t *testing.T) {
 }
 
 func TestTokens(t *testing.T) {
-	cfg := `{"tokens":[{"name":"z","display_name":"Machine","sha256":"` + HashToken("z") + `","scopes":["worker","jobs:read"]},{"name":"a","sha256":"` + HashToken("a") + `","scopes":["jobs:read"]}],"colors":{"z":"#abcdef"}}`
+	cfg := `{"version":1,"tokens":[{"name":"z","display_name":"Machine","sha256":"` + HashToken("z") + `","scopes":["worker","jobs:read"]},{"name":"a","sha256":"` + HashToken("a") + `","scopes":["jobs:read"]}],"colors":{"z":"#abcdef"}}`
 	ts, err := Parse([]byte(cfg))
 	if err != nil {
 		t.Fatal(err)
@@ -208,9 +208,15 @@ func TestTokens(t *testing.T) {
 }
 
 func TestApprovalConfig(t *testing.T) {
-	const limits = `"approve_limits":{"requesters":["muse"],"permissions":["read_only"],"require_reason":true}`
+	const limits = `"approve_limits":{"requesters":["muse"],"permissions":["read_only"],"require_reason":true,"destinations":{"muse":[{"target_worker":"win-worker","workdir":"/work/x"}]},"tiers":["standard"],"agents":["claude"],"max_attempts":3}`
 	cfg := func(scope, field string) string {
-		return `{"tokens":[{"name":"delegate","sha256":"` + HashToken("dummy") + `","scopes":["` + scope + `"],` + field + `}]}`
+		return `{"version":1,"tokens":[{"name":"delegate","sha256":"` + HashToken("dummy") + `","scopes":["` + scope + `"],` + field + `}]}`
+	}
+	for _, change := range [][2]string{{"true", "null"}, {`["standard"]`, "[]"}, {`"standard"`, `"unknown"`}, {`"claude"`, `"other"`}, {`"read_only"`, `"root"`}, {`"/work/x"`, `" "`}, {`"max_attempts":3`, `"max_attempts":0`}, {`"max_attempts":3`, `"max_attempts":3,"MAX_ATTEMPTS":2`}, {`"muse":[`, `"other":[`}, {`"approve_limits":`, `"approve_unlimited":true,"approve_limits":`}} {
+		bad := strings.Replace(limits, change[0], change[1], 1)
+		if _, err := Parse([]byte(cfg(ScopeApprove, bad))); err == nil {
+			t.Errorf("accepted change %v", change)
+		}
 	}
 	for _, scope := range []string{ScopeRead, ScopeApprove} {
 		if _, err := Parse([]byte(cfg(scope, limits))); err != nil {
@@ -230,10 +236,22 @@ func TestApprovalConfig(t *testing.T) {
 }
 
 func TestMCPConfig(t *testing.T) {
-	base := `{"tokens":[{"name":"external","sha256":"` + HashToken("dummy") + `","scopes":["jobs:read","jobs:propose"],"profile":"mcp","max_pending":1}]}`
+	base := `{"version":1,"tokens":[{"name":"external","sha256":"` + HashToken("dummy") + `","scopes":["jobs:read","jobs:propose"],"profile":"mcp","max_pending":1}]}`
 	for _, change := range [][2]string{{"mcp", "unknown"}, {"jobs:read", "jobs:create"}, {"pending\":1", "pending\":0"}, {`"profile":"mcp"`, `"profile":"x","PROFILE":"mcp"`}, {`"max_pending":1`, `"max_pending":1},{"name":"other","scopes":["jobs:read"],"sha256":"` + HashToken("dummy") + `"`}} {
 		if _, err := Parse([]byte(strings.Replace(base, change[0], change[1], 1))); err == nil {
 			t.Error("accepted invalid profile", change[0])
+		}
+	}
+}
+
+func TestApprovalVersion(t *testing.T) {
+	base := `{"version":1,"tokens":[{"name":"owner","sha256":"` + HashToken("dummy") + `","scopes":["jobs:approve"],"approve_unlimited":true}]}`
+	if _, err := Parse([]byte(base)); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{strings.Replace(base, `"version":1,`, "", 1), strings.Replace(base, `"version":1`, `"version":2`, 1), strings.Replace(base, `,"approve_unlimited":true`, "", 1), strings.Replace(base, "true", "false", 1), strings.Replace(base, "true", "null", 1)} {
+		if _, err := Parse([]byte(bad)); err == nil {
+			t.Error("invalid approval accepted")
 		}
 	}
 }

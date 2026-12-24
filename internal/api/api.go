@@ -420,7 +420,9 @@ func (s *server) listTokens(w http.ResponseWriter, _ *http.Request, _ auth.Princ
 // gets its hash, and the server accepts it at once.
 func (s *server) issueToken(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	var req auth.IssueRequest
-	if !decode(w, r, &req) {
+	dec := json.NewDecoder(r.Body)
+	if err := dec.Decode(&req); err != nil || dec.Decode(new(any)) != io.EOF {
+		writeErr(w, 400, "bad_request", "invalid token request")
 		return
 	}
 	tok, info, err := s.tokens.Issue(req)

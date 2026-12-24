@@ -16,7 +16,7 @@ import (
 func writeTokensFile(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "tokens.json")
-	cfg := `{"colors":{"reed":"#abcdef"},"tokens":[{"name":"reed","sha256":"` + HashToken("test-owner") + `","scopes":["jobs:read","tokens:write"]}]}`
+	cfg := `{"version":1,"colors":{"reed":"#abcdef"},"tokens":[{"name":"reed","sha256":"` + HashToken("test-owner") + `","scopes":["jobs:read","tokens:write"]}]}`
 	if err := os.WriteFile(path, []byte(cfg), 0o640); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestIssueRejectsBadRequests(t *testing.T) {
 }
 
 func TestIssueNeedsFile(t *testing.T) {
-	ts, err := Parse([]byte(`{"tokens":[{"name":"a","sha256":"` + HashToken("a") + `","scopes":["jobs:read"]}]}`))
+	ts, err := Parse([]byte(`{"version":1,"tokens":[{"name":"a","sha256":"` + HashToken("a") + `","scopes":["jobs:read"]}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,5 +139,76 @@ func TestIssueConcurrent(t *testing.T) {
 	wg.Wait()
 	if n := len(ts.Tokens()); n != 9 {
 		t.Fatalf("tokens = %d, want 9", n)
+	}
+}
+
+func TestApprovalIssue(t *testing.T) {
+	path := writeTokensFile(t)
+	ts, err := LoadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := IssueRequest{Name: "owner", Scopes: []string{ScopeApprove}}
+	if _, _, err := ts.Issue(req); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("implicit approval: %v", err)
+	}
+	if err := json.Unmarshal([]byte(`{"name":"owner","scopes":["jobs:approve"],"approve_unlimited":true}`), &req); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ts.Issue(req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadFile(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInvalidDelegateIssue(t *testing.T) {
+	path := writeTokensFile(t)
+	ts, err := LoadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, _ := os.ReadFile(path)
+	const policy = `{"requesters":["muse"],"permissions":["read_only"],"destinations":{"muse":[{"target_worker":"win","workdir":"/work"}]},"agents":["codex"],"tiers":["light"],"max_attempts":1}`
+	for _, bad := range []string{"null", "{}", strings.Replace(policy, `["light"]`, "[]", 1), strings.Replace(policy, `"codex"`, `"unknown"`, 1), strings.Replace(policy, `"max_attempts":1`, `"max_attempts":2,"max_attempts":1`, 1), policy} {
+		req := IssueRequest{Name: "delegate", Scopes: []string{ScopeApprove}, ApproveLimits: json.RawMessage(bad)}
+		if bad == policy {
+			req.Scopes = append(req.Scopes, ScopeModelsWrite)
+		}
+		if _, _, err := ts.Issue(req); !errors.Is(err, ErrInvalidToken) {
+			t.Fatalf("invalid policy: %v", err)
+		}
+	}
+	data, _ := os.ReadFile(path)
+	if string(old) != string(data) {
+		t.Fatal("invalid issue changed file")
+	}
+	if _, _, err := ts.Issue(IssueRequest{Name: "delegate", Scopes: []string{ScopeApprove}, ApproveLimits: json.RawMessage(policy)}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestIssueRejectsEditedConfig(t *testing.T) {
+	path := writeTokensFile(t)
+	ts, err := LoadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	for _, bad := range []string{
+		strings.Replace(string(b), `"version":1`, `"version":2`, 1),
+		strings.Replace(string(b), `"version":1`, `"version":2,"version":1`, 1),
+		strings.Replace(string(b), `"tokens":[`, `"tokens":[{"name":"alias","sha256":"`+strings.ToUpper(HashToken("test-owner"))+`","scopes":["jobs:read"]},`, 1),
+	} {
+		if err := os.WriteFile(path, []byte(bad), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := ts.Issue(IssueRequest{Name: "new", Scopes: []string{ScopeRead}}); err == nil {
+			t.Fatal("accepted invalid file")
+		}
+		if data, _ := os.ReadFile(path); string(data) != bad {
+			t.Fatal("changed invalid file")
+		}
 	}
 }

@@ -18,12 +18,22 @@ var (
 	ErrInvalidToken = errors.New("invalid token request")
 )
 
-// IssueRequest describes a token to create from the browser UI.
+func (r *IssueRequest) UnmarshalJSON(data []byte) error {
+	if err := checkKeys(json.NewDecoder(bytes.NewReader(data))); err != nil {
+		return err
+	}
+	type request IssueRequest
+	return decodeStrict(data, (*request)(r))
+}
+
+// IssueRequest describes a token to create through the owner API.
 type IssueRequest struct {
-	Name        string   `json:"name"`
-	DisplayName string   `json:"display_name"`
-	Scopes      []string `json:"scopes"`
-	Color       string   `json:"color"`
+	ApproveUnlimited *bool           `json:"approve_unlimited,omitempty"`
+	ApproveLimits    json.RawMessage `json:"approve_limits,omitempty"`
+	Name             string          `json:"name"`
+	DisplayName      string          `json:"display_name"`
+	Scopes           []string        `json:"scopes"`
+	Color            string          `json:"color"`
 }
 
 func invalid(format string, a ...any) error {
@@ -88,13 +98,13 @@ func (ts *TokenStore) Issue(req IssueRequest) (string, TokenInfo, error) {
 	if err != nil {
 		return "", TokenInfo{}, err
 	}
-	next, err := addToken(old, name, dn, HashToken(tok), scopes, color)
+	next, err := addToken(old, name, dn, HashToken(tok), scopes, color, req)
 	if err != nil {
 		return "", TokenInfo{}, err
 	}
 	entries, colors, err := parse(next)
 	if err != nil {
-		return "", TokenInfo{}, err
+		return "", TokenInfo{}, invalid("%v", err)
 	}
 	if err := replaceFile(ts.path, next); err != nil {
 		return "", TokenInfo{}, err
@@ -108,7 +118,7 @@ func (ts *TokenStore) Issue(req IssueRequest) (string, TokenInfo, error) {
 
 // addToken appends a token entry (and its colour) to the tokens file's JSON,
 // leaving every other key and entry as it was.
-func addToken(file []byte, name, displayName, hash string, scopes []string, color string) ([]byte, error) {
+func addToken(file []byte, name, displayName, hash string, scopes []string, color string, req IssueRequest) ([]byte, error) {
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(file, &top); err != nil {
 		return nil, err
@@ -118,11 +128,13 @@ func addToken(file []byte, name, displayName, hash string, scopes []string, colo
 		return nil, err
 	}
 	e, err := json.Marshal(struct {
-		Name        string   `json:"name"`
-		DisplayName string   `json:"display_name,omitempty"`
-		SHA256      string   `json:"sha256"`
-		Scopes      []string `json:"scopes"`
-	}{name, displayName, hash, scopes})
+		ApproveUnlimited *bool           `json:"approve_unlimited,omitempty"`
+		ApproveLimits    json.RawMessage `json:"approve_limits,omitempty"`
+		Name             string          `json:"name"`
+		DisplayName      string          `json:"display_name,omitempty"`
+		SHA256           string          `json:"sha256"`
+		Scopes           []string        `json:"scopes"`
+	}{req.ApproveUnlimited, req.ApproveLimits, name, displayName, hash, scopes})
 	if err != nil {
 		return nil, err
 	}

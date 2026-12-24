@@ -23,7 +23,7 @@ GitHub の Releases から、OS に合うファイル(`ajq_<版>_<os>_<arch>`、
 ajq token new --out ~/.config/ajq/<client name>.token   # 人用。ajq job は AJQ_TOKEN_FILE で使う
 ajq token new --out <token_file>                        # worker 用
 ```
-表示された2つの sha256 から、AI が tokens.json を作ります(人: `jobs:read, jobs:create, jobs:approve, jobs:cancel`、worker: `worker`)。
+表示された2つの sha256 から、AI が tokens.json を作ります(人: `jobs:read, jobs:create, jobs:approve, jobs:cancel`、worker: `worker`)。tokens.json のトップレベルに `"version":1` を置く。`jobs:approve` には質問票で明示した所有者の `"approve_unlimited":true` または [代理承認の上限](../docs/api.md) の片方だけを設定する。
 
 廃止された `workdirs` など未知のキーがあると起動できません。`allowed_workdirs` はワーカー側で設定します。
 

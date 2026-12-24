@@ -31,16 +31,20 @@ func newTestServer(t *testing.T) *httptest.Server {
 }
 
 func testServerAt(t *testing.T, path string) *httptest.Server {
+	return policyServer(t, path, func(cfg string) string { return cfg })
+}
+
+func policyServer(t *testing.T, path string, edit func(string) string) *httptest.Server {
 	t.Helper()
-	cfg := fmt.Sprintf(`{"tokens":[
+	cfg := fmt.Sprintf(`{"version":1,"tokens":[
 		{"name":"external","profile":"mcp","max_pending":1,"sha256":"%s","scopes":["jobs:read","jobs:propose"]},
-		{"name":"delegate","sha256":"%s","scopes":["jobs:read","jobs:approve"],"approve_limits":{"requesters":["muse"],"permissions":["read_only"],"require_reason":true}},
-		{"name":"reed","sha256":"%s","scopes":["jobs:read","jobs:create","jobs:approve","jobs:cancel"]},
+		{"name":"delegate","sha256":"%s","scopes":["jobs:read","jobs:approve"],"approve_limits":{"requesters":["muse"],"permissions":["read_only"],"require_reason":true,"destinations":{"muse":[{"target_worker":"win-worker","workdir":"/work/x"}]},"tiers":["standard"],"agents":["claude"],"max_attempts":3}},
+		{"name":"reed","sha256":"%s","scopes":["jobs:read","jobs:create","jobs:approve","jobs:cancel"],"approve_unlimited":true},
 		{"name":"admin","sha256":"%s","scopes":["models:write"]},
 		{"name":"win-worker","display_name":"MV","sha256":"%s","scopes":["worker"]},
 		{"name":"muse","sha256":"%s","scopes":["jobs:read","jobs:propose"]}]}`,
 		auth.HashToken("test-mcp"), auth.HashToken("test-delegate"), auth.HashToken(tokReed), auth.HashToken("test-admin"), auth.HashToken(tokWorker), auth.HashToken(tokMuse))
-	ts, err := auth.Parse([]byte(cfg))
+	ts, err := auth.Parse([]byte(edit(cfg)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +360,7 @@ func TestCreateTargetRequiredWithSeveralWorkers(t *testing.T) {
 		t.Fatalf("single worker, no target = %d %v", code, j["target_worker"])
 	}
 
-	cfg := fmt.Sprintf(`{"tokens":[
+	cfg := fmt.Sprintf(`{"version":1,"tokens":[
 		{"name":"reed","sha256":"%s","scopes":["jobs:read","jobs:create"]},
 		{"name":"win-worker","display_name":"MV","sha256":"%s","scopes":["worker"]},
 		{"name":"ubuntu-worker","display_name":"DW","sha256":"%s","scopes":["worker"]}]}`,
@@ -478,9 +482,9 @@ func TestTokens(t *testing.T) {
 func newFileServer(t *testing.T) (*httptest.Server, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "tokens.json")
-	cfg := fmt.Sprintf(`{"tokens":[
+	cfg := fmt.Sprintf(`{"version":1,"tokens":[
 		{"name":"owner","sha256":"%s","scopes":["jobs:read","tokens:write"]},
-		{"name":"reed","sha256":"%s","scopes":["jobs:read","jobs:create","jobs:approve","jobs:cancel"]},
+		{"name":"reed","sha256":"%s","scopes":["jobs:read","jobs:create","jobs:approve","jobs:cancel"],"approve_unlimited":true},
         {"name":"win-worker","sha256":"%s","scopes":["worker"]}]}`,
 		auth.HashToken("test-owner"), auth.HashToken(tokReed), auth.HashToken(tokWorker))
 	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
@@ -673,8 +677,9 @@ func TestApprovalLimits(t *testing.T) {
 	audit(write, "reed", "manual", "")
 	read := propose("read", tokMuse, "read_only")
 	check(read, delegate, nil, 400)
+	check(read, delegate, map[string]string{"basis": "auto:ok", "reason": "  "}, 400)
 	check(read, delegate, map[string]string{"reason": "  "}, 400)
-	for _, basis := range []string{"other", "auto:", "auto:" + strings.Repeat("a", 496)} {
+	for _, basis := range []string{"manual", "auto:bad rule", "auto:!", "other", "auto:", "auto:" + strings.Repeat("a", 496)} {
 		check(read, delegate, map[string]string{"basis": basis, "reason": "ok"}, 400)
 	}
 	check(read, delegate, map[string]string{"reason": reason + "x"}, 400)
@@ -729,6 +734,64 @@ func TestGlobalEvents(t *testing.T) {
 	for _, query := range []string{"after=-1", "after=x", "limit=0", "limit=x"} {
 		if code, _ := call(t, srv, tokMuse, "GET", "/events?"+query, nil); code != 400 {
 			t.Errorf("%s: %d", query, code)
+		}
+	}
+}
+
+func TestDelegateProposal(t *testing.T) {
+	srv := newTestServer(t)
+	for field, v := range map[string]any{"workdir": "/other", "agent": "codex", "tier": "deep", "model": "override", "auto_review": true, "max_attempts": 4, "session": map[string]string{"project": "demo"}, "mode": "resume"} {
+		b := newJobBody(field)
+		b["permission"] = "read_only"
+		b[field] = v
+		if field == "mode" {
+			b["agent_session_id"] = "previous"
+		}
+		code, j := call(t, srv, tokMuse, "POST", "/jobs", b)
+		if code != 201 {
+			t.Errorf("%s create %d %v", field, code, j)
+			continue
+		}
+		code, _ = call(t, srv, "test-delegate", "POST", "/jobs/"+j["id"].(string)+"/approve", map[string]string{"basis": "auto:rule", "reason": "ok"})
+		if code != 403 {
+			t.Errorf("%s approve %d", field, code)
+		}
+	}
+}
+
+func TestDelegateRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "jobs.db")
+	start := func(allowed string) *httptest.Server {
+		return policyServer(t, path, func(cfg string) string {
+			cfg = strings.Replace(cfg, `"win-worker","workdir"`, `"`+allowed+`","workdir"`, 1)
+			return strings.Replace(cfg, `"tokens":[`, `"tokens":[{"name":"second","sha256":"`+auth.HashToken("dummy-second")+`","scopes":["worker"]},`, 1)
+		})
+	}
+	var first, second string
+	t.Run("register", func(t *testing.T) {
+		srv := start("win-worker")
+		for _, worker := range []string{"win-worker", "second"} {
+			b := newJobBody(worker)
+			b["permission"], b["target_worker"] = "read_only", worker
+			code, j := call(t, srv, tokMuse, "POST", "/jobs", b)
+			if code != 201 {
+				t.Fatal(code, j)
+			}
+			endpoint := "/jobs/" + j["id"].(string) + "/approve"
+			if worker == "win-worker" {
+				first = endpoint
+			} else {
+				second = endpoint
+			}
+		}
+	})
+	srv := start("second")
+	for _, endpoint := range []string{first, second} {
+		if code, _ := call(t, srv, "test-delegate", "POST", endpoint, map[string]string{"basis": "auto:rule", "reason": "ok"}); code != 403 {
+			t.Errorf("approval after restart = %d", code)
+		}
+		if code, _ := call(t, srv, tokReed, "POST", endpoint, nil); code != 200 {
+			t.Errorf("manual approval = %d", code)
 		}
 	}
 }

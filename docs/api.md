@@ -15,7 +15,9 @@
 | `worker` | claim、heartbeat、complete、fail | ワーカー |
 | `tokens:write` | `POST /tokens`、`PUT /tokens/{name}/display-name` | 持ち主(reed)だけ。AI には付けない |
 
-トークンファイルの `tokens` には `name`、`sha256`、`scopes` と、任意の `display_name`、`approve_limits` を書く(`examples/tokens.example.json`)。
+トークンファイルのトップレベルには `"version":1` が必須。版なし・未対応版・null・重複キー・同じ sha256 の別名登録は拒否する。[旧設定の移行手順](operations.md#トークン設定の移行)を参照。
+`jobs:approve` には `approve_limits` または `"approve_unlimited":true` の片方だけが必須。無制限でも自己承認は禁止。
+`tokens` には `name`、`sha256`、`scopes` と、任意の `display_name`、承認方針を書く(`examples/tokens.example.json`)。
 知らないキー(廃止済みの `workdirs` など)や未知のスコープがあるとサーバーは起動しない。
 一番上に `colors`(画面のバッジの色。名前 → `#rrggbb`)を書ける。
 ワーカーの `lease_owner` はトークンの名前になる。ワーカーごとに別のトークンを発行する。
@@ -166,11 +168,16 @@ CLI では `ajq job approve ID --basis auto:rule --reason "確認理由"` と指
 
 ```json
 {"name":"delegate","sha256":"<64桁のハッシュ>","scopes":["jobs:read","jobs:approve"],
- "approve_limits":{"requesters":["mcp-dots"],"permissions":["read_only"],"require_reason":true}}
+ "approve_limits":{"requesters":["mcp-dots"],"permissions":["read_only"],"require_reason":true,
+   "destinations":{"mcp-dots":[{"target_worker":"win-worker","workdir":"/work/docs"}]},
+   "agents":["claude","codex"],"tiers":["standard"],"max_attempts":3}}
 ```
 
 `approve_limits` がある場合、`jobs:read` と `jobs:approve` 以外のスコープがあれば起動しない。
-`created_by` が `requesters` にあり、かつ `permission` が `permissions` にある場合のみ承認できる。範囲外は 403。リストが空または省略なら対象はない。
+`created_by` が `requesters` にあり、かつ `permission` が `permissions` にある場合のみ承認できる。範囲外は 403。上の各リストと配置は必須で、空配列は不可。各依頼主の `destinations` のいずれかの組に、経路決定後のワーカー名と作業場所が完全一致する必要がある。
+担当は claude / codex、tier は light / standard / deep (ジョブの省略時は standard)、権限は read_only / workspace_write から選ぶ。試行回数の上限は 1〜20。produce、new、セッション・レーン・モデル上書きなし、auto_review=false に限る。
+登録時にその依頼主の代理承認設定があれば、候補者名を `created.detail.eligible_delegates` に記録する。空なら手動承認のみ。候補者であっても承認時の方針を再検査する。記録がない過去の提案には現行の方針を適用する。
+代理承認では `basis` に `auto:` と英数字で始まる規則名(半角英数字・ピリオド・ハイフン・下線)が必要。manual、本文なし、空白だけの理由は 400。
 `require_reason` が true のとき理由の省略、空文字列、空白だけの理由は 400。
 
 ### `GET /workers`
@@ -213,9 +220,10 @@ GET /tokens
 `tokens:write` が要る。新しいトークンを作り、tokens.json に足す。ブラウザ画面の「新しいトークンを発行」が使う。
 
 ```json
-{"name": "phone", "display_name": "スマホ", "scopes": ["jobs:read", "jobs:approve"], "color": "#5b6ee1"}
+{"name": "phone", "display_name": "スマホ", "scopes": ["jobs:read", "jobs:approve"], "approve_unlimited": true, "color": "#5b6ee1"}
 ```
 
+- 承認方針は起動時と同じ検証を行う。画面の無制限承認チェックは `approve_unlimited:true` を指定する。代理承認は設定ファイルまたは API で上限を指定する。
 - `name` は必須(英数字で始まる英数字と `.` `_` `-`、64 文字まで)。`display_name`(32 文字まで、1行)と `color`(`#rrggbb`)は省略できる。`scopes` は1つ以上の既知のスコープ。
 - 応答は `201` と `{"token": "ajq_...", "info": {GET /tokens の1件と同じ形}}`。`Cache-Control: no-store` を付ける。
 - **トークンの値が返るのはこの応答の1回だけ。** サーバーは sha256 だけを tokens.json に書き、値はどこにも残さない(ログにも出さない。ログには名前・スコープ・発行した人だけを書く)。

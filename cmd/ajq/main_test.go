@@ -231,3 +231,34 @@ func TestApproveFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestTokenMigrate(t *testing.T) {
+	dir := t.TempDir()
+	in, out := filepath.Join(dir, "old.json"), filepath.Join(dir, "new.json")
+	old := `{"tokens":[{"name":"reed","scopes":["jobs:approve"],"sha256":"` + strings.Repeat("a", 64) + `"}],"colors":{"reed":"#abcdef"}}`
+	if err := os.WriteFile(in, []byte(old), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(name string) error {
+		return cmdToken([]string{"migrate", "--in", in, "--out", out, "--unlimited", name})
+	}
+	if run("other") == nil {
+		t.Fatal("implicit unlimited")
+	}
+	if err := run("reed"); err != nil {
+		t.Fatal(err)
+	}
+	if run("reed") == nil {
+		t.Fatal("overwrote output")
+	}
+	b, _ := os.ReadFile(in)
+	if string(b) != old {
+		t.Fatal("source changed")
+	}
+	b, _ = os.ReadFile(out)
+	for _, part := range []string{`"version": 1`, `"approve_unlimited": true`, "#abcdef", strings.Repeat("a", 64)} {
+		if !strings.Contains(string(b), part) {
+			t.Error("migration lost field")
+		}
+	}
+}

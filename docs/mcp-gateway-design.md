@@ -1,6 +1,6 @@
 # MCP ゲートウェイ設計(外部チャット AI からのジョブ登録)
 
-- 状態: **設計案**(2026-12-24 起票。§10 の判断事項 R1〜R10 は 2026-12-24 に、R11〜R17 は 2026-12-25 に Reed が提案どおり採用)。サーバーの承認機能(M1)とイベントの通し読み(M2)は実装済み。M1c は §5.5 と承認 CLI、重複キー・sha256 重複の拒否まで実装。§6.2 の代理承認上限と版移行は未完了。ゲートウェイは未実装。
+- 状態: **設計案**(2026-12-24 起票。§10 の判断事項 R1〜R10 は 2026-12-24 に、R11〜R17 は 2026-12-25 に Reed が提案どおり採用)。サーバーの承認機能(M1)とイベントの通し読み(M2)は実装済み。M1c のサーバー制限・承認 CLI・[版移行コマンド](operations.md#トークン設定の移行)を実装済み。実環境の移行は別作業。ゲートウェイは未実装。
 - **2026-12-24 継続レビュー(Codex、13 指摘)を反映し、R11〜R17 は 2026-12-25 に採用された。** R5・R6 と §6.3 の「専用の OS ユーザーは作らない」(R3b の一部)とは食い違うが、**新しい決定(R12・R15・R13)が優先する**。食い違いの一覧は §10.2。
   採用されたのは方針で、実装はこれからである。実施の条件は公開と段階 1 で別々である。
   - **公開(Funnel。R9・R13)**: §5.5(M1c)と §8.1 の隔離が実装され、M7 の確認(公開プロセスの隔離を含む)が通るまで行わない。
@@ -348,11 +348,14 @@ POST /jobs/{id}/approve {basis:"auto:…", reason:"…"}           Reed に承�
    ```json
    {"name": "muse",          "sha256": "…", "scopes": ["jobs:read", "jobs:create"]},
    {"name": "muse-approver", "sha256": "…", "scopes": ["jobs:read", "jobs:approve"],
-    "approve_limits": {"requesters": ["mcp-dots", "mcp-duet"], "permissions": ["read_only"], "require_reason": true}}
+    "approve_limits": {"requesters": ["mcp-dots", "mcp-duet"], "permissions": ["read_only"], "require_reason": true,
+      "destinations": {"mcp-dots": [{"target_worker":"isolated","workdir":"/work/dots"}],
+                       "mcp-duet": [{"target_worker":"isolated","workdir":"/work/duet"}]},
+      "tiers":["standard"], "agents":["codex"], "max_attempts":3}}
    ```
 
    - `approve_limits` があるトークンは、`created_by` が `requesters` にあり、`permission` が `permissions` にあるジョブだけを承認できる。外れたら 403(`forbidden`)。`require_reason` なら `reason` が空で 400。
-   - `approve_limits` が無いトークン(Reed)は今までどおり何でも承認できる。
+   - 所有者(Reed)の無制限承認には `"approve_unlimited":true` を明示する。詳細は [API 仕様](api.md) を参照。
    - **`approve_limits` を持つトークンに、登録の権限(`jobs:create`、`jobs:propose`)や `jobs:cancel`、`tokens:write`、`worker` があれば、サーバーは起動しない。** 代理承認のトークンは「読む」と「上限内で承認する」しかできない。
    - どのトークンも**自分が登録したジョブは承認できない**(`created_by == 承認者` は 403)。
    - 知らないキーがあればサーバーは起動しない(スコープと同じ扱い)。
@@ -366,7 +369,7 @@ POST /jobs/{id}/approve {basis:"auto:…", reason:"…"}           Reed に承�
    - 方針の照合は登録時と承認時の両方で行う。tokens.json を変えて再起動した後の既存の承認待ちにも、現行の方針を効かせる。
    - 承認の状態変更と `approved` の記録は今も同じトランザクション(`Store.Approve`)。これを保つことをテストで固定する。
    - 禁止スコープに `models:write` を足す(`approve_limits` を持つトークンは `jobs:read` と `jobs:approve` 以外を持てない、の形にする)。
-   - `approve_limits` の検証を厳しくする: null・空配列・未知の値・重複キーを拒否する。tokens.json の sha256 の重複(同じ秘密に別名)も拒否する(今は名前の重複だけを見ている)。起動時と `ajq token new` などの追加発行で同じ検証を通す。
+   - `approve_limits` の検証を厳しくする: null・空配列・未知の値・重複キーを拒否する。tokens.json の sha256 の重複(同じ秘密に別名)も拒否する(版1では両方を検査する)。起動時と 設定への追加保存時(単体の `ajq token new` はファイルに登録しないため、手動登録は次の起動時)で同じ検証を通す。
    - `approve_limits` を持つトークンの承認は、`basis` が `auto:<規則名>` でなければ 400(`manual` の名乗りを拒否)。空白だけの理由も拒否。
    - 古いバイナリへ戻すと `approve_limits` が無視されて無制限になりうるので、tokens.json に版を持たせ、未対応の版では起動しない形で移行する。
    - `approve_limits` が無いトークンは無制限に承認できる、という今の扱いをやめる(R14、2026-12-25 採用)。`jobs:approve` を持つトークンは、`approve_limits` か、無制限を明示する印(`"approve_unlimited": true`)のどちらかを必須にし、どちらも無ければサーバーは起動しない。Reed のトークンの tokens.json を書き換える移行が要る(M1c)。

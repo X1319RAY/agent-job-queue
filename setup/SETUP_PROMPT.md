@@ -31,7 +31,7 @@
 
 4. 手順書の、このマシンの役割に当たる手順だけを、上から順に実行する
    - 各手順の「確認」を実行して、通ったら progress.done に記録する。
-   - 設定ファイル(tokens.json、worker.json)は environment.yaml の値から作る。
+   - 設定ファイル(tokens.json、worker.json)は environment.yaml の値から作る。tokens.json のトップレベルに `"version":1` を置く。`jobs:approve` には質問票で明示した所有者の `"approve_unlimited":true` または [代理承認の上限](../docs/api.md) の片方だけを設定する。
    - 失敗したら、原因と試したことを notes に書き、私に報告して止まる。
 
 5. 最後に、手順書の「動作確認」を実行し、結果と progress.next を報告する。

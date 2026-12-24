@@ -37,7 +37,7 @@ install -D -m 0755 ajq_<版>_linux_amd64 <server.install_path>
    ```
    以後、`ajq job` は `AJQ_TOKEN_FILE=~/.config/ajq/<client name>.token` で使う。
 2. worker のトークンは、W4 で worker のマシンの上で作り、sha256 だけをここに持ってくる。
-3. AI が、name・sha256・scopes から tokens.json を作る(worker は `["worker"]`、clients は environment.yaml の scopes)。
+3. AI が、name・sha256・scopes から tokens.json を作る(worker は `["worker"]`、clients は environment.yaml の scopes)。tokens.json のトップレベルに `"version":1` を置く。`jobs:approve` には質問票で明示した所有者の `"approve_unlimited":true` または [代理承認の上限](../docs/api.md) の片方だけを設定する。
    ワーカーが2台以上になると、ジョブの `target_worker` が必須になる(依頼主の AI にも書かせる)。
    worker の sha256 が後から届いたら、追記してサーバーを再起動する。
 4. `<server.tokens_file>` に置き、本人だけが読めるようにする(`chmod 600`)。

@@ -424,6 +424,7 @@ async function issueToken(event) {
   const form = $("token-form");
   const body = { name: form.name.value.trim(), display_name: form.display_name.value.trim(),
     scopes: formScopes(form), color: form.auto_color.checked ? "" : form.color.value };
+  if (body.scopes.includes("jobs:approve")) body.approve_unlimited = true;
   const error = $("token-form-error");
   error.textContent = "";
   form.querySelector('button[type="submit"]').disabled = true;

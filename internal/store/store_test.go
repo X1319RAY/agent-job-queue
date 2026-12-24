@@ -639,3 +639,21 @@ func TestListEventsLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestApprovalEventRollback(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	j, _, err := s.CreateJob(ctx, produceJob("rollback"), "muse", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec("CREATE TRIGGER reject_approval BEFORE INSERT ON job_events WHEN NEW.type='approved' BEGIN SELECT RAISE(ABORT,'approval failed'); END"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Approve(ctx, j.ID, auth.Principal{Name: "reed"}, Approval{Basis: "manual"}); err == nil || !strings.Contains(err.Error(), "approval failed") {
+		t.Fatal(err)
+	}
+	if got, err := s.Get(ctx, j.ID); err != nil || got.State != StateAwaitingApproval {
+		t.Fatal(got.State, err)
+	}
+}

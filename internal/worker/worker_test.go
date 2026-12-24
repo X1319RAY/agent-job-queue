@@ -47,7 +47,7 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { e.st.Close() })
-	ts, err := auth.Parse([]byte(fmt.Sprintf(`{"tokens":[{"name":"win","sha256":"%s","scopes":["worker"]}]}`,
+	ts, err := auth.Parse([]byte(fmt.Sprintf(`{"version":1,"tokens":[{"name":"win","sha256":"%s","scopes":["worker"]}]}`,
 		auth.HashToken(testWorkerToken))))
 	if err != nil {
 		t.Fatal(err)

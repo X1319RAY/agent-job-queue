@@ -199,7 +199,7 @@ func (s *Store) CreateFor(ctx context.Context, nj NewJob, p auth.Principal, requ
 			nj.TargetWorker = w
 		}
 		job, created, e = insertJob(ctx, tx, s.now(), jobRow{
-			hash: digest[:], mcp: p.MCP, lane: lane, key: nj.IdempotencyKey, title: nj.Title, kind: nj.Kind, agent: nj.Agent, reviewAgent: nj.ReviewAgent,
+			delegates: p.Delegates, hash: digest[:], mcp: p.MCP, lane: lane, key: nj.IdempotencyKey, title: nj.Title, kind: nj.Kind, agent: nj.Agent, reviewAgent: nj.ReviewAgent,
 			tier: nj.Tier, model: nj.Model, mode: nj.Mode, permission: nj.Permission, workdir: nj.Workdir, prompt: nj.Prompt,
 			schema: nj.OutputSchema, artifacts: nj.ExpectedArtifacts, state: state,
 			maxAttempts: nj.MaxAttempts, session: nj.AgentSessionID, autoReview: autoReview,
@@ -211,6 +211,7 @@ func (s *Store) CreateFor(ctx context.Context, nj NewJob, p auth.Principal, requ
 }
 
 type jobRow struct {
+	delegates                                                                             map[string]*auth.ApproveLimits
 	hash                                                                                  []byte
 	mcp                                                                                   bool
 	lane, op                                                                              string
@@ -260,11 +261,25 @@ func insertJob(ctx context.Context, tx *sql.Tx, now int64, r jobRow) (Job, bool,
 		j, err := scanJob(tx.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobs WHERE created_by=? AND request_key=?`, r.createdBy, r.key))
 		return j, false, err
 	}
-	if err := addEvent(ctx, tx, now, id.String(), "created", "", r.state, 0, r.createdBy, nil); err != nil {
+	j, err := getJob(ctx, tx, id.String())
+	if err != nil {
 		return Job{}, false, err
 	}
-	j, err := getJob(ctx, tx, id.String())
-	return j, true, err
+	var detail any
+	if r.state == StateAwaitingApproval && len(r.delegates) > 0 {
+		eligible := []string{}
+		for name, l := range r.delegates {
+			if permits(l, j) {
+				eligible = append(eligible, name)
+			}
+		}
+		slices.Sort(eligible)
+		detail = map[string]any{"eligible_delegates": eligible}
+	}
+	if err := addEvent(ctx, tx, now, id.String(), "created", "", r.state, 0, r.createdBy, detail); err != nil {
+		return Job{}, false, err
+	}
+	return j, true, nil
 }
 
 type Approval struct {
@@ -284,10 +299,23 @@ func (s *Store) Approve(ctx context.Context, id string, actor auth.Principal, de
 			return ErrForbidden
 		}
 		if limits := actor.ApproveLimits; limits != nil {
-			if !slices.Contains(limits.Requesters, j.CreatedBy) || !slices.Contains(limits.Permissions, j.Permission) {
+			if !permits(limits, j) {
 				return ErrForbidden
 			}
-			if limits.RequireReason && strings.TrimSpace(detail.Reason) == "" {
+			// Legacy proposals have no registration snapshot. Always apply current limits.
+			var eligible bool
+			if err := tx.QueryRowContext(ctx, `SELECT json_extract(detail,'$.eligible_delegates') IS NULL OR EXISTS
+ (SELECT 1 FROM json_each(job_events.detail,'$.eligible_delegates') WHERE value=?)
+ FROM job_events WHERE job_id=? AND type='created' ORDER BY id LIMIT 1`, actor.Name, id).Scan(&eligible); err != nil {
+				return err
+			}
+			if !eligible {
+				return ErrForbidden
+			}
+			if !autoBasis.MatchString(detail.Basis) {
+				return validationErr("basis must be auto:<rule>")
+			}
+			if (limits.RequireReason || detail.Reason != "") && strings.TrimSpace(detail.Reason) == "" {
 				return validationErr("reason is required")
 			}
 		}
@@ -786,4 +814,16 @@ func (s *Store) reapTx(ctx context.Context, tx *sql.Tx, now int64) (int, error) 
 		}
 	}
 	return len(expired), nil
+}
+
+var autoBasis = regexp.MustCompile(`^auto:[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+
+func permits(l *auth.ApproveLimits, j Job) bool {
+	tier := j.Tier
+	if tier == "" {
+		tier = "standard"
+	}
+	return j.Kind == KindProduce && j.Mode == ModeNew && j.AgentSessionID == "" && j.LaneID == "" && j.LaneOp == "" && j.GenerationID == "" && j.Model == "" && !j.AutoReview && j.MaxAttempts <= l.MaxAttempts &&
+		slices.Contains(l.Requesters, j.CreatedBy) && slices.Contains(l.Permissions, j.Permission) && slices.Contains(l.Agents, j.Agent) && slices.Contains(l.Tiers, tier) &&
+		slices.Contains(l.Destinations[j.CreatedBy], auth.Destination{TargetWorker: j.TargetWorker, Workdir: j.Workdir})
 }

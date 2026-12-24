@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -37,13 +38,23 @@ var knownScopes = map[string]bool{
 
 var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
 
+type Destination struct {
+	TargetWorker string `json:"target_worker"`
+	Workdir      string `json:"workdir"`
+}
+
 type ApproveLimits struct {
-	Requesters    []string `json:"requesters"`
-	Permissions   []string `json:"permissions"`
-	RequireReason bool     `json:"require_reason"`
+	Destinations  map[string][]Destination `json:"destinations"`
+	Agents        []string                 `json:"agents"`
+	Tiers         []string                 `json:"tiers"`
+	MaxAttempts   int                      `json:"max_attempts"`
+	Requesters    []string                 `json:"requesters"`
+	Permissions   []string                 `json:"permissions"`
+	RequireReason bool                     `json:"require_reason"`
 }
 
 type Principal struct {
+	Delegates     map[string]*ApproveLimits
 	MCP           bool
 	MaxPending    int
 	ApproveLimits *ApproveLimits
@@ -107,14 +118,16 @@ type TokenStore struct {
 }
 
 type fileFormat struct {
-	Tokens []struct {
-		Profile       json.RawMessage `json:"profile"`
-		MaxPending    int             `json:"max_pending"`
-		ApproveLimits json.RawMessage `json:"approve_limits"`
-		Name          string          `json:"name"`
-		DisplayName   string          `json:"display_name"`
-		SHA256        string          `json:"sha256"`
-		Scopes        []string        `json:"scopes"`
+	Version int `json:"version"`
+	Tokens  []struct {
+		ApproveUnlimited *bool           `json:"approve_unlimited"`
+		Profile          json.RawMessage `json:"profile"`
+		MaxPending       int             `json:"max_pending"`
+		ApproveLimits    json.RawMessage `json:"approve_limits"`
+		Name             string          `json:"name"`
+		DisplayName      string          `json:"display_name"`
+		SHA256           string          `json:"sha256"`
+		Scopes           []string        `json:"scopes"`
 	} `json:"tokens"`
 	// Colors sets badge colours by name (a requester or worker token, or an
 	// agent such as claude). The UI picks a colour for any name not here.
@@ -164,6 +177,9 @@ func parse(b []byte) ([]entry, map[string]string, error) {
 	if err := decodeStrict(b, &f); err != nil {
 		return nil, nil, fmt.Errorf("tokens file: %w", err)
 	}
+	if f.Version != 1 {
+		return nil, nil, fmt.Errorf("tokens file: version 1 required")
+	}
 	if len(f.Tokens) == 0 {
 		return nil, nil, fmt.Errorf("tokens file: no tokens defined")
 	}
@@ -204,8 +220,8 @@ func parse(b []byte) ([]entry, map[string]string, error) {
 			if err := decodeStrict(t.ApproveLimits, &p.ApproveLimits); err != nil {
 				return nil, nil, fmt.Errorf("tokens file: %s: approve_limits: %w", t.Name, err)
 			}
-			if p.ApproveLimits == nil {
-				return nil, nil, fmt.Errorf("tokens file: %s: approve_limits must be an object", t.Name)
+			if p.ApproveLimits == nil || !p.ApproveLimits.valid() {
+				return nil, nil, fmt.Errorf("tokens file: %s: invalid approve_limits", t.Name)
 			}
 		}
 		for _, s := range t.Scopes {
@@ -217,6 +233,13 @@ func parse(b []byte) ([]entry, map[string]string, error) {
 			}
 			p.Scopes[s] = true
 		}
+		if t.ApproveUnlimited != nil {
+			if !*t.ApproveUnlimited || !p.Has(ScopeApprove) || p.ApproveLimits != nil {
+				return nil, nil, fmt.Errorf("tokens file: %s: approve_unlimited must be true and requires jobs:approve without limits", t.Name)
+			}
+		} else if p.Has(ScopeApprove) && p.ApproveLimits == nil {
+			return nil, nil, fmt.Errorf("tokens file: %s: jobs:approve requires approve_limits or approve_unlimited:true", t.Name)
+		}
 		if p.MCP && (len(p.Scopes) != 2 || !p.Has(ScopeRead) || !p.Has(ScopePropose) || p.ApproveLimits != nil) {
 			return nil, nil, fmt.Errorf("invalid mcp scopes")
 		}
@@ -224,6 +247,18 @@ func parse(b []byte) ([]entry, map[string]string, error) {
 			return nil, nil, fmt.Errorf("tokens file: %s: display_name must be one line of at most 32 characters", t.Name)
 		}
 		entries = append(entries, entry{principal: p, displayName: strings.TrimSpace(t.DisplayName), hash: h})
+	}
+	for i := range entries {
+		p := &entries[i].principal
+		for _, e := range entries {
+			a := e.principal
+			if a.Has(ScopeApprove) && a.ApproveLimits != nil && slices.Contains(a.ApproveLimits.Requesters, p.Name) {
+				if p.Delegates == nil {
+					p.Delegates = map[string]*ApproveLimits{}
+				}
+				p.Delegates[a.Name] = a.ApproveLimits
+			}
+		}
 	}
 	colors := map[string]string{}
 	for name, c := range f.Colors {
@@ -369,6 +404,9 @@ func checkKeys(d *json.Decoder) error {
 	if err != nil {
 		return err
 	}
+	if tok == nil {
+		return fmt.Errorf("null is not allowed")
+	}
 	if tok != json.Delim('{') && tok != json.Delim('[') {
 		return nil
 	}
@@ -383,7 +421,7 @@ func checkKeys(d *json.Decoder) error {
 			if !ok {
 				return fmt.Errorf("invalid key")
 			}
-			name = strings.ToLower(name)
+			name = strings.ToUpper(strings.ToLower(name)) // include Unicode aliases of ASCII keys
 			if seen[name] {
 				return fmt.Errorf("duplicate JSON key")
 			}
@@ -395,4 +433,34 @@ func checkKeys(d *json.Decoder) error {
 	}
 	_, err = d.Token()
 	return err
+}
+
+func (l *ApproveLimits) valid() bool {
+	if len(l.Requesters) == 0 || len(l.Requesters) != len(l.Destinations) || l.MaxAttempts < 1 || l.MaxAttempts > 20 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, r := range l.Requesters {
+		if !nameRE.MatchString(r) || seen[r] || len(l.Destinations[r]) == 0 {
+			return false
+		}
+		seen[r] = true
+		for _, d := range l.Destinations[r] {
+			if !nameRE.MatchString(d.TargetWorker) || strings.TrimSpace(d.Workdir) == "" {
+				return false
+			}
+		}
+	}
+	allowed := func(values []string, options ...string) bool {
+		if len(values) == 0 {
+			return false
+		}
+		for _, v := range values {
+			if !slices.Contains(options, v) {
+				return false
+			}
+		}
+		return true
+	}
+	return allowed(l.Permissions, "read_only", "workspace_write") && allowed(l.Tiers, "light", "standard", "deep") && allowed(l.Agents, "claude", "codex")
 }
