@@ -440,33 +440,35 @@ R18 の対象はゲートウェイだけです。Reed が DW にログイン不�
 
 ### Reed が行う登録と失効
 
-以下は Reed が専用 UID で実行する例です。AI や Muse には作成を依頼しません。設定例の許可リストは空です。契約・管理画面・通信条件を確認後、Claude.ai のみ `https://claude.ai/api/mcp/auth_callback` を allowed_redirect_uris に完全一致で設定します。allowed_origins には確認した HTTPS Origin だけを追加します。ChatGPT は無効のままです。
+以下は管理権限を持つ Reed が自分のシェルから実行する例です。各コマンドに `sudo -u ajq-mcp --` を付けて実行先の UID を指定します。専用ユーザーのログインや専用ユーザー自身の sudo 権限は不要です。AI や Muse には作成を依頼しません。設定例の許可リストは空です。契約・管理画面・通信条件を確認後、Claude.ai のみ `https://claude.ai/api/mcp/auth_callback` を allowed_redirect_uris に完全一致で設定します。allowed_origins には確認した HTTPS Origin だけを追加します。ChatGPT は無効のままです。
+
+サービスの初回起動で作られる /var/lib/ajq-mcp (0700) を使います。mcp.db、SQLite の -wal・-shm、oauth.json、connect.json の所有者はすべて ajq-mcp です。root で直接 CLI を実行しないでください。稼働中も同じローカル DB を指定できます。WAL を使用し、書き込みの競合時は最大10秒待ちます。エラーの場合は成功とみなさず、所有者と競合を確認します。
 
 事前登録なら Reed が次の手順で client_secret を作成し、非公開の JSON から client_id とともにコネクタの設定画面へ入力します。DCR なら client_registration に dcr を許可し、new --oauth-client の行を省いて登録後24時間以内に一覧を確認します。
 
 ```sh
-cd /var/lib/ajq-mcp
-umask 077
+state=/var/lib/ajq-mcp
 cfg=/etc/ajq-mcp/mcp.json
 ajq=/usr/local/libexec/ajq-mcp/ajq
-"$ajq" mcp client new dots --oauth-client --out oauth.json --config "$cfg" --db mcp.db
-"$ajq" mcp client list --config "$cfg" --db mcp.db
+sudo -u ajq-mcp -- "$ajq" mcp client new dots --oauth-client --out "$state/oauth.json" --config "$cfg" --db "$state/mcp.db"
+sudo -u ajq-mcp -- "$ajq" mcp client list --config "$cfg" --db "$state/mcp.db"
 ```
 
 一覧は登録 ID、参加者、転送先、秘密の有無を返します。Reed が接続先の登録 ID と転送先を照合し、下の CLIENT_ID を置き換えて接続コードを作ります。認可画面で Reed が入力します。10分間有効で使い捨て、同じ ID で再発行すると旧コードは失効します。いずれの new も新規ファイル(0600)にだけ値を書き、標準出力は秘密値の SHA-256 のみです。使用後はファイルを安全に削除します。
 
 ```sh
-"$ajq" mcp client new dots --client-id CLIENT_ID --out connect.json --config "$cfg" --db mcp.db
+sudo -u ajq-mcp -- "$ajq" mcp client new dots --client-id CLIENT_ID --out "$state/connect.json" --config "$cfg" --db "$state/mcp.db"
 ```
 
-切断時は `"$ajq" mcp client revoke dots --config "$cfg" --db mcp.db` で参加者の接続コードと認可を失効させます。登録自体は残ります。継続停止には設定の当該参加者に disabled=true を指定します。管理コマンドは上流停止中にも使えます。DB の指定を誤ると別の DB が作られるため、サービスと同じパスを確認してください。
+切断時は `sudo -u ajq-mcp -- "$ajq" mcp client revoke dots --config "$cfg" --db "$state/mcp.db"` で参加者の接続コードと認可を失効させます。登録自体は残ります。設定にない参加者名はエラーです。disabled の参加者も設定から削除する前に失効できます。継続停止には設定の当該参加者に disabled=true を指定します。管理コマンドは上流停止中にも使えます。DB の指定を誤ると別の DB が作られるため、サービスと同じパスを確認してください。
 
 ### Reed が行う写しの公開
 
-実行承認と公開判断は別です。Reed が宛先、ジョブ ID、元の試行番号を照合し、外部に渡せる部分だけを UTF-8 の reviewed.txt に書きます。下の JOB_ID と試行番号を置き換えます。CLI は上流との照合を行いません。
+実行承認と公開判断は別です。Reed が宛先、ジョブ ID、元の試行番号を照合し、外部に渡せる部分だけを UTF-8 の reviewed.txt に書きます。Reed の作業場所から次の install で専用 UID 所有のコピーを置きます。下の JOB_ID と試行番号を置き換えます。CLI は上流との照合を行いません。
 
 ```sh
-"$ajq" mcp publish JOB_ID --client dots --attempt 1 --from-file reviewed.txt --config "$cfg" --db mcp.db
+sudo install -o ajq-mcp -g ajq-mcp -m 0600 -- reviewed.txt "$state/reviewed.txt"
+sudo -u ajq-mcp -- "$ajq" mcp publish JOB_ID --client dots --attempt 1 --from-file "$state/reviewed.txt" --config "$cfg" --db "$state/mcp.db"
 ```
 
 専用 DB に写し、SHA-256、登録時刻、元の試行を記録します。同じ参加者・ジョブへの再登録は上書きです。外部には先頭8,000文字まで返します。

@@ -103,7 +103,13 @@ func openGateway(ctx context.Context, path, dbPath string, local bool) (*Gateway
 	if e != nil {
 		return nil, e
 	}
-	g.db, e = sql.Open("sqlite", dbPath)
+	// CLI and server share this file. Reserve the writer before reading a grant
+	// so a concurrent commit cannot invalidate a deferred transaction's snapshot.
+	q := url.Values{}
+	q.Add("_pragma", "busy_timeout(10000)")
+	q.Add("_pragma", "journal_mode(WAL)")
+	q.Set("_txlock", "immediate")
+	g.db, e = sql.Open("sqlite", "file:"+dbPath+"?"+q.Encode())
 	if e != nil {
 		return nil, e
 	}

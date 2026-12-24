@@ -99,6 +99,9 @@ func (g *Gateway) ConnectionCode(owner, id string) (string, error) {
 }
 
 func (g *Gateway) Revoke(owner string) error {
+	if !slices.ContainsFunc(g.cfg.Clients, func(c Client) bool { return c.Name == owner }) {
+		return errors.New("unknown MCP participant")
+	}
 	tx, e := g.db.Begin()
 	if e != nil {
 		return e

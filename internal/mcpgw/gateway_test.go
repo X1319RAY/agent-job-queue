@@ -387,3 +387,56 @@ func TestDisabled(t *testing.T) {
 	defer g.Close()
 	expect(t, g, create, input, "permission_not_allowed")
 }
+
+func TestSharedGatewayDB(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/whoami" {
+			fmt.Fprint(w, who)
+			return
+		}
+		w.WriteHeader(403)
+	}))
+	defer s.Close()
+	configPath, dbPath := fixture(t, s.URL)
+	server, err := Open(t.Context(), configPath, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	admin, err := OpenLocal(t.Context(), configPath, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	for _, g := range []*Gateway{server, admin} {
+		var mode string
+		var timeout int
+		if err := g.db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil || mode != "wal" {
+			t.Errorf("journal mode %q: %v", mode, err)
+		}
+		if err := g.db.QueryRow("PRAGMA busy_timeout").Scan(&timeout); err != nil || timeout != 10000 {
+			t.Errorf("timeout %d: %v", timeout, err)
+		}
+	}
+	tx, err := server.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("DELETE FROM grants"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- admin.Revoke("dots") }()
+	select {
+	case err := <-done:
+		t.Fatalf("revoke returned while locked: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
