@@ -33,3 +33,6 @@ Thumbs.db
 
 # Local Claude settings
 .claude/settings.local.json
+
+# Local drafts (proposals, notes): never commit
+drafts/*
