@@ -91,8 +91,8 @@ review と fix のジョブは、ルートの `title`(一覧に出る1行の説�
 
 1 回の試行の流れ(`internal/worker/worker.go`):
 
-1. outbox を送り直してから claim する。(実行先は、登録時に `target_worker` として決まっている。省かれたときは、サーバーが tokens.json の `workdirs` から1つに決める。)claim には `allowed_workdirs`(とシンボリックリンクを解決した形)を付け、サーバーはその中に `workdir` があるジョブだけを渡す(パスの文字列で比較)。
-2. 作業ディレクトリを確認する: 絶対パスで、存在し、シンボリックリンクを解決した後で `allowed_workdirs` の中にあること。
+1. outbox を送り直し、ローカル設定ファイルの最新の `allowed_workdirs` を読み込んでから claim する。読み込みや検証に失敗した場合は claim せずログに理由を記録する。(実行先は、登録時に `target_worker` として決まっている。省かれたときは、サーバーが tokens.json の `workdirs` から1つに決める。)claim には `allowed_workdirs`(とシンボリックリンクを解決した形)を付け、サーバーはその中に `workdir` があるジョブだけを渡す(パスの文字列で比較)。
+2. 最新の `allowed_workdirs` を再度読み込み、作業ディレクトリを確認する(プロセス起動直前にも再確認する。実行中のジョブは設定変更で中断しない): 絶対パスで、存在し、シンボリックリンクを解決した後で `allowed_workdirs` の中にあること。
 3. `workspace_write` のときだけ、成果物ディレクトリ `<artifacts_dir>/<job_id>/attempt-<n>/` を作る。
 4. セッションID: resume ならジョブの値。Claude の new ならワーカーが UUID を決める。Codex の new は出力の `thread.started` から読む。
    IDがあれば、セッションごとの排他ロック(`O_EXCL` のロックファイル)を取る。取れなければ `session_busy`。

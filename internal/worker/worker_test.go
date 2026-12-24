@@ -389,3 +389,73 @@ func TestResolvedModelFallback(t *testing.T) {
 		t.Fatal(err, result)
 	}
 }
+
+func TestReloadAllowedWorkdirs(t *testing.T) {
+	e := setup(t)
+	t.Setenv("AJQ_TOKEN", "dummy")
+	p := filepath.Join(t.TempDir(), "worker.json")
+	other := t.TempDir()
+	write := func(roots ...string) {
+		t.Helper()
+		b, err := json.Marshal(FileConfig{ServerURL: "http://x", AllowedWorkdirs: roots})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, b, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(e.workdir)
+	cfg, err := LoadConfig(p, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Preserve the fixture's client and fake CLI while using the loaded config source.
+	e.w.cfg.configPath = cfg.configPath
+	ctx := context.Background()
+	j := e.create(t, func(n *store.NewJob) { n.Workdir = other })
+	if got, err := e.w.claim(ctx, nil); err != nil || got != nil {
+		t.Fatalf("initial claim: %v %v", got, err)
+	}
+	write(e.workdir, other)
+	got, err := e.w.claim(ctx, nil)
+	if err != nil || got == nil || got.ID != j.ID {
+		t.Fatalf("added root claim: %v %v", got, err)
+	}
+	var body struct {
+		Allowed []string `json:"allowed_workdirs"`
+	}
+	if err := json.Unmarshal([]byte(e.claim.Load().(string)), &body); err != nil || !slices.Equal(body.Allowed, []string{e.workdir, other}) {
+		t.Fatalf("reported roots: %v %v", body.Allowed, err)
+	}
+	write(e.workdir)
+	_, failure, _ := e.w.execute(ctx, *got, "", "", "")
+	if failure == nil || failure.class != "forbidden_workdir" {
+		t.Fatalf("removed root: %v", failure)
+	}
+	for _, broken := range []string{"{", "{}{}", "{}", `{"allowed_workdirs":["relative"]}`, `{"allowed_workdirs":[]}`} {
+		if err := os.WriteFile(p, []byte(broken), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := e.w.claim(ctx, nil); err == nil || got != nil {
+			t.Fatalf("broken config claim: %v %v", got, err)
+		}
+		_, failure, _ := e.w.execute(ctx, *got, "", "", "")
+		if failure == nil {
+			t.Fatal("broken config allowed execution")
+		}
+	}
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.w.claim(ctx, nil); err == nil || got != nil {
+		t.Fatalf("missing config claim: %v %v", got, err)
+	}
+	write(e.workdir)
+	if _, err := e.w.claim(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(e.claim.Load().(string)), &body); err != nil || !slices.Equal(body.Allowed, []string{e.workdir}) {
+		t.Fatalf("reported removal: %v %v", body.Allowed, err)
+	}
+}

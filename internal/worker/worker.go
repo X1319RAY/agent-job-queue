@@ -31,6 +31,7 @@ import (
 )
 
 type Config struct {
+	configPath        string // local configuration source, when loaded from a file
 	Client            *client.Client
 	Adapters          map[string]adapter.Adapter // agent name -> adapter
 	Timeouts          map[string]time.Duration   // agent name -> process timeout
@@ -191,7 +192,11 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 // claim flushes the outbox, then claims one job with one of perms (nil: any).
 func (w *Worker) claim(ctx context.Context, perms []string) (*store.Job, error) {
 	w.FlushOutbox(ctx)
-	return w.cfg.Client.Claim(ctx, w.agents, perms, claimRoots(w.cfg.AllowedWorkdirs), w.cfg.AllowedWorkdirs)
+	roots, err := w.allowedWorkdirs()
+	if err != nil {
+		return nil, err
+	}
+	return w.cfg.Client.Claim(ctx, w.agents, perms, claimRoots(roots), roots)
 }
 
 // failure is reported with error_class; result may carry partial output.
@@ -246,7 +251,7 @@ func (w *Worker) execute(ctx context.Context, j store.Job, attemptDir, finalDir,
 	if !ok {
 		return nil, &failure{class: "unsupported_agent", msg: "no adapter for agent " + j.Agent}, false
 	}
-	if err := checkWorkdir(j.Workdir, w.cfg.AllowedWorkdirs); err != nil {
+	if err := w.checkCurrentWorkdir(j.Workdir); err != nil {
 		return nil, &failure{class: "forbidden_workdir", msg: err.Error()}, false
 	}
 	if err := os.MkdirAll(logDir, 0o700); err != nil {
@@ -308,6 +313,10 @@ func (w *Worker) execute(ctx context.Context, j store.Job, attemptDir, finalDir,
 	}
 	env := append(os.Environ(),
 		"AJQ_JOB_ID="+j.ID, fmt.Sprintf("AJQ_ATTEMPT=%d", j.Attempt), "AJQ_ARTIFACT_DIR="+artDir)
+	if err := w.checkCurrentWorkdir(j.Workdir); err != nil {
+		stopHB()
+		return nil, &failure{class: "forbidden_workdir", msg: err.Error()}, false
+	}
 	pr := runProcess(timeoutCtx, cmd, env, logDir, onStart)
 	stopHB()
 	hbWG.Wait()
@@ -457,6 +466,36 @@ func splitSignal(text string) (string, *store.SessionSignal) {
 	}
 	sig.Rotate = true
 	return strings.TrimRight(v[:i], "\r\n"), &sig
+}
+
+// allowedWorkdirs reads a fresh snapshot at each decision point. Failed
+// reads never fall back to the startup allowlist.
+func (w *Worker) allowedWorkdirs() ([]string, error) {
+	roots := w.cfg.AllowedWorkdirs
+	if w.cfg.configPath != "" {
+		fc, err := readFileConfig(w.cfg.configPath)
+		if err != nil {
+			return nil, fmt.Errorf("reload worker config: %w", err)
+		}
+		roots = fc.AllowedWorkdirs
+	}
+	if len(roots) == 0 {
+		return nil, fmt.Errorf("allowed_workdirs must list at least one directory")
+	}
+	for _, root := range roots {
+		if !filepath.IsAbs(root) {
+			return nil, fmt.Errorf("allowed_workdirs must contain absolute paths: %q", root)
+		}
+	}
+	return roots, nil
+}
+
+func (w *Worker) checkCurrentWorkdir(workdir string) error {
+	roots, err := w.allowedWorkdirs()
+	if err != nil {
+		return err
+	}
+	return checkWorkdir(workdir, roots)
 }
 
 // claimRoots is what the worker tells the server it may run in: each allowed

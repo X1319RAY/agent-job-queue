@@ -3,6 +3,7 @@ package worker
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -41,17 +42,33 @@ type FileConfig struct {
 	} `json:"codex"`
 }
 
-// LoadConfig reads a FileConfig and builds a worker Config.
-func LoadConfig(path string, logger *slog.Logger) (Config, error) {
+// readFileConfig parses the local file without loading credentials or rebuilding adapters.
+func readFileConfig(path string) (FileConfig, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return Config{}, err
+		return FileConfig{}, err
 	}
 	var fc FileConfig
 	dec := json.NewDecoder(strings.NewReader(string(b)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&fc); err != nil {
-		return Config{}, fmt.Errorf("%s: %w", path, err)
+		return FileConfig{}, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := dec.Decode(new(any)); err != io.EOF {
+		return FileConfig{}, fmt.Errorf("%s: unexpected content after configuration", path)
+	}
+	return fc, nil
+}
+
+// LoadConfig reads a FileConfig and builds a worker Config.
+func LoadConfig(path string, logger *slog.Logger) (Config, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return Config{}, err
+	}
+	fc, err := readFileConfig(path)
+	if err != nil {
+		return Config{}, err
 	}
 	token := os.Getenv("AJQ_TOKEN")
 	if token == "" && fc.TokenFile != "" {
@@ -68,6 +85,7 @@ func LoadConfig(path string, logger *slog.Logger) (Config, error) {
 		return Config{}, fmt.Errorf("server_url is required")
 	}
 	cfg := Config{
+		configPath:          path,
 		Client:              client.New(fc.ServerURL, token),
 		Adapters:            map[string]adapter.Adapter{},
 		Timeouts:            map[string]time.Duration{},
