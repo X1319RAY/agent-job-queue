@@ -31,6 +31,21 @@
 | U-S4 | 中断された試行(プロセスツリーを止めた)の後でも、履歴ファイルが壊れずに再開できるか | 失敗したら §8.1 / 通常の再試行で扱う。実機でタイムアウトさせて確かめる |
 | U-S5 | Codex の `exec resume` で、作業ディレクトリが違っても再開できるか(セッションの保存先がディレクトリによらない) | Codex でもレーンを作業ディレクトリに固定する(安全側)。確認できれば緩めてよい |
 
+## MCP ゲートウェイの未確認事項
+
+設計: [mcp-gateway-design.md](mcp-gateway-design.md)(未実装)。2026-12-24 の設計作業(初回と修正)では Web の取得・検索・GitHub の読み取りが許可されず、MCP 仕様 2025-11-25 の Transports と Authorization 以外は読めていない。
+下の項目は実装計画の M0(Web の取得を許可した調査ジョブ)で確かめる。項目ごとの仮定と確認先は設計書 §11.2。
+
+| # | 前提 | 扱い |
+| --- | --- | --- |
+| U-M1 | 対象とする MCP 仕様の版は 2025-11-25(それより新しい版があるかは未確認) | 実装前に仕様の一覧を確かめる |
+| U-M2 | 公式 Go SDK(`github.com/modelcontextprotocol/go-sdk`)の版、ライセンス、Streamable HTTP サーバーとステートレスモード、認可の補助 | M4 の最初に確認し、採用するなら ADR を書く。満たさなければ標準ライブラリで書く |
+| U-M3 | ChatGPT・Claude.ai のコネクタが Streamable HTTP を話す(旧 HTTP+SSE だけではない) | Streamable HTTP だけ実装する |
+| U-M4 | コネクタが送る `Origin` ヘッダーの値(送らない可能性もある) | 許可リストを設定で持つ。ヘッダーが無ければ通す(仕様どおり) |
+| U-M5 | Claude.ai のカスタムコネクタの認証方式(OAuth と DCR、クライアント ID とシークレットの手入力、固定ヘッダーの可否)、コールバック URL(`https://claude.ai/api/mcp/auth_callback` は記憶による)、書き込みツールの利用条件、必要なプラン | 事前登録と DCR を実装し、設定 `client_registration` で選ぶ。redirect_uri は設定の許可リスト |
+| U-M6 | ChatGPT のコネクタ(開発者モード、Apps SDK)の認証方式(DCR、CIMD、固定キー)、書き込みツールの扱い(確認の表示)、必要なプランやベータの条件、コールバック URL | 同上 |
+| U-M7 | Client ID Metadata Documents に対応したコネクタがあるか | 初期は事前登録と DCR。CIMD は対応が確認できてから |
+
 ## 試運転で確認できた事実
 
 2026-12-22 にローカルのヘルプで Claude Code 2.1.353 の `--session-id` / `--resume`、codex-cli 0.166.0 の `exec resume --output-schema` を確認した。外部送信を伴う会話は実行していない。U-S1〜U-S5 は未確認。
