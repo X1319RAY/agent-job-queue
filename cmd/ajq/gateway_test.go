@@ -17,7 +17,8 @@ func TestGatewayCLI(t *testing.T) {
 		t.Fatal(e)
 	}
 	b = bytes.ReplaceAll(b, []byte("/etc/ajq-mcp/dots.token"), []byte("missing-test-token"))
-	if e = os.WriteFile(cfg, bytes.Replace(b, []byte(`"allowed_redirect_uris": []`), []byte(`"allowed_redirect_uris": ["https://claude.ai/api/mcp/auth_callback"]`), 1), 0600); e != nil {
+	b = bytes.Replace(b, []byte(`"allowed_redirect_uris": []`), []byte(`"allowed_redirect_uris": ["https://claude.ai/api/mcp/auth_callback"]`), 1)
+	if e = os.WriteFile(cfg, b, 0600); e != nil {
 		t.Fatal(e)
 	}
 	var log bytes.Buffer
@@ -68,11 +69,24 @@ func TestGatewayCLI(t *testing.T) {
 	if e = db.QueryRow("select count(*) from publications where client='dots' and attempt=2 and not exists(select 1 from oauth_clients where connect is not null)").Scan(&n); e != nil || n != 1 {
 		t.Fatal("publish/revoke", e)
 	}
+	must("client", "new", "dots", "--client-id", id, "--out", d+"/renewed")
+	checkCode := func(want bool) {
+		t.Helper()
+		var present bool
+		if err := db.QueryRow("SELECT connect IS NOT NULL FROM oauth_clients WHERE id=?", id).Scan(&present); err != nil || present != want {
+			t.Fatalf("connection code present=%v, want %v, err=%v", present, want, err)
+		}
+	}
+	checkCode(true)
 	disabled := bytes.Replace(b, []byte(`"name": "dots"`), []byte(`"name":"dots","disabled":true`), 1)
 	if err := os.WriteFile(cfg, disabled, 0600); err != nil {
 		t.Fatal(err)
 	}
+	if run("client", "new", "dots", "--client-id", id, "--out", d+"/blocked") == nil {
+		t.Fatal("disabled participant obtained a new code")
+	}
 	must("client", "revoke", "dots")
+	checkCode(false)
 	if err := os.WriteFile(cfg, b, 0600); err != nil {
 		t.Fatal(err)
 	}
