@@ -1,4 +1,4 @@
-// Browser UI for the ajq queue: list, detail, approve, cancel and submit, each
+// Browser UI for AJQ: list, detail, approve, cancel and submit, each
 // offered only when the token holds the scope. Text from jobs is untrusted: it
 // is only ever written with textContent, never as HTML.
 "use strict";
@@ -10,7 +10,7 @@ const MAX_LIST_LIMIT = 1000;
 const view = { expanded: new Set(), pages: 1, state: "", root: "", search: "", selected: "", timer: null, busy: false, me: null,
   lanes: [], laneTab: false, laneID: "", jobs: [], byId: new Map(), agents: [], workers: [], tokens: [], worker: "*", pending: 0 };
 const TERMINAL = new Set(["succeeded", "dead", "cancelled"]);
-const KNOWN_AGENTS = ["claude", "codex", "agy"];
+const KNOWN_AGENTS = ["agy", "claude", "codex"]; // Antigravity, Claude, Codex: the order every list uses
 const STATE = {
   awaiting_approval: { label: "state.awaiting_approval", icon: "!" },
   retrying: { label: "state.retrying", icon: "↻" },
@@ -176,7 +176,14 @@ function workerName(name) {
 // else "" (any worker that has the agent may take it).
 function jobWorker(j) { return j.lease_owner || j.target_worker || ""; }
 
-function agentName(a) { return a ? a.charAt(0).toUpperCase() + a.slice(1) : ""; }
+const AGENT_NAMES = { agy: "Antigravity" };
+function agentName(a) { return a ? AGENT_NAMES[a] || a.charAt(0).toUpperCase() + a.slice(1) : ""; }
+
+// agentList names agents in KNOWN_AGENTS order, unknown ones after.
+function agentList(agents) {
+  const rank = (a) => (KNOWN_AGENTS.indexOf(a) + KNOWN_AGENTS.length + 1) % (KNOWN_AGENTS.length + 1);
+  return [...agents].sort((a, b) => rank(a) - rank(b)).map(agentName).join(t("agent.separator"));
+}
 
 function envLabel(j) {
   const w = jobWorker(j);
@@ -186,7 +193,7 @@ function envLabel(j) {
 function envTitle(j) {
   if (j.lease_owner) return t("worker.ran", { worker: j.lease_owner }) + (j.target_worker ? t("worker.target", { worker: j.target_worker }) : "");
   if (j.target_worker) return t("worker.assigned", { worker: j.target_worker });
-  return t("worker.any_agent", { agent: j.agent });
+  return t("worker.any_agent", { agent: agentName(j.agent) });
 }
 
 // whoCanRun says whether a connected worker can run a job for agent, aimed at
@@ -194,15 +201,16 @@ function envTitle(j) {
 // last started, so a worker that has not polled yet counts as disconnected.
 // isNew: a new job needs a target when several workers are registered; an
 // older job without one still runs on any worker that takes it.
-function whoCanRun(agent, target, isNew) {
+function whoCanRun(id, target, isNew) {
   const label = (w) => w.display_name;
+  const agent = agentName(id);
   if (target) {
     const w = view.workers.find((x) => x.name === target);
     if (!w || !w.online) return { ok: false, text: t("worker.disconnected", { worker: w ? label(w) : target }) };
-    if (!w.agents.includes(agent)) return { ok: false, text: t("worker.unsupported", { worker: label(w), agent }) };
+    if (!w.agents.includes(id)) return { ok: false, text: t("worker.unsupported", { worker: label(w), agent }) };
     return { ok: true, text: t("worker.can_run", { worker: label(w) }) };
   }
-  const able = view.workers.filter((w) => w.online && w.agents.includes(agent));
+  const able = view.workers.filter((w) => w.online && w.agents.includes(id));
   if (isNew && view.workers.length > 1) return { ok: false, text: t("worker.multiple") +
     (able.length ? t("worker.connected_list", { agent, workers: able.map(label).join(t("list.separator")) }) : t("sentence.end")) };
   if (!able.length) return { ok: false, text: t("worker.no_agent", { agent }) };
@@ -213,11 +221,11 @@ function renderWorkers() {
   const box = $("workers");
   box.replaceChildren(...view.workers.map((w) => el("span", {
     class: "agent " + (w.online ? "ok" : "off"),
-    title: (w.online ? t("worker.online") : t("worker.offline")) + `(${w.name})` + (w.agents.length ? t("worker.agents_tooltip", { agents: w.agents.join(t("agent.separator")) }) : "") +
+    title: (w.online ? t("worker.online") : t("worker.offline")) + `(${w.name})` + (w.agents.length ? t("worker.agents_tooltip", { agents: agentList(w.agents) }) : "") +
       (w.last_seen ? t("worker.last_tooltip", { time: fmtTime(w.last_seen) }) : "") },
   machine(w.name, true),
   // On phones only the badge and the ●/○ mark show (CSS hides .agent-text), so the bar fits.
-  el("span", { class: "agent-text" }, w.online ? ` ${w.agents.join(t("agent.separator")) || "—"}` : t("worker.offline_space")))));
+  el("span", { class: "agent-text" }, w.online ? ` ${agentList(w.agents) || "—"}` : t("worker.offline_space")))));
   updateFades();
 }
 
@@ -254,17 +262,41 @@ function workerCard(w) {
       el("span", { class: "muted" }, w.name),
       el("span", { class: "tag" }, w.online ? t("worker.online") : t("worker.offline")),
       w.last_seen ? el("span", { class: "muted small" }, t("worker.last") + fmtTime(w.last_seen)) : "",
-      w.agents.length ? el("span", { class: "muted small" }, t("worker.agent") + w.agents.join(t("agent.separator"))) : ""),
+      w.agents.length ? el("span", { class: "muted small" }, t("worker.agent") + agentList(w.agents)) : ""),
     el("h3", null, t("worker.paths")),
     pathList(w.allowed_workdirs, t("worker.unreported")));
 }
 
+// BUILTIN_MODELS are the suggestions used until a worker reports its own list.
+// Inputs stay free text, so a name missing here can still be typed.
+const BUILTIN_MODELS = {
+  agy: [],
+  claude: ["haiku", "sonnet", "opus", "fable"],
+  codex: ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra"],
+};
+
+// modelChoices returns [{id, label}] for agent.
+function modelChoices(agent) {
+  return (BUILTIN_MODELS[agent] || []).map((id) => ({ id, label: "" }));
+}
+
+// fillModelLists rebuilds the models-<agent> datalists shared by the tier
+// table and the new-job form.
+function fillModelLists() {
+  for (const agent of KNOWN_AGENTS) {
+    const list = $("models-" + agent);
+    if (list) list.replaceChildren(...modelChoices(agent).map((m) => el("option", { value: m.id }, m.label)));
+  }
+}
+
 function renderModels(models) {
+  fillModelLists();
   const form = $("models-form");
   const editable = can("models:write");
   const fields = el("div", { class: "grid" });
-  for (const tier of ["light", "standard", "deep"]) {
-    for (const agent of KNOWN_AGENTS) {
+  // One row per agent (the grid has three columns), light to deep.
+  for (const agent of KNOWN_AGENTS) {
+    for (const tier of ["light", "standard", "deep"]) {
       fields.append(el("label", { class: "field" }, agentName(agent) + " / " + tier,
         el("input", { name: agent + "/" + tier, list: "models-" + agent,
           value: models[agent]?.[tier] || "",
@@ -620,7 +652,7 @@ function showLogin(key) {
   clearTokenResult();
   $("login").hidden = false;
   message($("login-error"), () => key ? t(key) : "");
-  document.title = "ajq queue";
+  document.title = "AJQ";
   $("token").focus();
 }
 
@@ -732,7 +764,7 @@ function renderAgents(agents) {
     const paused = a.paused_until && new Date(a.paused_until).getTime() > now;
     // "稼働可" is hidden on phones (.agent-text); a pause stays visible.
     box.append(el("span", { class: "agent " + (paused ? "paused" : "ok"), title: a.reason || "" },
-      a.agent, paused ? t("agent.paused", { time: fmtTime(a.paused_until) }) : el("span", { class: "agent-text" }, t("agent.available"))));
+      agentName(a.agent), paused ? t("agent.paused", { time: fmtTime(a.paused_until) }) : el("span", { class: "agent-text" }, t("agent.available"))));
   }
   updateFades();
 }
@@ -742,7 +774,7 @@ function renderPending(n) {
   view.pending = n;
   $("pending").querySelector(".count").textContent = n;
   $("pending").classList.toggle("attention", n > 0);
-  document.title = (n > 0 ? `(${n}) ` : "") + "ajq queue";
+  document.title = (n > 0 ? `(${n}) ` : "") + "AJQ";
 }
 
 function renderFilters() {
@@ -1092,7 +1124,7 @@ function drawDetail(id, j, ev) {
       : j.resolved_model ? j.resolved_model + t("detail.requested") : j.attempt ? t("detail.default") : t("detail.unavailable")],
     [t("detail.kind"), `${j.kind} / ${j.mode} / ${j.permission}` + (j.kind === "produce" ? (j.auto_review ? t("detail.auto_review") : t("detail.no_review")) : "")],
     [t("detail.environment"), `${envLabel(j)}(${envTitle(j)})`],
-    [t("detail.agent"), j.agent + (j.review_agent ? t("detail.reviewer", { agent: j.review_agent }) : "")],
+    [t("detail.agent"), agentName(j.agent) + (j.review_agent ? t("detail.reviewer", { agent: agentName(j.review_agent) }) : "")],
     [t("detail.review"), j.review_status ? t("detail.review_count", { status: t(REVIEW[j.review_status] || j.review_status), round: j.review_round, max: j.max_review_rounds }) : ""],
     [t("detail.attempt"), `${j.attempt}/${j.max_attempts}`],
     [t("detail.lease"), j.state === "running" && j.lease_until ? `${j.lease_owner} 〜${fmtTime(j.lease_until)}` : ""],
@@ -1196,7 +1228,7 @@ function drawDetail(id, j, ev) {
 
 // The confirmation repeats what will run, because approving starts an agent.
 async function act(j, action) {
-  const where = jobWorker(j) ? `${envLabel(j)}(${jobWorker(j)})` : t("action.any_worker", { env: envLabel(j), agent: j.agent });
+  const where = jobWorker(j) ? `${envLabel(j)}(${jobWorker(j)})` : t("action.any_worker", { env: envLabel(j), agent: agentName(j.agent) });
   const run = whoCanRun(j.agent, j.target_worker);
   const what = t("action.summary", { title: jobTitle(j), where, warning: run.ok ? "" : "⚠ ", run: run.text, kind: j.kind, mode: j.mode, permission: j.permission, workdir: j.workdir, id: j.id });
   const question = action === "approve"
@@ -1225,8 +1257,8 @@ function newKey() {
     Math.random().toString(36).slice(2, 8);
 }
 
-function fillOptions(select, values, current) {
-  select.replaceChildren(...values.map((v) => el("option", { value: v }, v)));
+function fillOptions(select, values, current, label = (v) => v) {
+  select.replaceChildren(...values.map((v) => el("option", { value: v }, label(v))));
   select.value = current;
 }
 
@@ -1237,7 +1269,8 @@ function openNewJob(src, resume) {
   const recent = view.jobs.filter((j) => j.kind === "produce");
   const base = src || recent[0] || {};
   const agents = [...new Set([...KNOWN_AGENTS, ...view.agents.map((a) => a.agent), base.agent].filter(Boolean))];
-  fillOptions(f.agent, agents, base.agent || "claude");
+  fillOptions(f.agent, agents, base.agent || "claude", agentName);
+  fillModelLists();
   f.agent.disabled = !!resume; // a session belongs to one CLI
   f.tier.value = src?.tier || "standard";
   f.model.value = src?.model || "";
@@ -1272,7 +1305,7 @@ function openNewJob(src, resume) {
   f.dataset.key = newKey();
   f.dataset.session = resume && !src.lane_id ? src.agent_session_id : "";
   f.lane.replaceChildren(el("option", {value:""}, t("lane.choose")), ...view.lanes.filter(l => l.state !== "closed").map(l =>
-    el("option", {value:l.id}, [l.project, l.agent, l.role].join(" / "))));
+    el("option", {value:l.id}, [l.project, agentName(l.agent), l.role].join(" / "))));
   f.lane.value = resume && src.lane_id ? src.lane_id : "";
   if (resume && src.lane_id && !f.lane.value) return handleError(new Error("lane_closed"));
   f.lane.disabled = !!resume;
@@ -1578,7 +1611,7 @@ function laneRow(l) {
     l.rotation_request && t("lane.pending")
   ].filter(Boolean);
   return el("div", {class:"lane-row"},
-    el("button",{class:"btn tonal",onclick:()=>showLanes(true,l.id)},l.role + " · " + l.agent + "@" + workerName(l.target_worker)),
+    el("button",{class:"btn tonal",onclick:()=>showLanes(true,l.id)},l.role + " · " + agentName(l.agent) + "@" + workerName(l.target_worker)),
     el("span",{class:"tag"},l.state), el("code",{},l.workdir),
     "#" + g.generation + " · " + t("lane.jobs") + " " + g.job_count,
     g.agent_session_id ? el("span",{},g.agent_session_id.slice(0,8),copyButton(g.agent_session_id)) : "",

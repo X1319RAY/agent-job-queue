@@ -60,37 +60,65 @@ test("refresh preserves list position and selected job after fetching", async ()
   assert.equal(context.listRequest, "/jobs?limit=20&include_reviews=true");
 });
 
-test("tier and direct model inputs share agent suggestions and allow custom names", () => {
+// modelUI loads app.js with a fake DOM that keeps the datalists it is given.
+function modelUI() {
   const html = read("index.html").toString();
   const model = { value: "custom-model", setAttribute(k, v) { this[k] = v; } };
   const form = { model, agent: {}, target_worker: {} };
-  const document = { addEventListener() {}, getElementById: id => id === "job-form" ? form : { replaceChildren() {} } };
+  const lists = {};
+  for (const m of html.matchAll(/<datalist id="(models-[^"]+)">/g)) {
+    lists[m[1]] = { replaceChildren(...nodes) { this.options = nodes.map(n => n.attrs.value); } };
+  }
+  const document = { addEventListener() {}, getElementById: id => id === "job-form" ? form : lists[id] || { replaceChildren() {} } };
   const context = vm.createContext({ document });
   context.localStorage = { getItem: () => "ja" };
   context.navigator = { language: "ja" };
   vm.runInContext(read("i18n.js").toString(), context);
   vm.runInContext(read("app.js").toString(), context);
-  const inputs = {};
+  const inputs = [];
   context.can = () => false;
   context.whoCanRun = () => ({});
-  context.el = (tag, attrs) => {
-    if (tag === "input") inputs[attrs.name] = attrs;
-    return { dataset: {}, append() {} };
+  context.el = (tag, attrs, ...children) => {
+    if (tag === "input") inputs.push(attrs);
+    return { tag, attrs, children, dataset: {}, append() {}, addEventListener() {} };
   };
+  return { context, model, form, lists, inputs };
+}
+
+test("tier and direct model inputs share agent suggestions and allow custom names", () => {
+  const { context, model, form, lists, inputs } = modelUI();
   context.renderModels({ claude: { deep: "custom-model" } });
-  assert.equal(inputs["claude/deep"].value, "custom-model");
+  const byName = Object.fromEntries(inputs.map(i => [i.name, i]));
+  assert.equal(byName["claude/deep"].value, "custom-model");
   for (const [agent, names] of Object.entries({
+    agy: [],
     claude: ["haiku", "sonnet", "opus", "fable"],
     codex: ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra"],
   })) {
     form.agent.value = agent;
     context.updateTargetHint();
     assert.equal(model.value, "custom-model");
-    const list = html.match(new RegExp(`<datalist id="${model.list}">([\\s\\S]*?)</datalist>`));
-    assert.ok(list, agent);
-    assert.deepEqual([...list[1].matchAll(/<option value="([^"]+)"/g)].map(m => m[1]), names);
-    for (const tier of ["light", "standard", "deep"]) assert.equal(inputs[agent + "/" + tier].list, model.list);
+    assert.ok(lists[model.list], agent);
+    assert.deepEqual(lists[model.list].options, names);
+    for (const tier of ["light", "standard", "deep"]) assert.equal(byName[agent + "/" + tier].list, model.list);
   }
+});
+
+test("model form lists Antigravity, Claude, then Codex, each light to deep", () => {
+  const { context, inputs } = modelUI();
+  context.renderModels({});
+  assert.deepEqual(inputs.map(i => i.name), ["agy", "claude", "codex"].flatMap(a => ["light", "standard", "deep"].map(t => a + "/" + t)));
+  assert.match(read("style.css").toString(), /#models-form \.grid \{ grid-template-columns: repeat\(3, 1fr\); \}/);
+});
+
+test("agents are offered and named Antigravity, Claude, Codex", () => {
+  const c = translations("en");
+  vm.runInContext(read("app.js").toString(), c);
+  assert.deepEqual([...vm.runInContext("KNOWN_AGENTS", c)], ["agy", "claude", "codex"]);
+  assert.deepEqual(["agy", "claude", "codex", "other"].map(c.agentName), ["Antigravity", "Claude", "Codex", "Other"]);
+  vm.runInContext('view.workers = [{ name: "w", display_name: "W", online: true, agents: ["agy"] }]', c);
+  assert.match(c.whoCanRun("agy", "", false).text, /Antigravity/);
+  assert.match(c.whoCanRun("claude", "w", false).text, /Claude/);
 });
 
 test("model form explains read-only access only without models:write", () => {
@@ -246,9 +274,15 @@ test("tab title shows the number of jobs awaiting approval", () => {
   vm.runInContext(read("i18n.js").toString(), context);
   vm.runInContext(read("app.js").toString(), context);
   context.renderPending(3);
-  assert.equal(document.title, "(3) ajq queue");
+  assert.equal(document.title, "(3) AJQ");
   context.renderPending(0);
-  assert.equal(document.title, "ajq queue");
+  assert.equal(document.title, "AJQ");
+});
+
+test("app and manifest are named AJQ", () => {
+  assert.equal(JSON.parse(read("manifest.webmanifest").toString()).name, "AJQ");
+  assert.match(read("index.html").toString(), /<title>AJQ<\/title>/);
+  assert.doesNotMatch(read("app.js").toString(), /ajq queue/);
 });
 
 test("token scope summary explains submission approval", () => {
