@@ -38,7 +38,7 @@ func policyServer(t *testing.T, path string, edit func(string) string) *httptest
 	t.Helper()
 	cfg := fmt.Sprintf(`{"version":1,"tokens":[
 		{"name":"external","profile":"mcp","max_pending":1,"sha256":"%s","scopes":["jobs:read","jobs:propose"]},
-		{"name":"delegate","sha256":"%s","scopes":["jobs:read","jobs:approve"],"approve_limits":{"requesters":["muse"],"permissions":["read_only"],"require_reason":true,"destinations":{"muse":[{"target_worker":"win-worker","workdir":"/work/x"}]},"tiers":["standard"],"agents":["claude"],"max_attempts":3}},
+		{"name":"delegate","sha256":"%s","scopes":["jobs:read","jobs:approve"],"approve_limits":{"requesters":["external"],"permissions":["read_only"],"require_reason":true,"destinations":{"external":[{"target_worker":"win-worker","workdir":"/work/x"}]},"tiers":["standard"],"agents":["claude"],"max_attempts":3}},
 		{"name":"reed","sha256":"%s","scopes":["jobs:read","jobs:create","jobs:approve","jobs:cancel"],"approve_unlimited":true},
 		{"name":"admin","sha256":"%s","scopes":["models:write"]},
 		{"name":"win-worker","display_name":"MV","sha256":"%s","scopes":["worker"]},
@@ -637,8 +637,17 @@ func TestListIncludeReviews(t *testing.T) {
 	}
 }
 
+// mcpServer lets the MCP participant keep several proposals pending.
+func mcpServer(t *testing.T, path string, edit func(string) string) *httptest.Server {
+	return policyServer(t, path, func(cfg string) string {
+		return edit(strings.Replace(cfg, `"max_pending":1`, `"max_pending":20`, 1))
+	})
+}
+
+const tokMCP = "test-mcp"
+
 func TestApprovalLimits(t *testing.T) {
-	srv := newTestServer(t)
+	srv := mcpServer(t, filepath.Join(t.TempDir(), "jobs.db"), func(cfg string) string { return cfg })
 	const delegate = "test-delegate"
 	if code, _ := call(t, srv, delegate, "POST", "/jobs", newJobBody("denied")); code != 403 {
 		t.Errorf("create = %d", code)
@@ -671,11 +680,14 @@ func TestApprovalLimits(t *testing.T) {
 	own := propose("own", tokReed, "read_only")
 	check(own, delegate, body, 403)
 	check(own, tokReed, nil, 403)
-	write := propose("write", tokMuse, "workspace_write")
+	write := propose("write", tokMCP, "workspace_write")
 	check(write, delegate, body, 403)
 	check(write, tokReed, nil, 200)
 	audit(write, "reed", "manual", "")
-	read := propose("read", tokMuse, "read_only")
+	// A non-MCP requester is never delegated, even for read_only.
+	muse := propose("muse", tokMuse, "read_only")
+	check(muse, delegate, body, 403)
+	read := propose("read", tokMCP, "read_only")
 	check(read, delegate, nil, 400)
 	check(read, delegate, map[string]string{"basis": "auto:ok", "reason": "  "}, 400)
 	check(read, delegate, map[string]string{"reason": "  "}, 400)
@@ -739,15 +751,24 @@ func TestGlobalEvents(t *testing.T) {
 }
 
 func TestDelegateProposal(t *testing.T) {
-	srv := newTestServer(t)
-	for field, v := range map[string]any{"workdir": "/other", "agent": "codex", "tier": "deep", "model": "override", "auto_review": true, "max_attempts": 4, "session": map[string]string{"project": "demo"}, "mode": "resume"} {
-		b := newJobBody(field)
+	srv := mcpServer(t, filepath.Join(t.TempDir(), "jobs.db"), func(cfg string) string { return cfg })
+	// MCP participants cannot propose a model, a session or a resume at all.
+	for field, v := range map[string]any{"model": "override", "session": map[string]string{"project": "demo"}, "mode": "resume"} {
+		b := newJobBody("bad-" + field)
 		b["permission"] = "read_only"
 		b[field] = v
 		if field == "mode" {
 			b["agent_session_id"] = "previous"
 		}
-		code, j := call(t, srv, tokMuse, "POST", "/jobs", b)
+		if code, j := call(t, srv, tokMCP, "POST", "/jobs", b); code != 400 {
+			t.Errorf("%s create %d %v", field, code, j)
+		}
+	}
+	for field, v := range map[string]any{"workdir": "/other", "agent": "codex", "tier": "deep", "max_attempts": 4} {
+		b := newJobBody(field)
+		b["permission"] = "read_only"
+		b[field] = v
+		code, j := call(t, srv, tokMCP, "POST", "/jobs", b)
 		if code != 201 {
 			t.Errorf("%s create %d %v", field, code, j)
 			continue
@@ -762,7 +783,7 @@ func TestDelegateProposal(t *testing.T) {
 func TestDelegateRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "jobs.db")
 	start := func(allowed string) *httptest.Server {
-		return policyServer(t, path, func(cfg string) string {
+		return mcpServer(t, path, func(cfg string) string {
 			cfg = strings.Replace(cfg, `"win-worker","workdir"`, `"`+allowed+`","workdir"`, 1)
 			return strings.Replace(cfg, `"tokens":[`, `"tokens":[{"name":"second","sha256":"`+auth.HashToken("dummy-second")+`","scopes":["worker"]},`, 1)
 		})
@@ -773,7 +794,7 @@ func TestDelegateRestart(t *testing.T) {
 		for _, worker := range []string{"win-worker", "second"} {
 			b := newJobBody(worker)
 			b["permission"], b["target_worker"] = "read_only", worker
-			code, j := call(t, srv, tokMuse, "POST", "/jobs", b)
+			code, j := call(t, srv, tokMCP, "POST", "/jobs", b)
 			if code != 201 {
 				t.Fatal(code, j)
 			}

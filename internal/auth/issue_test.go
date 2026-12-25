@@ -164,14 +164,22 @@ func TestApprovalIssue(t *testing.T) {
 }
 
 func TestInvalidDelegateIssue(t *testing.T) {
-	path := writeTokensFile(t)
+	path := filepath.Join(t.TempDir(), "tokens.json")
+	cfg := `{"version":1,"tokens":[{"name":"reed","sha256":"` + HashToken("test-owner") + `","scopes":["jobs:read","tokens:write"]},` +
+		`{"name":"muse","sha256":"` + HashToken("test-muse") + `","scopes":["jobs:read","jobs:propose"]},` +
+		`{"name":"mcp-dots","profile":"mcp","max_pending":1,"sha256":"` + HashToken("test-mcp") + `","scopes":["jobs:read","jobs:propose"]}]}`
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	ts, err := LoadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	old, _ := os.ReadFile(path)
-	const policy = `{"requesters":["muse"],"permissions":["read_only"],"destinations":{"muse":[{"target_worker":"win","workdir":"/work"}]},"agents":["codex"],"tiers":["light"],"max_attempts":1}`
-	for _, bad := range []string{"null", "{}", strings.Replace(policy, `["light"]`, "[]", 1), strings.Replace(policy, `"codex"`, `"unknown"`, 1), strings.Replace(policy, `"max_attempts":1`, `"max_attempts":2,"max_attempts":1`, 1), policy} {
+	const policy = `{"requesters":["mcp-dots"],"permissions":["read_only"],"destinations":{"mcp-dots":[{"target_worker":"win","workdir":"/work"}]},"agents":["codex"],"tiers":["light"],"max_attempts":1}`
+	// Delegated approval covers only read_only proposals from MCP participants (ADR-0012).
+	for _, bad := range []string{"null", "{}", strings.Replace(policy, `["light"]`, "[]", 1), strings.Replace(policy, `"codex"`, `"unknown"`, 1), strings.Replace(policy, `"max_attempts":1`, `"max_attempts":2,"max_attempts":1`, 1), policy,
+		strings.Replace(policy, `["read_only"]`, `["read_only","workspace_write"]`, 1), strings.ReplaceAll(policy, `"mcp-dots"`, `"muse"`), strings.ReplaceAll(policy, `"mcp-dots"`, `"nobody"`)} {
 		req := IssueRequest{Name: "delegate", Scopes: []string{ScopeApprove}, ApproveLimits: json.RawMessage(bad)}
 		if bad == policy {
 			req.Scopes = append(req.Scopes, ScopeModelsWrite)

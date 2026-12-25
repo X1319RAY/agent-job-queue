@@ -208,12 +208,15 @@ func TestTokens(t *testing.T) {
 }
 
 func TestApprovalConfig(t *testing.T) {
-	const limits = `"approve_limits":{"requesters":["muse"],"permissions":["read_only"],"require_reason":true,"destinations":{"muse":[{"target_worker":"win-worker","workdir":"/work/x"}]},"tiers":["standard"],"agents":["claude"],"max_attempts":3}`
+	const limits = `"approve_limits":{"requesters":["mcp-dots"],"permissions":["read_only"],"require_reason":true,"destinations":{"mcp-dots":[{"target_worker":"win-worker","workdir":"/work/x"}]},"tiers":["standard"],"agents":["claude"],"max_attempts":3}`
+	others := `{"name":"mcp-dots","profile":"mcp","max_pending":1,"sha256":"` + HashToken("dummy-mcp") + `","scopes":["jobs:read","jobs:propose"]},` +
+		`{"name":"muse","sha256":"` + HashToken("dummy-muse") + `","scopes":["jobs:read","jobs:propose"]},`
 	cfg := func(scope, field string) string {
-		return `{"version":1,"tokens":[{"name":"delegate","sha256":"` + HashToken("dummy") + `","scopes":["` + scope + `"],` + field + `}]}`
+		return `{"version":1,"tokens":[` + others + `{"name":"delegate","sha256":"` + HashToken("dummy") + `","scopes":["` + scope + `"],` + field + `}]}`
 	}
-	for _, change := range [][2]string{{"true", "null"}, {`["standard"]`, "[]"}, {`"standard"`, `"unknown"`}, {`"claude"`, `"other"`}, {`"read_only"`, `"root"`}, {`"/work/x"`, `" "`}, {`"max_attempts":3`, `"max_attempts":0`}, {`"max_attempts":3`, `"max_attempts":3,"MAX_ATTEMPTS":2`}, {`"muse":[`, `"other":[`}, {`"approve_limits":`, `"approve_unlimited":true,"approve_limits":`}} {
-		bad := strings.Replace(limits, change[0], change[1], 1)
+	// Delegated approval covers only read_only proposals from MCP participants (ADR-0012).
+	for _, change := range [][2]string{{`["read_only"]`, `["read_only","workspace_write"]`}, {`["read_only"]`, `["workspace_write"]`}, {`"mcp-dots"`, `"muse"`}, {`"mcp-dots"`, `"unknown"`}, {"true", "null"}, {`["standard"]`, "[]"}, {`"standard"`, `"unknown"`}, {`"claude"`, `"other"`}, {`"read_only"`, `"root"`}, {`"/work/x"`, `" "`}, {`"max_attempts":3`, `"max_attempts":0`}, {`"max_attempts":3`, `"max_attempts":3,"MAX_ATTEMPTS":2`}, {`"mcp-dots":[`, `"other":[`}, {`"approve_limits":`, `"approve_unlimited":true,"approve_limits":`}} {
+		bad := strings.ReplaceAll(limits, change[0], change[1])
 		if _, err := Parse([]byte(cfg(ScopeApprove, bad))); err == nil {
 			t.Errorf("accepted change %v", change)
 		}

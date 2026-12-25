@@ -3,7 +3,27 @@ package store
 import (
 	"context"
 	"testing"
+
+	"github.com/X1319RAY/agent-job-queue/internal/auth"
 )
+
+// Delegated approval covers only read_only proposals from MCP participants,
+// even when the limits themselves were widened (ADR-0012).
+func TestPermitsReadOnlyMCPOnly(t *testing.T) {
+	l := &auth.ApproveLimits{Requesters: []string{"ext"}, Permissions: []string{PermReadOnly, PermWorkspaceWrite}, Agents: []string{"claude"}, Tiers: []string{"standard"}, MaxAttempts: 3,
+		Destinations: map[string][]auth.Destination{"ext": {{TargetWorker: "w", Workdir: "/work"}}}}
+	j := Job{Kind: KindProduce, Mode: ModeNew, Agent: "claude", Permission: PermReadOnly, MaxAttempts: 1, CreatedBy: "ext", TargetWorker: "w", Workdir: "/work"}
+	if !permits(l, j, true) {
+		t.Fatal("read_only MCP job not permitted")
+	}
+	if permits(l, j, false) {
+		t.Error("non-MCP job permitted")
+	}
+	j.Permission = PermWorkspaceWrite
+	if permits(l, j, true) {
+		t.Error("workspace_write job permitted")
+	}
+}
 
 // A worker whose write slots are full asks for read_only jobs only; a
 // write job ahead of them must not block them, and must stay queued.

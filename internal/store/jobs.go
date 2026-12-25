@@ -282,7 +282,7 @@ func insertJob(ctx context.Context, tx *sql.Tx, now int64, r jobRow) (Job, bool,
 	if r.state == StateAwaitingApproval && len(r.delegates) > 0 {
 		eligible := []string{}
 		for name, l := range r.delegates {
-			if permits(l, j) {
+			if permits(l, j, r.mcp) {
 				eligible = append(eligible, name)
 			}
 		}
@@ -312,7 +312,11 @@ func (s *Store) Approve(ctx context.Context, id string, actor auth.Principal, de
 			return ErrForbidden
 		}
 		if limits := actor.ApproveLimits; limits != nil {
-			if !permits(limits, j) {
+			var mcp bool
+			if err := tx.QueryRowContext(ctx, `SELECT mcp FROM jobs WHERE id=?`, id).Scan(&mcp); err != nil {
+				return err
+			}
+			if !permits(limits, j, mcp) {
 				return ErrForbidden
 			}
 			// Legacy proposals have no registration snapshot. Always apply current limits.
@@ -840,7 +844,13 @@ func (s *Store) reapTx(ctx context.Context, tx *sql.Tx, now int64) (int, error) 
 
 var autoBasis = regexp.MustCompile(`^auto:[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
-func permits(l *auth.ApproveLimits, j Job) bool {
+// permits reports whether a delegate's limits cover the job. Besides the
+// configured limits it always requires a read_only proposal from an MCP
+// participant (ADR-0012), whatever the tokens file says.
+func permits(l *auth.ApproveLimits, j Job, mcp bool) bool {
+	if !mcp || j.Permission != PermReadOnly {
+		return false
+	}
 	tier := j.Tier
 	if tier == "" {
 		tier = "standard"

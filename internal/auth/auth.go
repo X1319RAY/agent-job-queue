@@ -248,6 +248,20 @@ func parse(b []byte) ([]entry, map[string]string, error) {
 		}
 		entries = append(entries, entry{principal: p, displayName: strings.TrimSpace(t.DisplayName), hash: h})
 	}
+	mcp := map[string]bool{}
+	for _, e := range entries {
+		mcp[e.principal.Name] = e.principal.MCP
+	}
+	for _, e := range entries {
+		if l := e.principal.ApproveLimits; l != nil {
+			for _, r := range l.Requesters {
+				// Delegated approval covers only MCP participants (ADR-0012).
+				if !mcp[r] {
+					return nil, nil, fmt.Errorf("tokens file: %s: approve_limits requester %q must be an mcp token", e.principal.Name, r)
+				}
+			}
+		}
+	}
 	for i := range entries {
 		p := &entries[i].principal
 		for _, e := range entries {
@@ -467,5 +481,7 @@ func (l *ApproveLimits) valid() bool {
 		}
 		return true
 	}
-	return allowed(l.Permissions, "read_only", "workspace_write") && allowed(l.Tiers, "light", "standard", "deep") && allowed(l.Agents, "claude", "codex", "agy")
+	// Delegated approval covers only read_only proposals (ADR-0012). Widening
+	// this needs a new ADR, not a config edit.
+	return allowed(l.Permissions, "read_only") && allowed(l.Tiers, "light", "standard", "deep") && allowed(l.Agents, "claude", "codex", "agy")
 }
