@@ -56,6 +56,8 @@ func New(st *store.Store, tokens *auth.TokenStore, logger *slog.Logger) http.Han
 	mux.HandleFunc("PUT /tokens/{name}/display-name", s.authed(s.editDisplayName, auth.ScopeTokensWrite))
 	mux.HandleFunc("GET /models", s.authed(s.models, auth.ScopeRead))
 	mux.HandleFunc("PUT /models", s.authed(s.models, auth.ScopeModelsWrite))
+	mux.HandleFunc("PUT /workers/self/models", s.authed(s.reportModels, auth.ScopeWorker))
+	mux.HandleFunc("PUT /workers/{name}/tiers", s.authed(s.workerTiers, auth.ScopeModelsWrite))
 	s.sessionRoutes(mux)
 	return mux
 }
@@ -105,6 +107,43 @@ func (s *server) models(w http.ResponseWriter, r *http.Request, _ auth.Principal
 	}
 	m, err := s.st.Models(r.Context())
 	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
+type modelsReport struct {
+	Agents map[string]store.AgentModels `json:"agents"`
+}
+
+// reportModels stores the model lists a worker found at startup, under the
+// authenticated worker's own name. They are candidates for the GUI only.
+func (s *server) reportModels(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	var req modelsReport
+	if !decode(w, r, &req) {
+		return
+	}
+	if err := s.st.SetWorkerModels(r.Context(), p.Name, req.Agents); err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// workerTiers replaces one worker's own tier table ({} returns it to the
+// global table). Models outside the worker's reported list are accepted.
+func (s *server) workerTiers(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
+	name := r.PathValue("name")
+	if !s.tokens.IsWorker(name) {
+		writeErr(w, http.StatusNotFound, "not_found", "unknown worker")
+		return
+	}
+	var m store.Models
+	if !decode(w, r, &m) {
+		return
+	}
+	if err := s.st.SetWorkerTiers(r.Context(), name, m); err != nil {
 		s.storeErr(w, err)
 		return
 	}
@@ -405,8 +444,26 @@ func (s *server) whoami(w http.ResponseWriter, _ *http.Request, p auth.Principal
 // workers lists the workers a job can be aimed at (target_worker), with the
 // names people know the machines by, whether each is connected, and the
 // agents it last asked for.
-func (s *server) workers(w http.ResponseWriter, _ *http.Request, _ auth.Principal) {
-	writeJSON(w, http.StatusOK, map[string]any{"workers": s.seen.view(s.tokens.Workers())})
+func (s *server) workers(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
+	views := s.seen.view(s.tokens.Workers())
+	lists, err := s.st.WorkerModels(r.Context())
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	tiers, err := s.st.AllWorkerTiers(r.Context())
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	for i := range views {
+		views[i].Models = lists[views[i].Name]
+		views[i].Tiers = tiers[views[i].Name]
+		if views[i].Tiers == nil {
+			views[i].Tiers = store.Models{}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"workers": views})
 }
 
 // listTokens shows who holds which token and what it may do, for the browser

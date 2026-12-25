@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/X1319RAY/agent-job-queue/internal/auth"
+	"github.com/X1319RAY/agent-job-queue/internal/store"
 )
 
 // onlineWindow is how recently a worker must have polled or sent a heartbeat
@@ -60,6 +61,11 @@ type workerView struct {
 	// AllowedWorkdirs is what the worker last reported from its config;
 	// absent if it has not (an older worker, or no poll since a restart).
 	AllowedWorkdirs []string `json:"allowed_workdirs,omitempty"`
+	// Models is the model list per agent the worker last reported at startup
+	// (kept in SQLite, so it survives a server restart); absent if never.
+	Models map[string]store.AgentModels `json:"models,omitempty"`
+	// Tiers is the worker's own tier table; entries it lacks use GET /models.
+	Tiers store.Models `json:"tiers"`
 }
 
 func (p *presence) view(ws []auth.Worker) []workerView {

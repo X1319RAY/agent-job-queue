@@ -11,8 +11,8 @@
 | `jobs:propose` | `POST /jobs`(常に `awaiting_approval`)。セッションの変更はできない | 承認を挟みたい依頼主 |
 | `jobs:approve` | `POST /jobs/{id}/approve` | 人間、上限付きの代理承認者 |
 | `jobs:cancel` | `POST /jobs/{id}/cancel` | 人間 |
-| `models:write` | `PUT /models` | 対応表を管理する人間 |
-| `worker` | claim、heartbeat、complete、fail | ワーカー |
+| `models:write` | `PUT /models`、`PUT /workers/{name}/tiers` | 対応表を管理する人間 |
+| `worker` | claim、heartbeat、complete、fail、`PUT /workers/self/models` | ワーカー |
 | `tokens:write` | `POST /tokens`、`PUT /tokens/{name}/display-name` | 持ち主(reed)だけ。AI には付けない |
 
 トークンファイルのトップレベルには `"version":1` が必須。版なし・未対応版・null・重複キー・同じ sha256 の別名登録は拒否する。[旧設定の移行手順](operations.md#トークン設定の移行)を参照。
@@ -197,6 +197,26 @@ worker スコープを持つトークンの一覧(名前順)。`display_name` �
 この3つはサーバーのメモリにだけあり、サーバーを再起動すると、各ワーカーが次に問い合わせるまで空になる。
 `allowed_workdirs` はワーカーが最後の claim で報告した、設定ファイルの値(報告が無ければ項目ごと無い)。表示用で、変える API は無い(各マシンの設定ファイルで変える)。
 ブラウザ画面は、担当を「Claude@MV」(担当@表示名)の形で出すのに使う。`jobs:read` が要る。
+各ワーカーには `tiers`(そのワーカー専用の対応表。無ければ `{}`)と、報告があれば `models`(下の `PUT /workers/self/models` で届いた一覧)も付く。
+`models` は SQLite に保存するので、サーバーを再起動しても、ワーカーが次に報告するまで前の一覧が残る。
+
+### `PUT /workers/self/models`(worker)
+ワーカーが起動時に集めたモデル一覧を、認証したワーカー自身の名前で保存する。204 を返す。
+```json
+{"agents": {
+  "codex":  {"source": "cache", "fetched_at": "2026-12-24T03:00:00Z",
+             "models": [{"id": "gpt-6.3-astra", "display_name": "GPT-6.3 Astra"}]},
+  "agy":    {"source": "builtin", "models": [{"id": "gemini-helium-pro"}], "error": "agy models: exit status 1"},
+  "claude": {"source": "static", "models": [{"id": "sonnet"}]}
+}}
+```
+本文はそのワーカーの完全な一覧として扱い、本文に無い担当の行は消す。`source` は static / cache / command / builtin(取得に失敗して組み込み候補に戻した)。
+ID は対応表と同じモデル名の規則、`display_name` は 128 文字まで、`error` は 500 文字まで(制御文字は不可)、1担当 200 件まで。不正なら 400。
+一覧は画面の候補と注記にだけ使い、claim の振り分けや権限には使わない。
+
+### `PUT /workers/{name}/tiers`(models:write)
+そのワーカー専用の対応表を置き換え、保存した表を返す。形式と検証は `PUT /models` と同じ。`{}` で専用の表を消し、全体の表に戻す。
+worker スコープのトークン名でなければ 404。一覧に無いモデルも保存できる。
 
 ### `GET /tokens`
 
@@ -271,6 +291,9 @@ GET /tokens
 ```json
 {"claude":{"light":"haiku","standard":"sonnet","deep":"opus"}}
 ```
+
+claim の時点で、`model`(直接指定)→ claim したワーカーの専用の表(`PUT /workers/{name}/tiers`)→ 全体の表 → CLI 既定、の順に解決する。
+専用の表に無い組は全体の表を使うので、専用の表を作っていないワーカーは今までどおり全体の表で動く(既存の全体の表がそのまま初期値になる)。
 
 Job の `resolved_model` は直近の claim で解決した指定値。CLI 既定なら省略する。
 `result_json.model` の出所は `model_source` で示す。`cli` は CLI 報告値、`resolved` は指定値。

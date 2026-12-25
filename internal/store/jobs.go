@@ -513,11 +513,14 @@ func (s *Store) ClaimFor(ctx context.Context, worker string, f ClaimFilter) (*Jo
 			return e
 		}
 		j, err := scanJob(tx.QueryRowContext(ctx, `UPDATE jobs SET state = 'running', attempt = attempt + 1,
-			resolved_model = COALESCE(jobs.model, (SELECT m.model FROM model_tiers m
-				WHERE m.agent = jobs.agent AND m.tier = COALESCE(jobs.tier, 'standard'))),
+			resolved_model = COALESCE(jobs.model,
+				(SELECT w.model FROM worker_model_tiers w WHERE w.worker = ?
+					AND w.agent = jobs.agent AND w.tier = COALESCE(jobs.tier, 'standard')),
+				(SELECT m.model FROM model_tiers m
+					WHERE m.agent = jobs.agent AND m.tier = COALESCE(jobs.tier, 'standard'))),
 			lease_owner = ?, lease_until = ?, updated_at = ?, error_class = NULL, error_message = NULL
 			WHERE id = ? AND state = 'queued'
-			RETURNING `+jobColumns, worker, now+s.opts.Lease.Milliseconds(), now, id))
+			RETURNING `+jobColumns, worker, worker, now+s.opts.Lease.Milliseconds(), now, id))
 		if err == sql.ErrNoRows {
 			return nil
 		}
