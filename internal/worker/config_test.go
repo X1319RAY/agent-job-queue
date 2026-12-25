@@ -90,3 +90,25 @@ func TestConfigAgyHome(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigAgyAllowCommands(t *testing.T) {
+	t.Setenv("AJQ_TOKEN", "dummy")
+	path := filepath.Join(t.TempDir(), "worker.json")
+	for _, on := range []bool{false, true} {
+		data, _ := json.Marshal(map[string]any{
+			"server_url": "http://localhost",
+			"agents":     []string{"agy"},
+			"agy":        map[string]any{"allow_commands": on},
+		})
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := LoadConfig(path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.Adapters["agy"].(*adapter.Agy).AllowCommands; got != on {
+			t.Fatalf("allow_commands=%v gave %v", on, got)
+		}
+	}
+}

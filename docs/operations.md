@@ -501,3 +501,9 @@ sudo -u ajq-mcp -- "$ajq" mcp publish JOB_ID --client dots --attempt 1 --from-fi
 ワーカーは PATH、HOME、ユーザー・ロケール・一時ディレクトリ、XDG、CODEX_HOME、CLAUDE_CONFIG_DIR、証明書のパス、Windows の基本環境など、明示した変数だけを引き継ぎます。agy の専用 HOME とファイル保存設定はアダプタが指定します。AJQ_*、API キー、トークン、プロキシ設定は引き継ぎません。CLI はワーカーの実行ユーザーで事前にログインしてください。成果物の保存先はプロンプトに含まれます。
 
 ワーカーの認証には所有者だけが読める token_file (Unix では 0600) を推奨します。同じ OS ユーザーで動く CLI からのファイル読み取りは、環境変数の制限だけでは防げません。
+
+### agy の端末コマンド(`agy.allow_commands`)
+
+既定では agy のジョブは端末コマンドを一切実行できません(`command(*)` を拒否)。ワーカー設定の `"agy": {"allow_commands": true}` にすると、workspace_write のジョブに限り、`git status`・`git diff`・`git log`・`git show`・`git add`・`git commit`、`go test`・`go vet`・`go build`、`gofmt`、`node --check`、`ls`・`grep`・`cat` などを許可し、`git push`・`git remote`・`git config`・`go install`・`go run`・`rm`・`curl`・`ssh` などを拒否します。read_only のジョブは、この設定に関係なく端末コマンドを拒否します。
+
+有効にする前に、そのホストで open-questions の U19 を確かめてください。agy のルールはコマンド先頭の一致で判定され、`git status && rm -rf x` のような複合コマンドが1つの文字列として照合されるため、許可リストだけでは危険なコマンドを防げない可能性があります。AppArmor が非特権ユーザー名前空間を制限するホスト(Ubuntu 24.04 の既定)では端末サンドボックスも使えず、ルールが唯一の制限になります。

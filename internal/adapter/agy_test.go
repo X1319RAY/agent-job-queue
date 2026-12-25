@@ -1,6 +1,7 @@
 package adapter
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -34,6 +35,72 @@ func TestAgyPermissions(t *testing.T) {
 				if err != nil || !strings.Contains(args, want) || slices.Contains(c.Args, "art") != write || strings.Contains(args, "write_file(*)") == write {
 					t.Fatal(c, err)
 				}
+			}
+		}
+	}
+}
+
+func agyPermissions(t *testing.T, args []string) (allow, deny []string) {
+	t.Helper()
+	i := slices.Index(args, "--settings")
+	if i < 0 {
+		t.Fatal(args)
+	}
+	var s struct {
+		Permissions struct{ Allow, Deny []string }
+	}
+	if err := json.Unmarshal([]byte(args[i+1]), &s); err != nil {
+		t.Fatal(err)
+	}
+	return s.Permissions.Allow, s.Permissions.Deny
+}
+
+func TestAgyAllowCommands(t *testing.T) {
+	for _, tc := range []struct {
+		perm  string
+		allow bool
+		open  bool // command(*) lifted and the allow list applied
+	}{
+		{store.PermReadOnly, false, false},
+		{store.PermReadOnly, true, false},
+		{store.PermWorkspaceWrite, false, false},
+		{store.PermWorkspaceWrite, true, true},
+	} {
+		a := NewAgy(nil)
+		a.AllowCommands = tc.allow
+		c, err := a.Build(Run{Job: store.Job{Permission: tc.perm}, Prompt: "x"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		allow, deny := agyPermissions(t, c.Args)
+		if slices.Contains(deny, "command(*)") == tc.open {
+			t.Fatalf("%+v: deny=%v", tc, deny)
+		}
+		for _, d := range []string{"mcp(*)", "execute_url(*)", "download_url(*)"} {
+			if !slices.Contains(deny, d) {
+				t.Fatalf("%+v: missing deny %s in %v", tc, d, deny)
+			}
+		}
+		if !tc.open {
+			if len(allow) != 0 {
+				t.Fatalf("%+v: allow=%v", tc, allow)
+			}
+			continue
+		}
+		for _, want := range []string{"command(git status)", "command(git diff)", "command(git log)", "command(git add)", "command(git commit)",
+			"command(go test)", "command(go vet)", "command(go build)", "command(gofmt)", "command(node --check)", "command(ls)", "command(grep)"} {
+			if !slices.Contains(allow, want) {
+				t.Fatalf("missing allow %s in %v", want, allow)
+			}
+		}
+		for _, want := range []string{"command(git push)", "command(git remote)", "command(git config)", "command(rm)", "command(curl)", "command(wget)", "command(ssh)", "command(sudo)"} {
+			if !slices.Contains(deny, want) {
+				t.Fatalf("missing deny %s in %v", want, deny)
+			}
+		}
+		for _, a := range allow {
+			if a == "command(*)" || a == "command(git)" || a == "command(go)" || slices.Contains(deny, a) {
+				t.Fatalf("too broad or conflicting allow %s", a)
 			}
 		}
 	}

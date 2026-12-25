@@ -35,6 +35,7 @@ type FileConfig struct {
 		Home           string   `json:"home"`
 		Command        []string `json:"command"`
 		TimeoutSeconds int      `json:"timeout_seconds"`
+		AllowCommands  bool     `json:"allow_commands"`
 	} `json:"agy"`
 	Codex struct {
 		adapter.CodexConfig
@@ -122,6 +123,7 @@ func LoadConfig(path string, logger *slog.Logger) (Config, error) {
 			}
 			agy := adapter.NewAgy(fc.Agy.Command)
 			agy.Home = fc.Agy.Home
+			agy.AllowCommands = fc.Agy.AllowCommands
 			cfg.Adapters[a] = agy
 			cfg.Timeouts[a] = time.Duration(fc.Agy.TimeoutSeconds) * time.Second
 		case "codex":

@@ -9,8 +9,43 @@ import (
 )
 
 type Agy struct {
-	command []string
-	Home    string // optional login home for the agy child process
+	command       []string
+	Home          string // optional login home for the agy child process
+	AllowCommands bool   // workspace_write: replace command(*) with agyAllowCommands
+}
+
+// agyAllowCommands are the terminal commands a workspace_write job may run
+// when AllowCommands is set. agyDenyCommands stay denied even then.
+//
+// UNVERIFIED (U19): command(<prefix>) matching is taken from the CLI's bundled
+// automation skill ("command(gh pr list)"). Not confirmed on a live run: deny
+// vs allow precedence, what happens to unmatched commands in print mode
+// (toolPermission=request-review), and how compound commands (&&, |, ;) and
+// trailing arguments are matched. A prefix cannot restrict trailing arguments
+// (gofmt -w <path>, git diff --output=<path>), and go test runs code the job
+// wrote. The terminal sandbox is unavailable on hosts that restrict user
+// namespaces, so these rules are the only limit there; live logs there show
+// the check as unsandboxed(<whole command line>), compound commands included,
+// so "git status && rm -rf x" may pass an allow prefix. Hence off by default.
+var (
+	agyAllowCommands = []string{
+		"git status", "git diff", "git log", "git show", "git add", "git commit",
+		"go test", "go vet", "go build", "gofmt", "node --check",
+		"ls", "grep", "cat", "head", "tail", "wc", "pwd",
+	}
+	agyDenyCommands = []string{
+		"git push", "git remote", "git config", "git fetch", "git pull", "git clone", "git submodule", "git credential",
+		"go get", "go install", "go run",
+		"rm", "sudo", "curl", "wget", "ssh", "scp", "rsync", "nc",
+	}
+)
+
+func agyCommandRules(cmds []string) []string {
+	out := make([]string, len(cmds))
+	for i, c := range cmds {
+		out[i] = "command(" + c + ")"
+	}
+	return out
 }
 
 func NewAgy(command []string) *Agy {
@@ -26,13 +61,20 @@ func (a *Agy) Build(r Run) (Command, error) {
 	}
 	mode := "plan"
 	// UNVERIFIED: confirm effective tool restrictions on the logged-in DW host.
-	deny := []string{"command(*)", "mcp(*)", "execute_url(*)", "download_url(*)"}
-	if r.Job.Permission == store.PermWorkspaceWrite {
+	allow := []string{}
+	deny := []string{"mcp(*)", "execute_url(*)", "download_url(*)"}
+	switch {
+	case r.Job.Permission != store.PermWorkspaceWrite:
+		deny = append(deny, "command(*)", "write_file(*)")
+	case a.AllowCommands:
 		mode = "accept-edits"
-	} else {
-		deny = append(deny, "write_file(*)")
+		allow = agyCommandRules(agyAllowCommands)
+		deny = append(deny, agyCommandRules(agyDenyCommands)...)
+	default:
+		mode = "accept-edits"
+		deny = append(deny, "command(*)")
 	}
-	settings, _ := json.Marshal(map[string]any{"permissions": map[string][]string{"allow": {}, "deny": deny}})
+	settings, _ := json.Marshal(map[string]any{"permissions": map[string][]string{"allow": allow, "deny": deny}})
 	effort := "medium"
 	switch r.Job.Tier {
 	case "light":
