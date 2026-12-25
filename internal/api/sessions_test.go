@@ -247,8 +247,11 @@ func TestAdoptRequiresSessionOwner(t *testing.T) {
 	resume := newJobBody("hijack")
 	resume["mode"], resume["agent_session_id"] = "resume", "muse-session"
 	code, rj := call(t, srv, tokOther, "POST", "/jobs", resume)
-	if code != 201 || rj["state"] != "queued" {
-		t.Fatal(code, rj)
+	if code != 201 || rj["state"] != "awaiting_approval" {
+		t.Fatal("resuming a foreign session must wait for approval", code, rj)
+	}
+	if code, v := call(t, srv, tokReed, "POST", "/jobs/"+rj["id"].(string)+"/approve", nil); code != 200 {
+		t.Fatal(code, v)
 	}
 	code, j := call(t, srv, tokWorker, "POST", "/jobs/claim", map[string]any{"agents": []string{"claude"}})
 	if code != 200 || j["id"] != rj["id"] {

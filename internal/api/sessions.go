@@ -18,12 +18,6 @@ func (s *server) sessionRoutes(m *http.ServeMux) {
 	}
 }
 
-// laneAdmin reports whether p may manage lanes it did not create: the
-// owner (tokens:write) or an unlimited approver, who can already approve
-// any job.
-func laneAdmin(p auth.Principal) bool {
-	return p.Has(auth.ScopeTokensWrite) || p.Has(auth.ScopeApprove) && p.ApproveLimits == nil
-}
 func (s *server) readSessions(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
 	id := r.PathValue("id")
 	online := map[string]bool{}
@@ -66,7 +60,7 @@ func (s *server) writeSession(w http.ResponseWriter, r *http.Request, p auth.Pri
 		if !decode(w, r, &n) {
 			return
 		}
-		l, created, e := s.st.CreateLane(r.Context(), n, p.Name, laneAdmin(p))
+		l, created, e := s.st.CreateLane(r.Context(), n, p.Name, p.LaneAdmin())
 		if e != nil {
 			s.storeErr(w, e)
 			return
@@ -88,7 +82,7 @@ func (s *server) writeSession(w http.ResponseWriter, r *http.Request, p auth.Pri
 		return
 	}
 	// created_by never changes, so checking outside the update is safe.
-	if cur.Creator != p.Name && !laneAdmin(p) {
+	if cur.Creator != p.Name && !p.LaneAdmin() {
 		writeErr(w, http.StatusForbidden, "forbidden", "only the lane creator or owner can change this lane")
 		return
 	}

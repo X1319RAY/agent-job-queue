@@ -90,6 +90,8 @@
   `workdir` をそのワーカーが実行してよいかは、サーバーでは確かめない。ワーカーの設定の `allowed_workdirs` の外なら、そのワーカーは claim しない(ジョブは待ち続ける)。
   指定したワーカーがその `agent` を持っていない(設定の `agents` に無い)と、ジョブは進まない。
 - `kind` は `produce` だけ受け付ける(`review` と `fix` はワークフローが作る)。
+- 他人の CLI セッションを続けるジョブは、`queued` ではなく `awaiting_approval` になる(承認されれば実行する)。対象は、`mode=resume` で所有者が自分でない、または所有者が記録されていないセッションと、他人が作ったレーンへのジョブ(`session` 指定、またはレーンのセッションIDを指す resume)。持ち主(tokens:write、または上限なしの jobs:approve)は例外で、そのまま `queued` になる。自分のセッションとレーン、ワークフローが作る fix は今までどおり承認なし。
+  セッションの所有者は、そのセッションを始めた主体として記録し、変わらない。mode=new のジョブなら登録者(review はルートジョブの登録者)、レーンのジョブならレーンの作成者。resume で CLI が新しいIDを返したときは、再開したセッションの所有者を引き継ぐ。resume で使っただけでは所有者にならない。
 - `expected_artifacts` は成果物ディレクトリからの相対パス(`/` 区切り、`..` 不可)。
 - 応答: 新規なら 201、同じ登録者・同じ `idempotency_key`・同じ登録内容なら既存ジョブを 200 で返す。内容が異なる場合と移行前のジョブで元の入力を照合できない場合は 409。別の登録者のキーとは競合しない。
 
@@ -293,7 +295,7 @@ Claude の modelUsage が複数で主モデルを特定できない場合も指�
 
 引き継ぎジョブの冪等キーが競合すると、レーンは blocked になり、理由に handoff_conflict を記録する。閉鎖済みレーンや旧世代の ID を明示した resume はレーン外で実行する。
 
-閲覧は jobs:read、変更(POST /sessions、PUT、rotate、unblock、close)は jobs:create が必要で、jobs:propose だけでは 403。既存レーンの変更は、レーンの作成者(created_by)か、持ち主(tokens:write、または上限なしの jobs:approve)に限る。それ以外は 403。adopt_session_id で取り込めるのは、そのセッションを始めたジョブ(mode=new)の登録者と同じ主体のセッションだけ(持ち主は除く)。resume で使っただけでは所有者にならない。始めたジョブが無い、または登録者が1人に決まらないセッションは、持ち主しか取り込めない。他人のセッションは、存在しないセッションと同じ 400 になる。閲覧権限がない場合のレーン変更応答は id と state のみ。切り替えと解除の理由および実行者はイベントに残る。
+閲覧は jobs:read、変更(POST /sessions、PUT、rotate、unblock、close)は jobs:create が必要で、jobs:propose だけでは 403。既存レーンの変更は、レーンの作成者(created_by)か、持ち主(tokens:write、または上限なしの jobs:approve)に限る。それ以外は 403。adopt_session_id で取り込めるのは、自分が所有者のセッションだけ(持ち主は除く。所有者の決め方は `POST /jobs` を参照)。resume で使っただけでは所有者にならない。所有者が記録されていないセッションは、持ち主しか取り込めない。他人のセッションは、存在しないセッションと同じ 400 になる。閲覧権限がない場合のレーン変更応答は id と state のみ。切り替えと解除の理由および実行者はイベントに残る。
 claim で `"features":["session_lanes"]` を送るワーカーだけにレーンのジョブを渡す。complete / fail の result に session_signal と usage を指定できる。履歴が見つからない再開失敗は session_not_found。各項目の形式は[設計書 §4](session-management-design.md)を参照。
 
 ## 外部 MCP の入口

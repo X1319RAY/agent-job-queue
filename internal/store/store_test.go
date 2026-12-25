@@ -56,9 +56,12 @@ func produceJob(key string) NewJob {
 	}
 }
 
+// reedOwner is the queue owner, who may continue any CLI session or lane.
+var reedOwner = auth.Principal{Name: "reed", Scopes: map[string]bool{auth.ScopeTokensWrite: true}}
+
 func mustCreate(t *testing.T, s *Store, nj NewJob) Job {
 	t.Helper()
-	j, _, err := s.CreateJob(context.Background(), nj, "reed", false)
+	j, _, err := s.CreateFor(context.Background(), nj, reedOwner, false)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}

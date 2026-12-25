@@ -56,6 +56,10 @@ ajq worker ── adapter ── claude / codex / agy(子プロセス)
 担当ごとの一時停止。`paused_until` を過ぎるまで、その担当のジョブは claim で返さない。
 `consecutive_limits` は連続して上限に達した回数で、一時停止の長さを倍々にするのに使う(成功で 0 に戻る)。
 
+### session_owners
+
+CLI セッションIDごとの所有者(始めた主体)。移行 0008 で追加。ワーカーがセッションIDを報告したとき(heartbeat、complete、fail)に、最初の値だけを記録する。mode=new は登録者(review はルートジョブの登録者)、レーンのジョブはレーンの作成者、resume は再開したセッションの所有者を新しいIDに引き継ぐ。移行時は過去の mode=new ジョブ(登録者が1人に決まるもの)とレーンの世代から埋める。他人のセッションの resume、他人のレーンへのジョブは登録時に `awaiting_approval` にする(持ち主を除く)。adopt の所有者確認にも使う。
+
 ## 並行性と整合性
 
 - すべての状態遷移は `BEGIN IMMEDIATE` のトランザクションで行う(ドライバの `_txlock=immediate`)。API の複数リクエストと、別プロセスの `ajq reap` は SQLite の書き込みロックで直列化される。`busy_timeout` は 10 秒。

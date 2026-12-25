@@ -23,7 +23,7 @@ awaiting_approval ──────► queued ◄──────────
 
 | 遷移 | 契機 | 条件 |
 | --- | --- | --- |
-| → `awaiting_approval` | 登録 | `require_approval=true`、または `jobs:propose` だけを持つトークン |
+| → `awaiting_approval` | 登録 | `require_approval=true`、`jobs:propose` だけを持つトークン、または他人の CLI セッションやレーンを続けるジョブ(持ち主を除く。[API 仕様](api.md)の `POST /jobs`) |
 | → `queued` | 登録 | 上記以外 |
 | `awaiting_approval` → `queued` | `POST /jobs/{id}/approve` | `jobs:approve` |
 | `queued` → `running` | `POST /jobs/claim` | `not_before` を過ぎている、担当が一時停止中でない、固定先のワーカーである、同じセッションが実行中でない |

@@ -64,6 +64,13 @@ type Principal struct {
 
 func (p Principal) Has(scope string) bool { return p.Scopes[scope] }
 
+// LaneAdmin reports whether p may manage lanes and CLI sessions it did not
+// create: the owner (tokens:write) or an unlimited approver, who can already
+// approve any job.
+func (p Principal) LaneAdmin() bool {
+	return p.Has(ScopeTokensWrite) || p.Has(ScopeApprove) && p.ApproveLimits == nil
+}
+
 type entry struct {
 	principal   Principal
 	displayName string

@@ -23,15 +23,39 @@ var (
 	laneName          = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 )
 
-// sessionOwner returns the principal who started the CLI session: the
-// submitter of the mode=new job the session came from. Resume jobs name an
-// existing session in their request, so they never confer ownership. ok is
-// false when no such job exists or the creators disagree.
+// sessionOwner returns the principal who started the CLI session, as
+// recorded by recordOwner. ok is false for sessions with no recorded owner.
 func sessionOwner(tx *sql.Tx, session string) (owner string, ok bool, err error) {
-	var n int
-	var by sql.NullString
-	err = tx.QueryRow("SELECT count(DISTINCT created_by),min(created_by) FROM jobs WHERE agent_session_id=? AND mode='new' AND attempt>0", session).Scan(&n, &by)
-	return by.String, err == nil && n == 1, err
+	err = tx.QueryRow("SELECT owner FROM session_owners WHERE agent_session_id=?", session).Scan(&owner)
+	if err == sql.ErrNoRows {
+		return "", false, nil
+	}
+	return owner, err == nil, err
+}
+
+// recordOwner records who started the CLI session id that job j reported.
+// The first owner wins. A lane session belongs to the lane creator; a
+// mode=new job's session to its submitter (for review jobs, the root job's
+// submitter). Resume jobs name an existing session in their request, so
+// they never confer ownership: if the CLI reports a new ID, it inherits the
+// resumed session's owner, if any.
+func recordOwner(tx *sql.Tx, now int64, j Job, id string) error {
+	if id == "" {
+		return nil
+	}
+	var q, arg string
+	switch {
+	case j.LaneID != "":
+		q, arg = "SELECT created_by AS v FROM session_lanes WHERE id=?", j.LaneID
+	case j.Mode == ModeResume:
+		q, arg = "SELECT owner AS v FROM session_owners WHERE agent_session_id=?", j.AgentSessionID
+	case j.RootID != "":
+		q, arg = "SELECT created_by AS v FROM jobs WHERE id=?", j.RootID
+	default:
+		q, arg = "SELECT ? AS v", j.CreatedBy
+	}
+	_, err := tx.Exec("INSERT OR IGNORE INTO session_owners(agent_session_id,owner,created_at) SELECT ?,o.v,? FROM ("+q+") o", id, now, arg)
+	return err
 }
 
 type SessionSpec struct {

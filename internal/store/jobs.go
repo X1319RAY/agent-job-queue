@@ -211,6 +211,15 @@ func (s *Store) CreateFor(ctx context.Context, nj NewJob, p auth.Principal, requ
 			}
 			nj.TargetWorker = w
 		}
+		if state == StateQueued && !p.LaneAdmin() {
+			foreign, err := foreignSession(tx, nj, lane, actor)
+			if err != nil {
+				return err
+			}
+			if foreign {
+				state = StateAwaitingApproval
+			}
+		}
 		job, created, e = insertJob(ctx, tx, s.now(), jobRow{
 			delegates: p.Delegates, hash: digest[:], mcp: p.MCP, lane: lane, key: nj.IdempotencyKey, title: nj.Title, kind: nj.Kind, agent: nj.Agent, reviewAgent: nj.ReviewAgent,
 			tier: nj.Tier, model: nj.Model, mode: nj.Mode, permission: nj.Permission, workdir: nj.Workdir, prompt: nj.Prompt,
@@ -221,6 +230,25 @@ func (s *Store) CreateFor(ctx context.Context, nj NewJob, p auth.Principal, requ
 		return e
 	})
 	return job, created, err
+}
+
+// foreignSession reports whether the job would continue a CLI session or
+// lane that actor did not start: a lane created by someone else, or a
+// resumed session whose recorded owner is someone else or unknown. Such jobs
+// wait for approval instead of being queued.
+func foreignSession(tx *sql.Tx, nj NewJob, lane, actor string) (bool, error) {
+	if lane != "" {
+		var creator string
+		if err := tx.QueryRow("SELECT created_by FROM session_lanes WHERE id=?", lane).Scan(&creator); err != nil {
+			return false, err
+		}
+		return creator != actor, nil
+	}
+	if nj.Mode != ModeResume {
+		return false, nil
+	}
+	owner, ok, err := sessionOwner(tx, nj.AgentSessionID)
+	return !ok || owner != actor, err
 }
 
 type jobRow struct {
@@ -605,6 +633,9 @@ func (s *Store) Heartbeat(ctx context.Context, id string, l Lease, in HeartbeatI
 		if err := recordSession(tx, now, j, in.AgentSessionID); err != nil {
 			return err
 		}
+		if err := recordOwner(tx, now, j, in.AgentSessionID); err != nil {
+			return err
+		}
 		if in.Started && j.StartedAt == nil {
 			if _, err := tx.ExecContext(ctx, `UPDATE jobs SET started_at = ? WHERE id = ?`, now, id); err != nil {
 				return err
@@ -655,6 +686,9 @@ func (s *Store) Complete(ctx context.Context, id string, l Lease, in CompleteInp
 			return err
 		}
 		if err := setState(ctx, tx, now, j, StateSucceeded, "completed", l.Owner, nil); err != nil {
+			return err
+		}
+		if err := recordOwner(tx, now, j, in.AgentSessionID); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE agent_status SET consecutive_limits = 0, updated_at = ? WHERE agent = ?`, now, j.Agent); err != nil {
@@ -751,6 +785,9 @@ func (s *Store) Fail(ctx context.Context, id string, l Lease, in FailInput) (Job
 			return err
 		}
 		if err := setState(ctx, tx, now, j, to, "failed", l.Owner, detail); err != nil {
+			return err
+		}
+		if err := recordOwner(tx, now, j, in.AgentSessionID); err != nil {
 			return err
 		}
 		if err := finishLane(ctx, tx, now, j, to, in.ErrorClass, in.AgentSessionID, in.Result); err != nil {
