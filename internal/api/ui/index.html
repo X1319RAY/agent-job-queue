@@ -148,7 +148,8 @@
   <div id="worker-cards"></div>
   <details>
     <summary data-i18n="workers.models">Model mappings</summary>
-    <p class="muted small" data-i18n="workers.model_note">Blank uses the CLI default. Changes apply to jobs fetched after saving.</p>
+    <p class="muted small" data-i18n="workers.model_note">A blank field in a worker's table uses the shared table, then the CLI default. Changes apply to jobs fetched after saving. Restart a worker to refresh its model suggestions.</p>
+    <label class="field"><span data-i18n="models.worker">Table for</span> <select id="models-worker"></select></label>
     <form id="models-form"></form>
   </details>
   <div class="actions end">

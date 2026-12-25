@@ -264,43 +264,119 @@ function workerCard(w) {
       w.last_seen ? el("span", { class: "muted small" }, t("worker.last") + fmtTime(w.last_seen)) : "",
       w.agents.length ? el("span", { class: "muted small" }, t("worker.agent") + agentList(w.agents)) : ""),
     el("h3", null, t("worker.paths")),
-    pathList(w.allowed_workdirs, t("worker.unreported")));
+    pathList(w.allowed_workdirs, t("worker.unreported")),
+    el("h3", null, t("worker.models")),
+    modelStatus(w));
+}
+
+const MODEL_SOURCES = { static: "models.source.static", cache: "models.source.cache",
+  command: "models.source.command", builtin: "models.source.builtin" };
+
+// modelStatus is one line per agent: how many models the worker found at
+// startup, where it read them, and why it fell back to the built-in list.
+function modelStatus(w) {
+  const agents = Object.keys(w.models || {});
+  if (!agents.length) return el("p", { class: "muted small" }, t("worker.models_unreported"));
+  const rank = (a) => (KNOWN_AGENTS.indexOf(a) + KNOWN_AGENTS.length + 1) % (KNOWN_AGENTS.length + 1);
+  agents.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  return el("ul", { class: "paths" }, ...agents.map((a) => {
+    const m = w.models[a];
+    const parts = [agentName(a) + ": " + t("worker.models_count", { count: (m.models || []).length }),
+      t(MODEL_SOURCES[m.source] || MODEL_SOURCES.builtin)];
+    if (m.fetched_at) parts.push(t("worker.models_fetched") + fmtTime(m.fetched_at));
+    return el("li", null, parts.join(" · "), m.error ? el("span", { class: "muted small" }, " — " + m.error) : "");
+  }));
 }
 
 // BUILTIN_MODELS are the suggestions used until a worker reports its own list.
-// Inputs stay free text, so a name missing here can still be typed.
+// Inputs stay free text, so a name missing here can still be typed. Keep them
+// in step with BuiltinModels in internal/adapter/models.go.
 const BUILTIN_MODELS = {
   agy: [],
   claude: ["haiku", "sonnet", "opus", "fable"],
   codex: ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra"],
 };
 
-// modelChoices returns [{id, label}] for agent.
-function modelChoices(agent) {
-  return (BUILTIN_MODELS[agent] || []).map((id) => ({ id, label: "" }));
+// modelChoices returns [{id, label}] for agent from the lists worker reported
+// (for "", every worker's lists merged, first seen first, labelled with the
+// workers that have it). The built-in names are used when none was reported.
+function modelChoices(agent, worker) {
+  const seen = new Map();
+  for (const w of view.workers) {
+    if (worker && w.name !== worker) continue;
+    for (const m of w.models?.[agent]?.models || []) {
+      const c = seen.get(m.id) || { id: m.id, name: m.display_name || "", on: [] };
+      c.on.push(w.display_name || w.name);
+      seen.set(m.id, c);
+    }
+  }
+  if (!seen.size) return (BUILTIN_MODELS[agent] || []).map((id) => ({ id, label: "" }));
+  return [...seen.values()].map((c) => ({ id: c.id, label: [c.name, worker ? "" : "(" + c.on.join(", ") + ")"].filter(Boolean).join(" ") }));
+}
+
+// reportedModels is the set of model IDs worker (for "", any worker) read
+// from its CLI for agent. Built-in fallbacks do not count; null means nothing
+// was read, so no note is shown.
+function reportedModels(agent, worker) {
+  let ids = null;
+  for (const w of view.workers) {
+    if (worker && w.name !== worker) continue;
+    const list = w.models?.[agent];
+    if (!list || list.source === "builtin") continue;
+    ids ||= new Set();
+    for (const m of list.models || []) ids.add(m.id);
+  }
+  return ids;
+}
+
+// modelNote warns about a model missing from the reported lists. It is only a
+// note: the value is still saved and jobs still run with it.
+function modelNote(agent, worker, value) {
+  const ids = value ? reportedModels(agent, worker) : null;
+  if (!ids || ids.has(value)) return "";
+  return worker ? t("models.not_listed", { worker: workerName(worker) }) : t("models.not_listed_any");
 }
 
 // fillModelLists rebuilds the models-<agent> datalists shared by the tier
-// table and the new-job form.
-function fillModelLists() {
+// table and the new-job form, for one worker or ("") all of them.
+function fillModelLists(worker = "") {
   for (const agent of KNOWN_AGENTS) {
     const list = $("models-" + agent);
-    if (list) list.replaceChildren(...modelChoices(agent).map((m) => el("option", { value: m.id }, m.label)));
+    if (list) list.replaceChildren(...modelChoices(agent, worker).map((m) => el("option", { value: m.id }, m.label)));
   }
 }
 
+// renderModels draws the tier table of the worker picked in models-worker:
+// "" is the shared table. A worker's own table overrides it field by field,
+// so its blank fields show the shared value (or the CLI default) as placeholder.
 function renderModels(models) {
-  fillModelLists();
+  if (models) view.models = models;
+  const shared = view.models || {};
+  const w = view.workers.find((x) => x.name === view.modelsWorker);
+  const worker = w ? w.name : "";
+  view.modelsWorker = worker;
+  fillModelLists(worker);
+  const pick = $("models-worker");
+  pick.replaceChildren(el("option", { value: "", "data-i18n": "models.shared" }, t("models.shared")),
+    ...view.workers.map((x) => el("option", { value: x.name }, x.display_name || x.name)));
+  pick.value = worker;
+  pick.onchange = () => { view.modelsWorker = pick.value; renderModels(); };
+  const table = w ? w.tiers || {} : shared;
   const form = $("models-form");
   const editable = can("models:write");
   const fields = el("div", { class: "grid" });
   // One row per agent (the grid has three columns), light to deep.
   for (const agent of KNOWN_AGENTS) {
     for (const tier of ["light", "standard", "deep"]) {
-      fields.append(el("label", { class: "field" }, agentName(agent) + " / " + tier,
-        el("input", { name: agent + "/" + tier, list: "models-" + agent,
-          value: models[agent]?.[tier] || "",
-          readonly: !editable, maxlength: 256, placeholder: t("models.default"), "data-i18n-placeholder": "models.default", spellcheck: "false" })));
+      const name = agent + "/" + tier;
+      const value = table[agent]?.[tier] || "";
+      const fallback = w ? shared[agent]?.[tier] || "" : "";
+      const input = el("input", { name, list: "models-" + agent, value,
+        readonly: !editable, maxlength: 256, placeholder: fallback || t("models.default"),
+        "data-i18n-placeholder": fallback ? null : "models.default", spellcheck: "false" });
+      const note = el("small", { class: "model-note", "data-for": name }, modelNote(agent, worker, value));
+      input.oninput = () => { note.textContent = modelNote(agent, worker, input.value.trim()); };
+      fields.append(el("label", { class: "field" }, agentName(agent) + " / " + tier, input, note));
     }
   }
   const status = el("p", { role: "status" });
@@ -313,16 +389,33 @@ function renderModels(models) {
   }
   const save = el("button", { type: "submit", class: "btn filled", "data-i18n": "models.save" }, t("models.save"));
   form.append(save);
+  // Reset drops the worker's own table ({}), so the shared one applies again.
+  if (w) form.append(" ", el("button", { type: "button", class: "btn", "data-i18n": "models.reset", onclick: async () => {
+    try {
+      await api("/workers/" + encodeURIComponent(worker) + "/tiers", "PUT", {});
+      w.tiers = {};
+      renderModels();
+    } catch (err) {
+      delete status.dataset.i18n;
+      status.textContent = err.message;
+    }
+  } }, t("models.reset")));
   form.onsubmit = async (event) => {
     event.preventDefault();
-    const table = {};
+    const next = {};
     for (const [key, value] of new FormData(form)) {
       const [agent, tier] = key.split("/");
-      if (value.trim()) (table[agent] ||= {})[tier] = value.trim();
+      if (value.trim()) (next[agent] ||= {})[tier] = value.trim();
     }
     save.disabled = true;
     try {
-      await api("/models", "PUT", table);
+      if (w) {
+        await api("/workers/" + encodeURIComponent(worker) + "/tiers", "PUT", next);
+        w.tiers = next;
+      } else {
+        await api("/models", "PUT", next);
+        view.models = next;
+      }
       status.dataset.i18n = "models.saved";
       status.textContent = t("models.saved");
     } catch (err) {
@@ -1323,6 +1416,7 @@ function openNewJob(src, resume) {
 
 function updateTargetHint() {
   const f = $("job-form");
+  fillModelLists(f.target_worker.value || "");
   f.model.setAttribute("list", "models-" + f.agent.value);
   const r = whoCanRun(f.agent.value, f.target_worker.value, true);
   const h = $("target-hint");

@@ -111,6 +111,118 @@ test("model form lists Antigravity, Claude, then Codex, each light to deep", () 
   assert.match(read("style.css").toString(), /#models-form \.grid \{ grid-template-columns: repeat\(3, 1fr\); \}/);
 });
 
+// tierUI loads app.js with persistent fake elements so the worker picker and
+// the save handler can be driven.
+function tierUI(workers) {
+  const nodes = {};
+  const document = { addEventListener() {}, getElementById: id => (nodes[id] ||= { id, replaceChildren(...c) { this.children = c; }, append(...c) { this.children.push(...c); } }) };
+  const context = vm.createContext({ document, encodeURIComponent });
+  context.localStorage = { getItem: () => "en" };
+  context.navigator = { language: "en" };
+  vm.runInContext(read("i18n.js").toString(), context);
+  vm.runInContext(read("app.js").toString(), context);
+  const made = [];
+  context.el = (tag, attrs, ...children) => {
+    const n = { tag, attrs: attrs || {}, children, dataset: {}, append(...c) { children.push(...c); }, set textContent(v) { children.splice(0, children.length, v); }, get textContent() { return children.join(""); } };
+    made.push(n);
+    return n;
+  };
+  context.can = () => true;
+  context.machine = name => name;
+  context.view = vm.runInContext("view", context);
+  context.view.workers = workers;
+  const puts = [];
+  context.api = async (path, method, body) => { puts.push([path, method, body]); return body; };
+  const text = n => typeof n === "string" ? n : (n.children || []).map(text).join("");
+  return { context, nodes, made, puts, text };
+}
+
+const reportingWorkers = () => [
+  { name: "dw", display_name: "DW", online: true, agents: ["codex", "agy"], tiers: { codex: { deep: "gpt-own" } },
+    models: { codex: { source: "cache", fetched_at: "2026-12-24T03:00:00Z", models: [{ id: "gpt-6.3-astra", display_name: "GPT-6.3 Astra" }, { id: "gpt-own" }] },
+              agy: { source: "builtin", models: [], error: "agy models: exit status 1" } } },
+  { name: "mv", display_name: "MV", online: false, agents: ["codex"], tiers: {},
+    models: { codex: { source: "cache", models: [{ id: "gpt-6.3-astra" }, { id: "gpt-6.2-sol" }] } } },
+];
+
+test("model suggestions come from reported lists, merged across workers, else built in", () => {
+  const { context } = tierUI(reportingWorkers());
+  const ids = (agent, worker) => [...context.modelChoices(agent, worker).map(m => m.id)];
+  assert.deepEqual(ids("codex", ""), ["gpt-6.3-astra", "gpt-own", "gpt-6.2-sol"]);
+  assert.deepEqual(ids("codex", "mv"), ["gpt-6.3-astra", "gpt-6.2-sol"]);
+  assert.match(context.modelChoices("codex", "")[0].label, /GPT-6\.3 Astra.*DW, MV/);
+  assert.deepEqual(ids("claude", "dw"), ["haiku", "sonnet", "opus", "fable"]);
+});
+
+test("tier table is chosen per worker, falls back to the shared table and saves to the worker", async () => {
+  const { context, nodes, made, puts, text } = tierUI(reportingWorkers());
+  context.renderModels({ codex: { deep: "gpt-6.3-astra", light: "gpt-6-luna" } });
+  const picker = nodes["models-worker"];
+  assert.deepEqual(picker.children.map(o => o.attrs.value), ["", "dw", "mv"]);
+  assert.equal(made.filter(n => n.tag === "input").find(i => i.attrs.name === "codex/deep").attrs.value, "gpt-6.3-astra");
+
+  picker.value = "dw";
+  picker.onchange();
+  const inputs = Object.fromEntries(made.filter(n => n.tag === "input").slice(-9).map(i => [i.attrs.name, i]));
+  assert.equal(inputs["codex/deep"].attrs.value, "gpt-own");
+  assert.equal(inputs["codex/light"].attrs.value, "");
+  assert.equal(inputs["codex/light"].attrs.placeholder, "gpt-6-luna");
+  assert.deepEqual(nodes["models-codex"].children.map(o => o.attrs.value), ["gpt-6.3-astra", "gpt-own"]);
+
+  const form = nodes["models-form"];
+  context.FormData = class { constructor() { return [["codex/standard", " gpt-6.3-astra "], ["agy/deep", ""]]; } };
+  await form.onsubmit({ preventDefault() {} });
+  assert.deepEqual(JSON.parse(JSON.stringify(puts.at(-1))), ["/workers/dw/tiers", "PUT", { codex: { standard: "gpt-6.3-astra" } }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(context.view.workers[0].tiers)), { codex: { standard: "gpt-6.3-astra" } });
+  assert.match(text(form), /Saved/);
+});
+
+test("a worker's table can be reset to the shared table, which the shared view does not offer", async () => {
+  const { context, made, puts } = tierUI(reportingWorkers());
+  context.renderModels({ codex: { light: "gpt-6-luna" } });
+  const resets = () => made.filter(n => n.tag === "button" && n.attrs["data-i18n"] === "models.reset");
+  assert.equal(resets().length, 0);
+  context.view.modelsWorker = "dw";
+  context.renderModels();
+  const reset = resets().at(-1);
+  assert.ok(reset);
+  await reset.attrs.onclick();
+  assert.deepEqual(JSON.parse(JSON.stringify(puts.at(-1))), ["/workers/dw/tiers", "PUT", {}]);
+  assert.deepEqual(JSON.parse(JSON.stringify(context.view.workers[0].tiers)), {});
+  const inputs = Object.fromEntries(made.filter(n => n.tag === "input").slice(-9).map(i => [i.attrs.name, i]));
+  assert.equal(inputs["codex/deep"].attrs.value, "");
+  assert.equal(inputs["codex/light"].attrs.placeholder, "gpt-6-luna");
+});
+
+test("models missing from a worker's list are noted but still saved", async () => {
+  const { context, nodes, made, puts } = tierUI(reportingWorkers());
+  context.view.modelsWorker = "mv";
+  context.renderModels({});
+  assert.match(context.modelNote("codex", "mv", "gpt-own"), /MV/);
+  assert.equal(context.modelNote("codex", "mv", "gpt-6.2-sol"), "");
+  assert.match(context.modelNote("codex", "", "gpt-9"), /\S/);
+  assert.equal(context.modelNote("codex", "", "gpt-own"), "");
+  // Built-in fallbacks and unreported agents never produce a note.
+  assert.equal(context.modelNote("agy", "dw", "gemini-x"), "");
+  assert.equal(context.modelNote("claude", "", "claude-opus-5-5"), "");
+  const input = made.filter(n => n.tag === "input").find(i => i.attrs.name === "codex/deep");
+  const note = made.filter(n => n.tag === "small").find(n => n.attrs["data-for"] === "codex/deep");
+  input.value = "gpt-own";
+  input.oninput();
+  assert.match(note.textContent, /MV/);
+  context.FormData = class { constructor() { return [["codex/deep", "gpt-own"]]; } };
+  await nodes["models-form"].onsubmit({ preventDefault() {} });
+  assert.equal(puts.at(-1)[0], "/workers/mv/tiers");
+});
+
+test("worker cards show each agent's model list source and errors", () => {
+  const { context, text } = tierUI(reportingWorkers());
+  const card = text(context.workerCard(context.view.workers[0]));
+  assert.match(card, /Antigravity.*built-in.*agy models: exit status 1/);
+  assert.match(card, /Codex.*2.*models_cache\.json/);
+  assert.match(text(context.workerCard({ name: "x", display_name: "X", agents: [], tiers: {} })), /restart/i);
+});
+
 test("agents are offered and named Antigravity, Claude, Codex", () => {
   const c = translations("en");
   vm.runInContext(read("app.js").toString(), c);
@@ -184,6 +296,7 @@ test("translation dictionaries cover all UI keys", () => {
     ...Object.values(vm.runInContext("STATE", context)).map(state => state.label),
     ...Object.values(vm.runInContext("KIND", context)),
     ...Object.values(vm.runInContext("REVIEW", context)),
+    ...Object.values(vm.runInContext("MODEL_SOURCES", context)),
   ];
   assert.ok(keys.length > 20);
   for (const key of keys) for (const lang of ["ja", "en"]) assert.ok(Object.hasOwn(messages[lang], key), lang + ": " + key);
