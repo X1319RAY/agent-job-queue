@@ -29,7 +29,7 @@ awaiting_approval ──────► queued ◄──────────
 | `queued` → `running` | `POST /jobs/claim` | `not_before` を過ぎている、担当が一時停止中でない、固定先のワーカーである、同じセッションが実行中でない |
 | `running` → `succeeded` | complete | リースを持つ試行から、期限内 |
 | `running` → `queued` | fail | `attempt < max_attempts`。`not_before = now + 30s × 2^(attempt-1)`(上限 10 分) |
-| `running` → `queued` | fail(`rate_limited`) | 試行を消費しない(`max_attempts+1`)。担当を一時停止し、明けるまで待つ |
+| `running` → `queued` | fail(`rate_limited`) | 試行を消費しない(`max_attempts+1`)。担当を一時停止し、明けるまで待つ。同じジョブで `MaxRateLimitRequeues`(5)回を超えたら `rate_limit_exhausted` に置き換え、通常の失敗として扱う |
 | `running` → `queued` | fail(`session_busy`) | 試行を消費しない。30 秒待つ |
 | `running` → `dead` | fail | `attempt ≥ max_attempts` |
 | `running` → `queued` / `dead` | リース期限切れ(claim 時、または `ajq reap`) | `attempt` と `max_attempts` の比較による |

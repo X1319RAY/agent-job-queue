@@ -710,6 +710,19 @@ func (s *Store) Fail(ctx context.Context, id string, l Lease, in FailInput) (Job
 		maxAttempts := j.MaxAttempts
 		var to string
 		var notBefore any
+		if in.ErrorClass == ErrClassRateLimited {
+			// Free requeues are capped so a job whose output merely looks like a
+			// limit cannot retry forever and keep pausing the whole agent.
+			var n int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM job_events WHERE job_id = ? AND type = 'failed'
+				AND json_extract(detail, '$.error_class') IN (?, ?)`, id, ErrClassRateLimited, ErrClassRateLimitExhausted).Scan(&n); err != nil {
+				return err
+			}
+			if n >= MaxRateLimitRequeues {
+				in.ErrorClass = ErrClassRateLimitExhausted
+				detail["error_class"] = in.ErrorClass
+			}
+		}
 		switch in.ErrorClass {
 		case ErrClassRateLimited:
 			until, err := s.pauseAgent(ctx, tx, now, j.Agent, in.RetryAfter, in.ErrorMessage)

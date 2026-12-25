@@ -168,7 +168,10 @@ func (c *Claude) Parse(r Run, exitCode int, stdout, stderr, _ []byte) Result {
 	if res.TotalCostUSD != nil {
 		out.Details["total_cost_usd"] = *res.TotalCostUSD
 	}
-	limited := matchesAny(c.rateLimit, string(stderr), res.Result)
+	// Only the CLI's own stderr is checked: res.Result is the model's answer,
+	// which a job can make say anything (M-4).
+	// UNVERIFIED: claude reports usage limits on stderr, not only in result (U2).
+	limited := matchesAny(c.rateLimit, string(stderr))
 	switch {
 	case exitCode != 0:
 		out.ErrorClass, out.Message = "nonzero_exit", fmt.Sprintf("exit code %d: %s", exitCode, tail(stderr, 1500))

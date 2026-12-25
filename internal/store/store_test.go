@@ -409,6 +409,38 @@ func TestRateLimitPausesAgentWithoutConsumingAttempt(t *testing.T) {
 	mustClaim(t, s, "w")
 }
 
+// A job that keeps reporting rate_limited gets only MaxRateLimitRequeues free
+// requeues; then it is an ordinary failure that does not pause the agent.
+func TestRateLimitRequeuesAreCapped(t *testing.T) {
+	s, clk, _ := newTestStore(t)
+	ctx := context.Background()
+	nj := produceJob("k")
+	nj.MaxAttempts = 1
+	j := mustCreate(t, s, nj)
+	for i := 0; i < MaxRateLimitRequeues; i++ {
+		clk.Advance(24 * time.Hour)
+		c := mustClaim(t, s, "w")
+		got, err := s.Fail(ctx, j.ID, Lease{Owner: "w", Attempt: c.Attempt}, FailInput{ErrorClass: ErrClassRateLimited})
+		if err != nil || got.State != StateQueued || got.ErrorClass != ErrClassRateLimited {
+			t.Fatalf("round %d: %+v %v", i, got, err)
+		}
+	}
+	clk.Advance(24 * time.Hour)
+	before, _ := s.Agents(ctx)
+	c := mustClaim(t, s, "w")
+	got, err := s.Fail(ctx, j.ID, Lease{Owner: "w", Attempt: c.Attempt}, FailInput{ErrorClass: ErrClassRateLimited})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != StateDead || got.ErrorClass != ErrClassRateLimitExhausted {
+		t.Fatalf("state=%s class=%s, want dead/%s", got.State, got.ErrorClass, ErrClassRateLimitExhausted)
+	}
+	after, _ := s.Agents(ctx)
+	if len(after) != 1 || len(before) != 1 || after[0].ConsecutiveLimits != before[0].ConsecutiveLimits || after[0].PausedUntil != nil {
+		t.Fatalf("agent paused again: before %+v after %+v", before, after)
+	}
+}
+
 func TestCancel(t *testing.T) {
 	s, _, _ := newTestStore(t)
 	ctx := context.Background()

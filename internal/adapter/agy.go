@@ -90,7 +90,8 @@ func (a *Agy) Parse(r Run, exit int, stdout, stderr, _ []byte) Result {
 		out.ErrorClass = "agent_error"
 		out.Message = "agy " + v.Status + ": " + v.Error
 	}
-	if matchesAny(agyLimits, v.Error, string(stderr), v.Response) {
+	// v.Response is the model's answer and is never checked (M-4).
+	if matchesAny(agyLimits, v.Error, string(stderr)) {
 		out.ErrorClass = store.ErrClassRateLimited
 	}
 	return out

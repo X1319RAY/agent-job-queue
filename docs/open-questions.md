@@ -7,7 +7,7 @@
 | # | 事実 | 実装での扱い | 場所 |
 | --- | --- | --- | --- |
 | U1 | Claude の `-p` での Stop フックの挙動 | 使っていない。完了は終了コードと `is_error` だけで判定 | — |
-| U2 | 利用上限に達したときの、Claude と Codex の正確なエラー文言 | 正規表現(`usage limit`、`rate limit`、`429`、`quota exceeded`)で検知。設定の `rate_limit_patterns` で差し替え可能 | `internal/adapter/adapter.go` |
+| U2 | 利用上限に達したときの、Claude と Codex の正確なエラー文言 | 正規表現(`usage limit`、`rate limit`、`429`、`quota exceeded`)で検知。設定の `rate_limit_patterns` で差し替え可能。照合するのは CLI のエラー(stderr など)だけで、モデルの応答は見ない。claude が上限を `result` にだけ書く場合は、通常の失敗(試行を消費する)になる | `internal/adapter/adapter.go`、`claude.go`、`agy.go` |
 | U3 | Codex の `turn.failed` / `error` イベントのフィールド構成(公式に記載なし) | `error.message`、`message` の順に探し、無ければイベント全体を文字列にする | `internal/adapter/codex.go` |
 | U4 | ~~Codex の `thread.started` イベントと `thread_id` フィールド~~ → **確認済み**(下記 C1) | ここからセッションIDを読む。読めなければ fix は `mode=new`(元の依頼を添える)になる | `internal/adapter/codex.go`、`internal/store/workflow.go` |
 | U5 | `codex exec resume` で `-c sandbox_mode=...` と `-c sandbox_workspace_write.writable_roots=[...]` が効くか | resume には `--sandbox`、`-C`、`--add-dir` が無いので `-c` で渡している(codex-cli 0.166 の `--help` で確認したのはフラグが無いことだけ) | `internal/adapter/codex.go` |

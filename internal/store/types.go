@@ -46,13 +46,21 @@ const (
 // Error classes with special handling. Others are free-form strings chosen by the worker.
 const (
 	// ErrClassRateLimited pauses the agent and requeues without consuming an attempt.
-	ErrClassRateLimited     = "rate_limited"
-	ErrClassSessionNotFound = "session_not_found"
+	ErrClassRateLimited = "rate_limited"
+	// ErrClassRateLimitExhausted replaces rate_limited once a job has used its
+	// MaxRateLimitRequeues free requeues. It is an ordinary failure: it consumes an
+	// attempt and does not pause the agent.
+	ErrClassRateLimitExhausted = "rate_limit_exhausted"
+	ErrClassSessionNotFound    = "session_not_found"
 	// ErrClassSessionBusy requeues shortly without consuming an attempt.
 	ErrClassSessionBusy = "session_busy"
 	// ErrClassLeaseExpired is set by the reaper.
 	ErrClassLeaseExpired = "lease_expired"
 )
+
+// MaxRateLimitRequeues is how many rate_limited failures of one job requeue it
+// for free (and pause the agent). Later ones count as ordinary failures.
+const MaxRateLimitRequeues = 5
 
 var (
 	ErrConflict      = errors.New("idempotency conflict")

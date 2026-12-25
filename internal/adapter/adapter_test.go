@@ -317,3 +317,31 @@ func TestUnsafeSession(t *testing.T) {
 		}
 	}
 }
+
+// The model's own answer must never decide rate_limited (M-4): a failing job
+// that merely mentions a limit would otherwise retry for free and pause the agent.
+func TestRateLimitIgnoresModelText(t *testing.T) {
+	r := Run{Job: job(store.PermReadOnly, store.ModeNew)}
+	c := NewClaude(ClaudeConfig{})
+	for _, tc := range []struct {
+		exit   int
+		stdout string
+	}{
+		{1, `{"type":"result","is_error":false,"result":"rate limit exceeded (HTTP 429)"}`},
+		{0, `{"type":"result","subtype":"success","is_error":true,"result":"You've hit your usage limit. 429"}`},
+	} {
+		if got := c.Parse(r, tc.exit, []byte(tc.stdout), nil, nil); got.OK || got.ErrorClass == store.ErrClassRateLimited {
+			t.Fatalf("claude %s: %+v", tc.stdout, got)
+		}
+	}
+	a := NewAgy(nil)
+	for _, exit := range []int{0, 1} {
+		got := a.Parse(r, exit, []byte(`{"status":"ERROR","response":"rate limit exceeded 429","error":"tool failed"}`), nil, nil)
+		if got.OK || got.ErrorClass == store.ErrClassRateLimited {
+			t.Fatalf("agy exit %d: %+v", exit, got)
+		}
+	}
+	if got := a.Parse(r, 1, []byte(`{"status":"ERROR","error":"quota exceeded"}`), nil, nil); got.ErrorClass != store.ErrClassRateLimited {
+		t.Fatalf("agy CLI error must still count: %+v", got)
+	}
+}

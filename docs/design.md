@@ -67,7 +67,7 @@ ajq worker ── adapter ── claude / codex / agy(子プロセス)
   - 登録: `created_by` と `request_key` (API の `idempotency_key`) に UNIQUE 制約。同じ登録者・キーで入力のハッシュが一致すれば既存ジョブを返す(200)。不一致・移行前で照合不能なら 409。
   - complete / fail の再送: 同じ試行の報告が既に記録されていれば、成功として現在の状態を返す。
   - ワークフローの子ジョブ: 冪等キーを `<root>:review:<n>`、`<root>:fix:<n>` に固定する。
-- **試行回数を消費しない失敗**: `rate_limited` と `session_busy` は、`attempt` を戻す代わりに `max_attempts` を1増やす(`attempt` をフェンシングに使うため、減らさない)。
+- **試行回数を消費しない失敗**: `rate_limited` と `session_busy` は、`attempt` を戻す代わりに `max_attempts` を1増やす(`attempt` をフェンシングに使うため、減らさない)。`rate_limited` で試行を消費せずに再試行できるのは、1ジョブにつき `MaxRateLimitRequeues`(5)回まで。それを超えた分は `rate_limit_exhausted` として通常の失敗になり、担当も止めない。`rate_limited` かどうかは CLI 自身のエラー(stderr、codex のエラーイベント、agy の `error`)だけで判定し、モデルの応答(claude の `result`、agy の `response`)は見ない。
 - **リース期限切れ**も1回の試行として数える。上限に達していれば `dead`。
 
 ## レビュー・修正ループ
@@ -135,6 +135,7 @@ review と fix のジョブは、ルートの `title`(一覧に出る1行の説�
 | `schema_invalid` | 出力スキーマの検証に失敗 | する |
 | `forbidden_workdir`、`forbidden_flag`、`spawn_failed`、`build_failed`、`unsupported_agent`、`internal`、`worker_shutdown` | 設定や環境の問題 | する |
 | `rate_limited` | 利用上限・レート制限。担当を一時停止する | しない |
+| `rate_limit_exhausted` | 同じジョブの `rate_limited` が `MaxRateLimitRequeues` 回を超えた。担当は止めない | する |
 | `session_busy` | 同じセッションが使用中。30秒後に再試行 | しない |
 | `session_not_found` | resume が非ゼロ終了し、履歴なしのパターンに一致。レーンでは実行先が一致し連続2回なら履歴消失 | する |
 | `lease_expired` | 回収処理が設定する | する |
