@@ -436,7 +436,7 @@ R18 の対象はゲートウェイだけです。Reed が DW にログイン不�
 - [設定例](../examples/gateway.json)を /etc/ajq-mcp/mcp.json に置きます(root:ajq-mcp、0640)。listen は loopback IP とポートを明記し、ajq_url は内部サーバーの実アドレス、public_url は HTTPS の発行元に合わせます。作業場所はワーカー側の絶対パスです。DW にマウントしません。
 - Reed が参加者ごとに `ajq token new --out <新規ファイル>` で上流用を用意します。専用 UID 所有の通常ファイル 0600 で配置し、サーバー側にハッシュ、名前 mcp-dots、profile=mcp、jobs:propose と jobs:read のみ、例では max_pending=2 を設定します。起動時と10分ごとに whoami の応答(200)と sessions、events、tokens の GET がそれぞれ 403 になることを検査します。起動時の不一致は起動失敗、稼働中は上流操作を停止します。
 - 書き込み先は専用の /var/lib/ajq-mcp (0700)です。既存のサーバー DB、tokens.json、承認用ファイル、SSH 鍵、制御ソケットの実パスを確認し、例の InaccessiblePaths を補います。通信先もホスト側で上流に制限します。Reed がシステム側で daemon-reload 後に ajq-mcp.service を起動し、停止時は同サービスだけを止めます。設定変更後は再起動します。
-- M7 で Reed 同席のもと、サービス内からダミーの保護対象への読み書きと制御ソケットへの接続が拒否されること、tailnet 内での一巡と段階0の承認拒否を確認します。確認前は外部公開しません。入口は[設計 §8](mcp-gateway-design.md)の MCP・OAuth・メタデータ経路だけを転送し、ajq server と UI は非公開です。入口でもヘッダー・クエリ・本文を記録せず、転送元 IP の上書きが保証されるまで trust_forwarded_for は false とします。
+- M7 で Reed 同席のもと、サービス内からダミーの保護対象への読み書きと制御ソケットへの接続が拒否されること、tailnet 内での一巡と段階0の承認拒否を確認します。確認前は外部公開しません。入口は[設計 §8](mcp-gateway-design.md)の MCP・OAuth・メタデータ経路だけを転送し、ajq server と UI は非公開です。入口でもヘッダー・クエリ・本文を記録せず、転送元 IP の上書きが保証されるまで trust_forwarded_for は false とします(open-questions U-M8)。false のあいだは外部の全員が `127.0.0.1` に見えるため、未認証の経路(メタデータ・DCR・認可画面・token)は外部の誰かの連打で全体の上限に達し、一時的に 429 になることがあります。接続済みの参加者の `/mcp` は別枠なので止まりません。認可画面で 429 が続くときは時間を置いて再試行します。接続コードを5回間違えるとそのコードは無効になるので、下の手順で再発行します。
 
 ### Reed が行う登録と失効
 

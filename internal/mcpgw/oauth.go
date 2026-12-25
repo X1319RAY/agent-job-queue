@@ -1,6 +1,7 @@
 package mcpgw
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"html/template"
@@ -19,76 +20,167 @@ import (
 func (g *Gateway) issuer() string   { return strings.TrimSuffix(g.cfg.PublicURL, "/") }
 func (g *Gateway) resource() string { return g.issuer() + "/mcp" }
 
-type source struct {
-	rate             bucket
-	active, failures int
-	until            time.Time
-	mu               sync.Mutex
+type pool struct {
+	rate   bucket
+	active int
 }
+
+// Admission is split so that anonymous traffic cannot starve participants:
+// requests that have not proven a participant share the anonymous pool, and
+// /mcp requests with a valid access token use their own pools per participant.
 type oauth struct {
-	g       *Gateway
-	mcp     http.Handler
-	mu      sync.Mutex
-	sources map[string]*source
-	routes  map[string]int
-	active  int
-	rate    bucket
+	g            *Gateway
+	mcp          http.Handler
+	mu           sync.Mutex
+	anonymous    pool
+	routes       map[string]int
+	sources      map[string]*pool // only with trust_forwarded_for
+	authed       pool
+	participants map[string]*pool
+	codeMu       sync.Mutex
+	failures     map[string]int // registration and stored code hash -> wrong codes
+}
+
+type identityKey struct{}
+type identity struct {
+	bearer, name, subject string
+	scopes                []string
 }
 
 func (g *Gateway) OAuthHandler() http.Handler {
-	h := &oauth{g: g, mcp: g.Handler(g.authenticate), sources: map[string]*source{}, routes: map[string]int{}}
+	h := &oauth{g: g, sources: map[string]*pool{}, routes: map[string]int{}, participants: map[string]*pool{}, failures: map[string]int{}}
+	// Reuse the identity checked at admission instead of authenticating twice.
+	h.mcp = g.Handler(func(ctx context.Context, bearer string) (string, string, []string) {
+		if v, ok := ctx.Value(identityKey{}).(identity); ok && v.bearer == bearer {
+			return v.name, v.subject, v.scopes
+		}
+		return g.authenticate(ctx, bearer)
+	})
 	return http.TimeoutHandler(h, 15*time.Second, "timeout")
 }
 
-func (h *oauth) enter(r *http.Request) (*source, func()) {
-	addr, e := netip.ParseAddrPort(r.RemoteAddr)
-	ip := addr.Addr()
-	if h.g.cfg.TrustForwardedFor {
-		if len(r.Header.Values("X-Forwarded-For")) != 1 {
-			return nil, nil
+// bearerToken returns the single well-formed bearer credential, if any.
+func bearerToken(r *http.Request) (string, bool) {
+	scheme, bearer, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	ok := len(r.Header.Values("Authorization")) == 1 && strings.EqualFold(scheme, "Bearer") && bearer != "" && !strings.ContainsAny(bearer, " \t,")
+	return bearer, ok
+}
+
+// enter admits a request or returns a nil release function.
+func (h *oauth) enter(r *http.Request) (*http.Request, func()) {
+	if r.URL.Path == "/mcp" {
+		if bearer, ok := bearerToken(r); ok {
+			if name, subject, scopes := h.g.authenticate(r.Context(), bearer); name != "" && subject != "" {
+				release := h.admitParticipant(name)
+				return r.WithContext(context.WithValue(r.Context(), identityKey{}, identity{bearer, name, subject, scopes})), release
+			}
 		}
-		ip, e = netip.ParseAddr(r.Header.Get("X-Forwarded-For"))
 	}
+	return r, h.admitAnonymous(r)
+}
+
+// Participants are fixed by configuration, so this map stays small.
+// calls_per_minute still applies to tool calls inside the handler.
+func (h *oauth) admitParticipant(name string) func() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	p := h.participants[name]
+	if p == nil {
+		p = &pool{}
+		h.participants[name] = p
+	}
+	if h.authed.active >= 64 || p.active >= 8 || !p.rate.take(time.Now(), 120, time.Minute) {
+		return nil
+	}
+	h.authed.active++
+	p.active++
+	return func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.authed.active--
+		p.active--
+	}
+}
+
+// sourceKey returns the client address to count, or "" when sources cannot be
+// told apart. ok is false for a malformed forwarded address.
+func (h *oauth) sourceKey(r *http.Request) (key string, ok bool) {
+	if !h.g.cfg.TrustForwardedFor {
+		// UNVERIFIED: whether Tailscale Funnel overwrites X-Forwarded-For
+		// (docs/open-questions.md). The gateway listens on loopback only, so
+		// without a trusted proxy every request comes from the proxy itself and
+		// per-source limits would collapse into one limit shared by everyone.
+		return "", true
+	}
+	v := r.Header.Values("X-Forwarded-For")
+	if len(v) != 1 {
+		return "", false
+	}
+	ip, e := netip.ParseAddr(v[0])
 	if e != nil || ip.Zone() != "" {
-		return nil, nil
+		return "", false
 	}
-	key := ip.Unmap().String()
+	ip = ip.Unmap()
+	if ip.Is6() {
+		// One subscriber usually holds a whole /64.
+		p, _ := ip.Prefix(64)
+		return p.String(), true
+	}
+	return ip.String(), true
+}
+
+func (h *oauth) admitAnonymous(r *http.Request) func() {
+	key, ok := h.sourceKey(r)
+	if !ok {
+		return nil
+	}
 	route := r.URL.Path
 	now := time.Now()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.active >= 64 || h.routes[route] >= 32 || !h.rate.take(now, 1200, time.Minute) {
-		return nil, nil
+	if h.anonymous.active >= 64 || h.routes[route] >= 32 {
+		return nil
 	}
-	s := h.sources[key]
-	if s == nil {
-		if len(h.sources) >= 4096 {
-			for k, v := range h.sources {
-				if v.active == 0 && now.Sub(v.rate.last) > 16*time.Minute {
-					delete(h.sources, k)
+	var s *pool
+	if key != "" {
+		s = h.sources[key]
+		if s == nil {
+			if len(h.sources) >= 4096 {
+				for k, v := range h.sources {
+					if v.active == 0 && now.Sub(v.rate.last) > 16*time.Minute {
+						delete(h.sources, k)
+					}
+				}
+				if len(h.sources) >= 4096 {
+					return nil
 				}
 			}
-			if len(h.sources) >= 4096 {
-				return nil, nil
-			}
+			s = &pool{}
+			h.sources[key] = s
 		}
-		s = &source{}
-		h.sources[key] = s
+		// Check the source first so one source cannot drain the shared bucket.
+		if s.active >= 8 || !s.rate.take(now, 90, time.Minute) {
+			return nil
+		}
 	}
-	if s.active >= 8 || !s.rate.take(now, 90, time.Minute) {
-		return nil, nil
+	if !h.anonymous.rate.take(now, 1200, time.Minute) {
+		return nil
 	}
-	h.active++
-	s.active++
+	h.anonymous.active++
 	h.routes[route]++
-	return s, func() {
+	if s != nil {
+		s.active++
+	}
+	return func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		h.active--
-		s.active--
+		h.anonymous.active--
 		h.routes[route]--
 		if h.routes[route] == 0 {
 			delete(h.routes, route)
+		}
+		if s != nil {
+			s.active--
 		}
 	}
 }
@@ -102,8 +194,8 @@ func reply(w http.ResponseWriter, status int, data object) {
 func (h *oauth) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	s, leave := h.enter(r)
-	if s == nil {
+	r, leave := h.enter(r)
+	if leave == nil {
 		w.WriteHeader(429)
 		return
 	}
@@ -187,7 +279,7 @@ func (h *oauth) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reply(w, 200, data)
 			return
 		}
-		g.authorize(w, r, q, s)
+		h.authorize(w, r, q)
 	default:
 		w.WriteHeader(404)
 	}
@@ -219,7 +311,8 @@ var consent = template.Must(template.New("consent").Parse(`<!doctype html><html 
 var challengeRE = regexp.MustCompile("^[A-Za-z0-9_-]{43}$")
 var verifierRE = regexp.MustCompile("^[A-Za-z0-9._~-]{43,128}$")
 
-func (g *Gateway) authorize(w http.ResponseWriter, r *http.Request, q url.Values, s *source) {
+func (h *oauth) authorize(w http.ResponseWriter, r *http.Request, q url.Values) {
+	g := h.g
 	id := q.Get("client_id")
 	c, ok := g.registration(r.Context(), g.db, id)
 	scope := q.Get("scope")
@@ -236,16 +329,7 @@ func (g *Gateway) authorize(w http.ResponseWriter, r *http.Request, q url.Values
 		http.Error(w, "Invalid scope", 400)
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	now := time.Now()
-	if now.Before(s.until) && s.failures >= 5 {
-		w.WriteHeader(429)
-		return
-	}
-	if !now.Before(s.until) {
-		s.failures = 0
-	}
 	const cookie = "__Host-ajq"
 	binding := q.Encode() + "|" + c.owner + "|" + scope
 	if r.Method == "GET" {
@@ -273,8 +357,8 @@ func (g *Gateway) authorize(w http.ResponseWriter, r *http.Request, q url.Values
 		return
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
-		s.failures++
-		s.until = now.Add(15 * time.Minute)
+		tx.Rollback() // the database allows one connection
+		h.wrongCode(r.Context(), id)
 		http.Error(w, "Invalid connection code", 400)
 		return
 	}
@@ -289,13 +373,34 @@ func (g *Gateway) authorize(w http.ResponseWriter, r *http.Request, q url.Values
 		w.WriteHeader(503)
 		return
 	}
-	s.failures = 0
+	h.codeMu.Lock()
+	delete(h.failures, id+"|"+digest(r.PostForm.Get("connection_code")))
+	h.codeMu.Unlock()
 	out := url.Values{"code": {code}}
 	if q.Has("state") {
 		out.Set("state", q.Get("state"))
 	}
 	w.Header().Set("Location", c.uri+"?"+out.Encode())
 	w.WriteHeader(303)
+}
+
+// wrongCode counts failures per registration and issued code, never per
+// source, so one client cannot lock out others behind the same proxy. Five
+// failures burn the code; issuing a new one starts a fresh count.
+func (h *oauth) wrongCode(ctx context.Context, id string) {
+	h.codeMu.Lock()
+	defer h.codeMu.Unlock()
+	var stored string
+	if h.g.db.QueryRowContext(ctx, "SELECT connect FROM oauth_clients WHERE id=? AND connect IS NOT NULL", id).Scan(&stored) != nil {
+		return
+	}
+	key := id + "|" + stored
+	h.failures[key]++
+	if h.failures[key] < 5 {
+		return
+	}
+	delete(h.failures, key)
+	h.g.db.ExecContext(ctx, "UPDATE oauth_clients SET connect=NULL WHERE id=? AND connect=?", id, stored)
 }
 
 // Each family has one current refresh token. Retain spent hashes until the

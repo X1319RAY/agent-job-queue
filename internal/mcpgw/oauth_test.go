@@ -276,10 +276,13 @@ func exerciseOAuth(t *testing.T, g *Gateway, path string) {
 		t.Fatal(e)
 	}
 	post(expired, 400)
-	for range 4 {
+	// Five wrong codes burn the issued code; a reissued code works again.
+	burned := issue()
+	for range 5 {
 		post("bad", 400)
 	}
-	post(issue(), 429)
+	post(burned, 400)
+	post(issue(), 303)
 	if e := g.cleanupOAuth(time.Now().Add(32 * 24 * time.Hour)); e != nil {
 		t.Fatal(e)
 	}
@@ -287,8 +290,10 @@ func exerciseOAuth(t *testing.T, g *Gateway, path string) {
 	if e := g.db.QueryRow("SELECT (SELECT count(*) FROM grants)+(SELECT count(*) FROM oauth_clients WHERE owner='')").Scan(&n); e != nil || n != 0 {
 		t.Fatal("cleanup")
 	}
-	for range 100 {
-		send("GET", "/.well-known/oauth-protected-resource", "", nil, 0)
+	// Without a trusted proxy only the shared anonymous limit applies.
+	for i := 0; send("GET", "/.well-known/oauth-protected-resource", "", nil, 0).Code != 429; i++ {
+		if i > 1300 {
+			t.Fatal("anonymous routes are unlimited")
+		}
 	}
-	send("GET", "/.well-known/oauth-protected-resource", "", nil, 429)
 }

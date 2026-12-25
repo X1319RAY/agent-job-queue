@@ -46,6 +46,7 @@
 | U-M5 | 確認済み(契約は未判定) | Claude.ai: OAuth(CIMD・DCR・事前登録)・API キー・認証なし。redirect は `https://claude.ai/api/mcp/auth_callback`。書き込みは操作ごとの確認設定。Web で書き込みだけに要る追加条件は記載なし | ajq は OAuth のみ。許可リストは空から。先行対象(R19)。契約は実機確認待ち |
 | U-M6 | 確認済み(契約は未判定) | ChatGPT: OAuth 2.1(PKCE S256)・認証なし・混在。事前登録・CIMD・DCR。redirect は RFC 9207 の条件で固定 URL か `{callback_id}` 付きかが分かれる(個別 ID の実値は記載なし)。書き込みは既定で確認。Web のフル MCP は Business・Enterprise・Edu で明記、個人プランは記載なし | 同上。固定 URL を使うには AS が RFC 9207 の条件を満たす必要がある(M5) |
 | U-M7 | 対応は確認済み、安全な取得は未検証 | 両社が CIMD に対応。仕様は HTTPS 取得・client_id 一致・redirect 照合・SSRF 対策を要求 | **安全な取得方式の検証まで CIMD は実装も広告もしない** |
+| U-M8 | 未検証 | Tailscale Funnel が `X-Forwarded-For` を付けるか、クライアントが送った値を**上書き**するか(追記・素通しではないか) | `trust_forwarded_for` は false のまま。このとき全リクエストが `127.0.0.1` に見えるので、送信元ごとの制限は使わず、未認証の経路は全体の上限だけ、有効なアクセストークン付きの `/mcp` は参加者ごとの別枠で数える。接続コードの失敗は登録ごとに数える(設計 §5.2)。Funnel の上書きを実測で確かめてから true にする。`internal/mcpgw/oauth.go` の `sourceKey` |
 
 設計書 §10.3 の R18〜R21 は決定済み。DW の専用 UID とシステムサービスを使い、Claude.ai を先行する。ChatGPT は Reed の実機確認まで無効。SDK の混在ライセンスは許容したが実装は標準ライブラリを採用。2025-11-25 に限定し、移行は別途判断する。R12 により結果は Reed が公開した写しに限定する。M7 では隔離・承認境界・提案から公開までの一巡を確認する。
 

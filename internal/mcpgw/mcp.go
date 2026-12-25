@@ -82,8 +82,7 @@ func (h *endpoint) handle(w http.ResponseWriter, r *http.Request) (int, object) 
 	}
 	var name, subject string
 	var scopes []string
-	scheme, bearer, _ := strings.Cut(r.Header.Get("Authorization"), " ")
-	if h.authenticate != nil && len(r.Header.Values("Authorization")) == 1 && strings.EqualFold(scheme, "Bearer") && bearer != "" && !strings.ContainsAny(bearer, " \t,") {
+	if bearer, ok := bearerToken(r); h.authenticate != nil && ok {
 		name, subject, scopes = h.authenticate(r.Context(), bearer)
 	}
 	a := h.g.clients[name]
