@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"html/template"
 	"io"
+	"log"
 	"mime"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -191,16 +193,74 @@ func reply(w http.ResponseWriter, status int, data object) {
 	json.NewEncoder(w).Encode(data)
 }
 
+// logWriter records the status and a fixed error code for the access log.
+// Only constants are ever stored in code, never request values.
+type logWriter struct {
+	http.ResponseWriter
+	status int
+	code   string
+}
+
+func (l *logWriter) WriteHeader(s int) {
+	if l.status == 0 {
+		l.status = s
+	}
+	l.ResponseWriter.WriteHeader(s)
+}
+
+func (l *logWriter) Write(b []byte) (int, error) {
+	if l.status == 0 {
+		l.status = 200
+	}
+	return l.ResponseWriter.Write(b)
+}
+
+// deny records a fixed error code for the access log.
+func deny(w http.ResponseWriter, code string) {
+	if l, ok := w.(*logWriter); ok {
+		l.code = code
+	}
+}
+
+var loggedRoutes = []string{"/oauth/authorize", "/oauth/token", "/oauth/register", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server"}
+
 func (h *oauth) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/mcp" {
+		h.serve(w, r) // the endpoint logs its own route
+		return
+	}
+	// Unknown paths and methods are logged as "other" so callers cannot write into the log.
+	route, method := "other", "other"
+	if slices.Contains(loggedRoutes, r.URL.Path) {
+		route = r.URL.Path
+	}
+	if r.Method == "GET" || r.Method == "POST" {
+		method = r.Method
+	}
+	l := &logWriter{ResponseWriter: w}
+	h.serve(l, r)
+	if l.status == 0 {
+		l.status = 200
+	}
+	msg := "route=" + route + " method=" + method + " status=" + strconv.Itoa(l.status)
+	if l.code != "" {
+		msg += " error=" + l.code
+	}
+	log.Print(msg)
+}
+
+func (h *oauth) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	r, leave := h.enter(r)
 	if leave == nil {
+		deny(w, "rate_limited")
 		w.WriteHeader(429)
 		return
 	}
 	defer leave()
 	if len(r.URL.RequestURI()) > 8192 {
+		deny(w, "uri_too_long")
 		w.WriteHeader(414)
 		return
 	}
@@ -219,7 +279,7 @@ func (h *oauth) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "GET /.well-known/oauth-authorization-server":
 		methods := []string{}
 		if slices.Contains(g.cfg.Registration, "preregistered") {
-			methods = append(methods, "client_secret_basic")
+			methods = append(methods, "client_secret_basic", "client_secret_post")
 		}
 		data := object{"issuer": base, "authorization_endpoint": base + "/oauth/authorize", "token_endpoint": base + "/oauth/token", "response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token"}, "code_challenge_methods_supported": []string{"S256"}, "scopes_supported": scopes}
 		if dcr {
@@ -230,6 +290,7 @@ func (h *oauth) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, data)
 	case "POST /oauth/register":
 		if !dcr {
+			deny(w, "dcr_disabled")
 			w.WriteHeader(404)
 			return
 		}
@@ -243,12 +304,15 @@ func (h *oauth) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		b, e := io.ReadAll(r.Body)
 		mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if e != nil || mt != "application/json" || !decode(b, &req) || len(req.URIs) != 1 || req.Method != "none" || !subset(req.Grants, []string{"authorization_code", "refresh_token"}) || !subset(req.Responses, []string{"code"}) || !subset(strings.Fields(req.Scope), scopes) {
+		if e != nil || mt != "application/json" || !decode(b, &req) || len(req.URIs) != 1 || (req.Method != "none" && req.Method != "") || !subset(req.Grants, []string{"authorization_code", "refresh_token"}) || !subset(req.Responses, []string{"code"}) {
+			// The requested scope is not checked here: it is decided at authorization.
+			deny(w, "invalid_client_metadata")
 			reply(w, 400, object{"error": "invalid_client_metadata"})
 			return
 		}
 		id, _, e := g.register(req.URIs[0], false)
 		if e != nil {
+			deny(w, "invalid_redirect_uri")
 			reply(w, 400, object{"error": "invalid_redirect_uri"})
 			return
 		}
@@ -256,23 +320,27 @@ func (h *oauth) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "GET /oauth/authorize", "POST /oauth/authorize", "POST /oauth/token":
 		q, e := url.ParseQuery(r.URL.RawQuery)
 		if e != nil || !unique(q) {
+			deny(w, "invalid_query")
 			w.WriteHeader(400)
 			return
 		}
 		if r.Method == "POST" {
 			mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 			if mt != "application/x-www-form-urlencoded" || r.ParseForm() != nil || !unique(r.PostForm) {
+				deny(w, "invalid_request")
 				reply(w, 400, object{"error": "invalid_request"})
 				return
 			}
 		}
 		if r.URL.Path == "/oauth/token" {
 			if len(q) > 0 {
+				deny(w, "invalid_request")
 				w.WriteHeader(400)
 				return
 			}
-			data := g.exchange(r)
+			data, code := g.exchange(r)
 			if data == nil {
+				deny(w, code)
 				reply(w, 400, object{"error": "invalid_grant"})
 				return
 			}
@@ -316,9 +384,25 @@ func (h *oauth) authorize(w http.ResponseWriter, r *http.Request, q url.Values) 
 	id := q.Get("client_id")
 	c, ok := g.registration(r.Context(), g.db, id)
 	scope := q.Get("scope")
-	if !ok || q.Get("redirect_uri") != c.uri || q.Get("resource") != g.resource() ||
-		q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" ||
-		!challengeRE.MatchString(q.Get("code_challenge")) || q.Has("connection_code") {
+	// RFC 8707 resource is optional: some clients (Claude.ai included) may not
+	// send it. When sent it must name this server; grants are always bound to it.
+	reject := ""
+	switch {
+	case !ok:
+		reject = "unknown_client"
+	case q.Get("redirect_uri") != c.uri:
+		reject = "redirect_uri_mismatch"
+	case q.Has("resource") && q.Get("resource") != g.resource():
+		reject = "invalid_resource"
+	case q.Get("response_type") != "code":
+		reject = "unsupported_response_type"
+	case q.Get("code_challenge_method") != "S256" || !challengeRE.MatchString(q.Get("code_challenge")):
+		reject = "invalid_pkce"
+	case q.Has("connection_code"):
+		reject = "invalid_request"
+	}
+	if reject != "" {
+		deny(w, reject)
 		http.Error(w, "Invalid authorization request", 400)
 		return
 	}
@@ -326,6 +410,7 @@ func (h *oauth) authorize(w http.ResponseWriter, r *http.Request, q url.Values) 
 		scope = strings.Join(a.Scopes, " ")
 	}
 	if len(scope) > 256 || len(strings.Fields(scope)) == 0 || !g.enabled(c.owner, scope) || len(g.clients[c.owner].DisplayName) > 1024 {
+		deny(w, "invalid_scope")
 		http.Error(w, "Invalid scope", 400)
 		return
 	}
@@ -342,11 +427,13 @@ func (h *oauth) authorize(w http.ResponseWriter, r *http.Request, q url.Values) 
 	}
 	ck, e := r.Cookie(cookie)
 	if e != nil || !challengeRE.MatchString(ck.Value) || subtle.ConstantTimeCompare([]byte(digest(ck.Value+binding)), []byte(r.PostForm.Get("csrf"))) != 1 {
+		deny(w, "csrf")
 		w.WriteHeader(403)
 		return
 	}
 	tx, e := g.db.BeginTx(r.Context(), nil)
 	if e != nil {
+		deny(w, "db")
 		w.WriteHeader(503)
 		return
 	}
@@ -359,6 +446,7 @@ func (h *oauth) authorize(w http.ResponseWriter, r *http.Request, q url.Values) 
 	if n, _ := res.RowsAffected(); n != 1 {
 		tx.Rollback() // the database allows one connection
 		h.wrongCode(r.Context(), id)
+		deny(w, "invalid_connection_code")
 		http.Error(w, "Invalid connection code", 400)
 		return
 	}
@@ -405,34 +493,45 @@ func (h *oauth) wrongCode(ctx context.Context, id string) {
 
 // Each family has one current refresh token. Retain spent hashes until the
 // family's absolute expiry so replay of any ancestor revokes the current pair.
-func (g *Gateway) exchange(r *http.Request) object {
+// On failure it returns nil and a fixed error code for the access log.
+func (g *Gateway) exchange(r *http.Request) (object, string) {
 	f := r.PostForm
 	id := f.Get("client_id")
 	user, password, basic := r.BasicAuth()
 	if basic {
 		if id != "" && id != user {
-			return nil
+			return nil, "client_id_mismatch"
 		}
 		id = user
 	}
-	if f.Has("client_secret") || f.Get("resource") != g.resource() {
-		return nil
+	// client_secret_post: the secret may arrive in the form instead of the
+	// Authorization header, but never both.
+	post := f.Has("client_secret")
+	if post {
+		if basic || len(r.Header.Values("Authorization")) != 0 {
+			return nil, "multiple_client_auth"
+		}
+		password = f.Get("client_secret")
+	}
+	// RFC 8707 resource is optional; when sent it must name this server.
+	if f.Has("resource") && f.Get("resource") != g.resource() {
+		return nil, "invalid_resource"
 	}
 	tx, e := g.db.BeginTx(r.Context(), nil)
 	if e != nil {
-		return nil
+		return nil, "db"
 	}
 	defer tx.Rollback()
 	c, ok := g.registration(r.Context(), tx, id)
 	if !ok {
-		return nil
+		return nil, "unknown_client"
 	}
 	if c.secret != "" {
-		if !basic || len(r.Header.Values("Authorization")) != 1 || subtle.ConstantTimeCompare([]byte(c.secret), []byte(digest(password))) != 1 {
-			return nil
+		if !basic && !post || len(r.Header.Values("Authorization")) > 1 || subtle.ConstantTimeCompare([]byte(c.secret), []byte(digest(password))) != 1 {
+			return nil, "client_auth_failed"
 		}
-	} else if len(r.Header.Values("Authorization")) != 0 {
-		return nil
+	} else if post || len(r.Header.Values("Authorization")) != 0 {
+		return nil, "client_auth_unexpected"
 	}
 	var family, scope string
 	now := time.Now().Unix()
@@ -440,53 +539,59 @@ func (g *Gateway) exchange(r *http.Request) object {
 	switch f.Get("grant_type") {
 	case "authorization_code":
 		v := f.Get("code_verifier")
-		if f.Get("redirect_uri") != c.uri || !verifierRE.MatchString(v) {
-			return nil
+		if f.Get("redirect_uri") != c.uri {
+			return nil, "redirect_uri_mismatch"
+		}
+		if !verifierRE.MatchString(v) {
+			return nil, "invalid_pkce"
 		}
 		e = tx.QueryRow(`SELECT family,scope FROM grants WHERE client=? AND owner=? AND code=? AND challenge=? AND resource=? AND expires>?`, id, c.owner, digest(f.Get("code")), digest(v), g.resource(), now).Scan(&family, &scope)
-		if e != nil || f.Has("scope") && scope != f.Get("scope") {
-			return nil
+		if e != nil {
+			return nil, "invalid_code_or_verifier"
+		}
+		if f.Has("scope") && scope != f.Get("scope") {
+			return nil, "invalid_scope"
 		}
 		expires = now + 30*86400
 	case "refresh_token":
 		hash := digest(f.Get("refresh_token"))
 		res, e := tx.Exec(`DELETE FROM grants WHERE client=? AND family=(SELECT family FROM spent WHERE hash=?)`, id, hash)
 		if e != nil {
-			return nil
+			return nil, "db"
 		}
 		if n, _ := res.RowsAffected(); n != 0 {
 			tx.Commit()
-			return nil
+			return nil, "refresh_replay"
 		}
 		e = tx.QueryRow(`SELECT family,scope,expires FROM grants WHERE client=? AND owner=? AND refresh=? AND resource=? AND expires>?`, id, c.owner, hash, g.resource(), now).Scan(&family, &scope, &expires)
 		if e != nil {
-			return nil
+			return nil, "invalid_refresh_token"
 		}
 		if f.Has("scope") {
 			requested := strings.Fields(f.Get("scope"))
 			if len(f.Get("scope")) > 256 || len(requested) == 0 || !subset(requested, strings.Fields(scope)) {
-				return nil
+				return nil, "invalid_scope"
 			}
 			scope = strings.Join(requested, " ")
 		}
 		res, e = tx.Exec("INSERT INTO spent SELECT ?,? WHERE (SELECT count(*) FROM spent)<65536", hash, family)
 		if e != nil {
-			return nil
+			return nil, "db"
 		}
 		if n, _ := res.RowsAffected(); n != 1 {
-			return nil
+			return nil, "db"
 		}
 	default:
-		return nil
+		return nil, "unsupported_grant_type"
 	}
 	if !g.enabled(c.owner, scope) {
-		return nil
+		return nil, "participant_disabled"
 	}
 	access, refresh := opaque(), opaque()
 	until := min(now+3600, expires)
 	_, e = tx.Exec("UPDATE grants SET code=NULL,access=?,access_until=?,refresh=?,expires=?,scope=? WHERE family=?", digest(access), until, digest(refresh), expires, scope, family)
 	if e != nil || tx.Commit() != nil {
-		return nil
+		return nil, "db"
 	}
-	return object{"access_token": access, "token_type": "Bearer", "expires_in": until - now, "refresh_token": refresh, "scope": scope}
+	return object{"access_token": access, "token_type": "Bearer", "expires_in": until - now, "refresh_token": refresh, "scope": scope}, ""
 }

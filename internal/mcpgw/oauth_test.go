@@ -3,6 +3,7 @@ package mcpgw
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -117,7 +118,7 @@ func exerciseOAuth(t *testing.T, g *Gateway, path string) {
 	for _, key := range []string{"code_challenge", "resource", "redirect_uri", "code_challenge_method", "scope"} {
 		old := q.Get(key)
 		q.Del(key)
-		if key != "scope" {
+		if key != "scope" && key != "resource" { // both are optional
 			send("GET", target(), "", nil, 400)
 		}
 		q.Set(key, "bad")
@@ -269,6 +270,48 @@ func exerciseOAuth(t *testing.T, g *Gateway, path string) {
 			t.Fatal("client authentication")
 		}
 	}
+	// Claude.ai compatibility: client_secret_post, and no resource parameter.
+	var logs strings.Builder
+	log.SetOutput(&logs)
+	defer log.SetOutput(os.Stderr)
+	tokenPost := func(secret string, withBasic bool, status int) {
+		t.Helper()
+		u, _ := post(issue(), 303).Result().Location()
+		f := url.Values{"client_id": {id}, "redirect_uri": {callback}, "grant_type": {"authorization_code"}, "code_verifier": {v}, "code": {u.Query().Get("code")}}
+		if secret != "" {
+			f.Set("client_secret", secret)
+		}
+		r := httptest.NewRequest("POST", "/oauth/token", strings.NewReader(f.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if withBasic {
+			r.SetBasicAuth(id, secret)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("client_secret_post: %d want %d", w.Code, status)
+		}
+	}
+	tokenPost("wrong", false, 400)
+	tokenPost(secret, true, 400) // two authentication methods at once
+	tokenPost("", false, 400)    // no client authentication
+	tokenPost(secret, false, 200)
+	if w := send("GET", "/.well-known/oauth-authorization-server", "", nil, 200); !strings.Contains(w.Body.String(), `"client_secret_post"`) {
+		t.Fatal("metadata lacks client_secret_post")
+	}
+	// DCR without token_endpoint_auth_method or with an unknown scope.
+	send("POST", "/oauth/register", `{"redirect_uris":["`+callback+`"],"scope":"mcp"}`, nil, 201)
+	send("POST", "/oauth/register", `{"redirect_uris":["`+callback+`"],"token_endpoint_auth_method":"client_secret_post"}`, nil, 400)
+	// Every OAuth route is logged with route and status only.
+	for _, want := range []string{"route=/oauth/token method=POST status=400 error=client_auth_failed", "route=/oauth/token method=POST status=200", "route=/oauth/authorize method=POST status=303", "route=/oauth/register method=POST status=201", "route=/oauth/register method=POST status=400 error=invalid_client_metadata", "route=/.well-known/oauth-authorization-server"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Fatalf("log lacks %q:\n%s", want, logs.String())
+		}
+	}
+	if strings.Contains(logs.String(), secret) || strings.Contains(logs.String(), v) || strings.Contains(logs.String(), "code=") {
+		t.Fatal("log leaks a secret")
+	}
+	log.SetOutput(os.Stderr)
 	// Leave an unreviewed DCR record for the expiry sweep.
 	register(callback, 201)
 	expired := issue()

@@ -239,8 +239,8 @@ M0 の調査(2026-12-24、§11.3)で、両社とも OAuth、事前登録、DCR�
 | `GET /.well-known/oauth-protected-resource`(と `/mcp` 付きの形) | RFC 9728。`resource` = `<public_url>/mcp`、`authorization_servers` = `[<public_url>]` |
 | `GET /.well-known/oauth-authorization-server` | RFC 8414。`code_challenge_methods_supported: ["S256"]` など |
 | `POST /oauth/register` | DCR(設定で有効にしたときだけ)。`redirect_uris` は設定の許可リストに一致するものだけ受け付ける |
-| `GET/POST /oauth/authorize` | 認可コード + PKCE(S256 必須)+ `resource` 必須。画面で**接続コード**の入力を求める(下記) |
-| `POST /oauth/token` | 認可コード → アクセストークン(1時間)+ リフレッシュトークン(30日、使うたびに交換)。`resource` が自分以外なら拒否 |
+| `GET/POST /oauth/authorize` | 認可コード + PKCE(S256 必須)。`resource` は任意(送られたときは自分以外なら拒否。許可は常に自分に束縛)。画面で**接続コード**の入力を求める(下記) |
+| `POST /oauth/token` | 認可コード → アクセストークン(1時間)+ リフレッシュトークン(30日、使うたびに交換)。`resource` は任意(送られて自分以外なら拒否)。事前登録クライアントの認証は `client_secret_basic` と `client_secret_post`(両方同時は拒否) |
 
 **接続コード**: Reed が参加者ごとに `ajq mcp client new dots --client-id <id> --out <file> --config mcp.json --db mcp.db` で作る使い捨ての値(`ajq token new --out` と同じく値はファイルにだけ書き、sha256 だけを表示)。
 コネクタ登録の途中で開くブラウザの認可画面にこれを入れると、その OAuth の許可が参加者 `dots` に結び付く。
@@ -263,8 +263,8 @@ M0 の調査(2026-12-24、§11.3)で、両社とも OAuth、事前登録、DCR�
 
 `Gateway.OAuthHandler()` が上記の経路と M4 の `/mcp` をまとめる。公開 URL は設定から取り、Host ヘッダーでは決めない。R19 に従い、許可リストの初期値は空で、設定できるのは Claude.ai の callback のみ。ChatGPT の固定 callback と CIMD は扱わない。
 
-- DCR は公開クライアント(`token_endpoint_auth_method: "none"`、転送先1件)に限定。事前登録は `RegisterClient` と HTTP Basic 認証を使う。どちらも管理者が登録 ID を確認して `ConnectionCode` で参加者を結び付ける。登録 ID ごとに参加者は1人。再発行で前の接続コードは無効になる。管理操作はローカル用で、CLI は M6。
-- 認可画面は Secure・HttpOnly・SameSite=Strict の Cookie とクエリ全体に結び付けたフォーム値を照合する。scope 省略時は設定で許可した全権限を表示する。認可コードは60秒。交換と更新の両方で resource が必須。アクセスは最長1時間、更新は初回交換から通算30日。更新ごとに前のアクセスも無効化し、過去の更新用ハッシュは許可の終了まで保持する。
+- DCR は公開クライアント(`token_endpoint_auth_method: "none"`、転送先1件)に限定。事前登録は `RegisterClient` と HTTP Basic または `client_secret_post` を使う。DCR で `token_endpoint_auth_method` を省略したときは `none` とみなす。どちらも管理者が登録 ID を確認して `ConnectionCode` で参加者を結び付ける。登録 ID ごとに参加者は1人。再発行で前の接続コードは無効になる。管理操作はローカル用で、CLI は M6。
+- 認可画面は Secure・HttpOnly・SameSite=Strict の Cookie とクエリ全体に結び付けたフォーム値を照合する。scope 省略時は設定で許可した全権限を表示する。認可コードは60秒。resource は任意(送られたら一致を必須)。OAuth の全ルートは route・method・status と固定のエラーコードだけをログに出す(値・コード・トークンは出さない)。アクセスは最長1時間、更新は初回交換から通算30日。更新ごとに前のアクセスも無効化し、過去の更新用ハッシュは許可の終了まで保持する。
 - `Revoke` は参加者の接続コードと許可を削除し、登録自体は残す。disabled と scope は利用のたびに設定を読み直して確認し、読み込み失敗時は拒否する。起動時に無効だった参加者の有効化や登録方式の変更には再起動が必要。
 - 未確認の登録は24時間。登録は合計1,024件、認可コードを含む許可は4,096件、使用済み更新ハッシュは65,536件まで。上限時は新規発行を拒否し、10分ごとに期限切れを回収する。期限は利用時にも検査する。
 - 制限は2つの枠に分ける。外部の誰もが使える未認証の枠で、参加者の利用を止められないようにするため。
