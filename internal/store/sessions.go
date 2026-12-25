@@ -23,15 +23,15 @@ var (
 	laneName          = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 )
 
-// SessionCreator returns created_by of the latest attempted job that used
-// the CLI session, the same job adopt_session_id copies its target from.
-func (s *Store) SessionCreator(ctx context.Context, session string) (string, error) {
-	var by string
-	err := s.db.QueryRowContext(ctx, "SELECT created_by FROM jobs WHERE agent_session_id=? AND attempt>0 ORDER BY updated_at DESC,id DESC LIMIT 1", session).Scan(&by)
-	if err == sql.ErrNoRows {
-		return "", ErrNotFound
-	}
-	return by, err
+// sessionOwner returns the principal who started the CLI session: the
+// submitter of the mode=new job the session came from. Resume jobs name an
+// existing session in their request, so they never confer ownership. ok is
+// false when no such job exists or the creators disagree.
+func sessionOwner(tx *sql.Tx, session string) (owner string, ok bool, err error) {
+	var n int
+	var by sql.NullString
+	err = tx.QueryRow("SELECT count(DISTINCT created_by),min(created_by) FROM jobs WHERE agent_session_id=? AND mode='new' AND attempt>0", session).Scan(&n, &by)
+	return by.String, err == nil && n == 1, err
 }
 
 type SessionSpec struct {
@@ -222,8 +222,25 @@ func (s *Store) destination(w, dir string) (string, error) {
 	}
 	return w, nil
 }
-func (s *Store) CreateLane(ctx context.Context, n NewLane, actor string) (l Lane, created bool, err error) {
-	err = s.inTx(ctx, func(tx *sql.Tx) error { var e error; l, created, e = s.ensureLane(ctx, tx, n, actor, false); return e })
+
+// CreateLane creates a lane explicitly. Unless anySession is set (the
+// owner), adopt_session_id only accepts sessions actor started; the check
+// runs in the same transaction as the import.
+func (s *Store) CreateLane(ctx context.Context, n NewLane, actor string, anySession bool) (l Lane, created bool, err error) {
+	err = s.inTx(ctx, func(tx *sql.Tx) error {
+		if n.Adopt != "" && !anySession {
+			owner, ok, e := sessionOwner(tx, n.Adopt)
+			if e != nil {
+				return e
+			}
+			if !ok || owner != actor {
+				return ErrUnknownSession
+			}
+		}
+		var e error
+		l, created, e = s.ensureLane(ctx, tx, n, actor, false)
+		return e
+	})
 	return
 }
 func (s *Store) ensureLane(ctx context.Context, tx *sql.Tx, n NewLane, actor string, auto bool) (Lane, bool, error) {

@@ -242,6 +242,27 @@ func TestAdoptRequiresSessionOwner(t *testing.T) {
 	if c1 != 400 || c1 != c2 || v1["message"] != v2["message"] {
 		t.Fatal("adopting a foreign session must fail like an unknown one", c1, v1, c2, v2)
 	}
+	// Resuming someone else's session, even once a worker has claimed it,
+	// does not make the resumer its owner.
+	resume := newJobBody("hijack")
+	resume["mode"], resume["agent_session_id"] = "resume", "muse-session"
+	code, rj := call(t, srv, tokOther, "POST", "/jobs", resume)
+	if code != 201 || rj["state"] != "queued" {
+		t.Fatal(code, rj)
+	}
+	code, j := call(t, srv, tokWorker, "POST", "/jobs/claim", map[string]any{"agents": []string{"claude"}})
+	if code != 200 || j["id"] != rj["id"] {
+		t.Fatal(code, j)
+	}
+	if c3, v3 := call(t, srv, tokOther, "POST", "/sessions", adopt); c3 != c1 || v3["message"] != v1["message"] {
+		t.Fatal("resumer adopted a foreign session", c3, v3)
+	}
+	if code, v := call(t, srv, tokWorker, "POST", "/jobs/"+rj["id"].(string)+"/complete", map[string]any{"attempt": 1, "agent_session_id": "muse-session", "result": map[string]any{}}); code != 200 {
+		t.Fatal(code, v)
+	}
+	if c3, v3 := call(t, srv, tokOther, "POST", "/sessions", adopt); c3 != c1 || v3["message"] != v1["message"] {
+		t.Fatal("resumer adopted a foreign session after completing", c3, v3)
+	}
 	if code, v := call(t, srv, tokMuse, "POST", "/sessions", adopt); code != 201 {
 		t.Fatal(code, v)
 	}

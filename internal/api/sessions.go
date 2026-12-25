@@ -1,7 +1,6 @@
 package api
 
 import (
-	"errors"
 	"github.com/X1319RAY/agent-job-queue/internal/auth"
 	"github.com/X1319RAY/agent-job-queue/internal/store"
 	"net/http"
@@ -67,16 +66,7 @@ func (s *server) writeSession(w http.ResponseWriter, r *http.Request, p auth.Pri
 		if !decode(w, r, &n) {
 			return
 		}
-		if n.Adopt != "" && !laneAdmin(p) {
-			if owner, e := s.st.SessionCreator(r.Context(), n.Adopt); e != nil || owner != p.Name {
-				if e == nil || errors.Is(e, store.ErrNotFound) {
-					e = store.ErrUnknownSession
-				}
-				s.storeErr(w, e)
-				return
-			}
-		}
-		l, created, e := s.st.CreateLane(r.Context(), n, p.Name)
+		l, created, e := s.st.CreateLane(r.Context(), n, p.Name, laneAdmin(p))
 		if e != nil {
 			s.storeErr(w, e)
 			return

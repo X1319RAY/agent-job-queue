@@ -309,6 +309,26 @@ func TestLanePolicyAndBlock(t *testing.T) {
 		})
 	}
 }
+
+// A session with no mode=new job (here one only seen through a resume job)
+// has no known owner, so only the owner of the queue may adopt it.
+func TestAdoptNeedsSessionCreator(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := t.Context()
+	n := laneJob("orphan")
+	n.Session = nil
+	n.Mode = ModeResume
+	n.AgentSessionID = "orphan"
+	mustCreate(t, s, n)
+	finishTestJob(t, s, laneClaim(t, s, true), "orphan", "{}")
+	adopt := NewLane{SessionSpec: SessionSpec{Project: "orphan"}, Adopt: "orphan"}
+	if _, _, e := s.CreateLane(ctx, adopt, "reed", false); !errors.Is(e, ErrUnknownSession) {
+		t.Fatal(e)
+	}
+	if _, created, e := s.CreateLane(ctx, adopt, "reed", true); e != nil || !created {
+		t.Fatal(created, e)
+	}
+}
 func TestLaneAdoptAndExplicitResume(t *testing.T) {
 	s, _, _ := newTestStore(t)
 	ctx := t.Context()
@@ -320,7 +340,7 @@ func TestLaneAdoptAndExplicitResume(t *testing.T) {
 	n.Mode = ModeResume
 	n.AgentSessionID = "existing"
 	mustCreate(t, s, n)
-	l, created, e := s.CreateLane(ctx, NewLane{SessionSpec: SessionSpec{Project: "import"}, Adopt: "existing"}, "reed")
+	l, created, e := s.CreateLane(ctx, NewLane{SessionSpec: SessionSpec{Project: "import"}, Adopt: "existing"}, "reed", false)
 	if e != nil || !created || l.Current.Trigger != "adopt" {
 		t.Fatal(l, e)
 	}
