@@ -119,6 +119,12 @@ func (w *Worker) Run(ctx context.Context) error {
 	)
 	defer wg.Wait()
 	limits := map[string]int{store.PermReadOnly: w.cfg.ReadOnlyConcurrency, store.PermWorkspaceWrite: w.cfg.Concurrency}
+	// Model lists are gathered once per start, beside polling (agy may be slow).
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		w.reportModels(ctx)
+	}()
 	for ctx.Err() == nil {
 		var perms []string
 		mu.Lock()
@@ -318,18 +324,7 @@ func (w *Worker) execute(ctx context.Context, j store.Job, attemptDir, finalDir,
 			w.heartbeatLoop(hbCtx, j, sessionID, func() { cancel(errLeaseLost) })
 		}()
 	}
-	// Keep Env non-nil even if the parent has no allowed variables.
-	env := make([]string, 0)
-	for _, key := range []string{
-		"PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TERM",
-		"TMPDIR", "TMP", "TEMP", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
-		"CODEX_HOME", "CLAUDE_CONFIG_DIR", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
-		"SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH",
-	} {
-		if value, ok := os.LookupEnv(key); ok {
-			env = append(env, key+"="+value)
-		}
-	}
+	env := childEnv()
 	roots, err := w.allowedWorkdirs()
 	if err == nil {
 		err = checkWorkdir(j.Workdir, roots)
@@ -376,6 +371,59 @@ func (w *Worker) execute(ctx context.Context, j store.Job, attemptDir, finalDir,
 		}
 	}
 	return result, f, leaseLost
+}
+
+// childEnv is the allow-listed environment every CLI process gets. It is
+// non-nil even if the parent has none of the allowed variables.
+func childEnv() []string {
+	env := make([]string, 0)
+	for _, key := range []string{
+		"PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TERM",
+		"TMPDIR", "TMP", "TEMP", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
+		"CODEX_HOME", "CLAUDE_CONFIG_DIR", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
+		"SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH",
+	} {
+		if value, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+value)
+		}
+	}
+	return env
+}
+
+// modelLists collects each enabled agent's model list. Adapters that cannot
+// list models report the built-in suggestions.
+func (w *Worker) modelLists(ctx context.Context) map[string]store.AgentModels {
+	out := map[string]store.AgentModels{}
+	env := childEnv()
+	for name, ad := range w.cfg.Adapters {
+		if l, ok := ad.(adapter.ModelLister); ok {
+			out[name] = l.ListModels(ctx, env, w.cfg.DataDir)
+		} else {
+			list := store.AgentModels{Source: "builtin", Models: []store.ModelInfo{}}
+			for _, id := range adapter.BuiltinModels[name] {
+				list.Models = append(list.Models, store.ModelInfo{ID: id})
+			}
+			out[name] = list
+		}
+		if e := out[name].Error; e != "" {
+			w.log.Warn("model list unavailable, using built-in list", "agent", name, "err", e)
+		}
+	}
+	return out
+}
+
+// reportModels sends the model lists once at startup. Failure only logs: an
+// older server answers 404, and the lists are suggestions for people.
+func (w *Worker) reportModels(ctx context.Context) {
+	lists := w.modelLists(ctx)
+	if ctx.Err() != nil {
+		return
+	}
+	if err := w.cfg.Client.ReportModels(ctx, lists); err != nil {
+		w.log.Warn("model list report failed", "err", err)
+		return
+	}
+	w.log.Info("model lists reported", "agents", len(lists))
 }
 
 // evaluate judges a finished run from its exit, output and artifacts.

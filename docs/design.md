@@ -155,8 +155,14 @@ review と fix のジョブは、ルートの `title`(一覧に出る1行の説�
 
 対応表はサーバーの SQLite の `model_tiers` に置き、担当と tier を主キーにする。
 GUI からの更新を再起動なしで反映し、ジョブと同じトランザクションで一貫した設定を読める。
-ワーカーごとの設定や初期データは不要。サーバーは claim の UPDATE で直接指定、担当別の対応表、
-CLI 既定の順に選び、今回の指定値を `resolved_model` に保存して返す。省略 tier は standard として検索する。
+ワーカーごとの表(`worker_model_tiers`、`PUT /workers/{name}/tiers`)も置ける。サーバーは claim の UPDATE で直接指定、
+claim したワーカーの表、全体の表、CLI 既定の順に選び、今回の指定値を `resolved_model` に保存して返す。省略 tier は standard として検索する。
+ワーカーの表に無い欄は全体の表を使うので、既存の全体の表がそのまま初期値になる。
+
+ワーカーは起動時に1回、担当ごとのモデル一覧を集めて `PUT /workers/self/models` で報告し、サーバーは `worker_models` に保存する。
+Claude は固定エイリアス(haiku / sonnet / opus / fable)、Codex は `models_cache.json`、agy は `agy models` の出力を使い、
+読めなければ組み込み候補に戻す。一覧を取り直すにはワーカーを再起動する(更新ボタンは無い)。
+一覧は画面の候補と「一覧に無い」注記にだけ使い、保存、claim、実行、権限は止めない。
 再試行と resume でも取得時点の表を使う。実行中のジョブは変わらない。
 
 review は判断を伴うので light だけ standard に上げ、それ以外はルートを引き継ぐ。

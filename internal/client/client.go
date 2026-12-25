@@ -83,6 +83,12 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any) (in
 	return resp.StatusCode, nil
 }
 
+// ReportModels sends the worker's model lists (per agent) found at startup.
+func (c *Client) ReportModels(ctx context.Context, agents map[string]store.AgentModels) error {
+	_, err := c.Do(ctx, http.MethodPut, "/workers/self/models", map[string]any{"agents": agents}, nil)
+	return err
+}
+
 // Claim returns nil, nil when there is no job. Non-empty workdirs asks the
 // server for jobs inside those roots only; allowed is the worker's configured
 // allowed_workdirs, reported so people can compare it with the server's.

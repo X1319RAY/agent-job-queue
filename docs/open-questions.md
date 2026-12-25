@@ -21,6 +21,8 @@
 | U11 | Windows のコマンドライン長の上限(約 32,767 文字)と、Claude のプロンプトを引数で渡すこと | Codex は標準入力で渡すので影響なし。Claude は引数で渡している | `internal/adapter/claude.go` |
 | U12 | `claude` が `.cmd` シムの場合の引数のクォート | ネイティブの `claude.exe` を絶対パスで指定することを推奨 | `docs/operations.md` |
 | U15 | Codex がプロジェクトの `.codex/config.toml` を読む条件(信頼済みのプロジェクトに限るか)、agy(Gemini 系)がプロジェクトの `.gemini/settings.json` を読むか | 読む前提で、ジョブが変えたら block(`protected_path_modified`)にする。読まないと分かれば warn に下げてよい | `internal/worker/protect.go` |
+| U17 | Codex の `models_cache.json`(`$CODEX_HOME` または `~/.codex`)の形式。公開仕様は無く、1台で見た `models[].slug`、`models[].display_name`、`fetched_at` を読む | 読めなければ組み込み候補に戻し、`error` を添えて報告する。一覧は画面の候補にだけ使う | `internal/adapter/models.go` |
+| U18 | `agy models` の出力形式と終了コード、ログインしていないときの挙動 | JSON(文字列の配列、`{"models":[...]}`)と1行1モデルのテキストを受け付ける。失敗や20秒の時間切れは組み込み候補(agy は空)に戻す | `internal/adapter/models.go` |
 | U16 | Claude Code が `acceptEdits` で自分の設定(`.claude/settings*.json`)の編集を別に確認・拒否するか。`--disallowedTools` の `Edit(path)` 形式でパスを拒否できるか | どちらにも頼らず、ワーカーが実行前後のハッシュで検知する(H-1)。拒否できると分かれば、検知に加えて拒否も足せる | `internal/worker/protect.go` |
 
 ## セッション管理の実機確認項目

@@ -54,6 +54,15 @@ func TestFakeCLI(t *testing.T) {
 	}
 	switch args[0] {
 	case "agy":
+		if len(args) == 2 && args[1] == "models" {
+			wd, _ := os.Getwd()
+			if os.Getenv("GEMINI_FORCE_FILE_STORAGE") != "true" || os.Getenv("HOME") != os.Getenv("FAKE_AGY_HOME") ||
+				os.Getenv("AJQ_TOKEN") != "" || filepath.Base(wd) != "data" || os.Getenv("FAKE_AGY_MODELS") == "fail" {
+				os.Exit(1)
+			}
+			fmt.Println("Available models:\n  gemini-helium-pro  (default)\n  gemini-helium-flash")
+			os.Exit(0)
+		}
 		if os.Getenv("GEMINI_FORCE_FILE_STORAGE") != "true" || flagValue(args, "--mode") != "plan" {
 			os.Exit(1)
 		}
