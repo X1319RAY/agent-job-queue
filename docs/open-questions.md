@@ -20,6 +20,8 @@
 | U10 | Windows で `taskkill /T /F` がプロセスツリー全体を終了できるか | 親が先に終了した孫プロセスは残る可能性がある | `internal/worker/proc_windows.go` |
 | U11 | Windows のコマンドライン長の上限(約 32,767 文字)と、Claude のプロンプトを引数で渡すこと | Codex は標準入力で渡すので影響なし。Claude は引数で渡している | `internal/adapter/claude.go` |
 | U12 | `claude` が `.cmd` シムの場合の引数のクォート | ネイティブの `claude.exe` を絶対パスで指定することを推奨 | `docs/operations.md` |
+| U15 | Codex がプロジェクトの `.codex/config.toml` を読む条件(信頼済みのプロジェクトに限るか)、agy(Gemini 系)がプロジェクトの `.gemini/settings.json` を読むか | 読む前提で、ジョブが変えたら block(`protected_path_modified`)にする。読まないと分かれば warn に下げてよい | `internal/worker/protect.go` |
+| U16 | Claude Code が `acceptEdits` で自分の設定(`.claude/settings*.json`)の編集を別に確認・拒否するか。`--disallowedTools` の `Edit(path)` 形式でパスを拒否できるか | どちらにも頼らず、ワーカーが実行前後のハッシュで検知する(H-1)。拒否できると分かれば、検知に加えて拒否も足せる | `internal/worker/protect.go` |
 
 ## セッション管理の実機確認項目
 

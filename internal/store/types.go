@@ -56,6 +56,9 @@ const (
 	ErrClassSessionBusy = "session_busy"
 	// ErrClassLeaseExpired is set by the reaper.
 	ErrClassLeaseExpired = "lease_expired"
+	// ErrClassProtectedPathModified means a job changed files that run outside
+	// the sandbox later (CLI settings, git hooks). It is never retried.
+	ErrClassProtectedPathModified = "protected_path_modified"
 )
 
 // MaxRateLimitRequeues is how many rate_limited failures of one job requeue it

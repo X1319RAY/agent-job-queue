@@ -733,7 +733,8 @@ func (s *Store) Fail(ctx context.Context, id string, l Lease, in FailInput) (Job
 		case ErrClassSessionBusy:
 			maxAttempts, to, notBefore = j.MaxAttempts+1, StateQueued, now+(30*time.Second).Milliseconds()
 		default:
-			if j.Attempt >= j.MaxAttempts || (j.LaneOp == "handoff" && in.ErrorClass == ErrClassSessionNotFound) {
+			if j.Attempt >= j.MaxAttempts || in.ErrorClass == ErrClassProtectedPathModified ||
+				(j.LaneOp == "handoff" && in.ErrorClass == ErrClassSessionNotFound) {
 				to = StateDead
 			} else {
 				to, notBefore = StateQueued, now+s.backoff(j.Attempt).Milliseconds()

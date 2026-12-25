@@ -409,6 +409,25 @@ func TestRateLimitPausesAgentWithoutConsumingAttempt(t *testing.T) {
 	mustClaim(t, s, "w")
 }
 
+// A job that changed protected paths (CLI settings, git hooks) is never
+// retried: running it again in the same, already-changed directory would load
+// what it wrote.
+func TestProtectedPathModifiedIsNotRetried(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	nj := produceJob("k")
+	nj.MaxAttempts = 3
+	j := mustCreate(t, s, nj)
+	c := mustClaim(t, s, "w")
+	got, err := s.Fail(ctx, j.ID, Lease{Owner: "w", Attempt: c.Attempt}, FailInput{ErrorClass: ErrClassProtectedPathModified, ErrorMessage: ".claude/settings.json"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != StateDead || got.ErrorClass != ErrClassProtectedPathModified {
+		t.Fatalf("state=%s class=%s, want dead/%s", got.State, got.ErrorClass, ErrClassProtectedPathModified)
+	}
+}
+
 // A job that keeps reporting rate_limited gets only MaxRateLimitRequeues free
 // requeues; then it is an ordinary failure that does not pause the agent.
 func TestRateLimitRequeuesAreCapped(t *testing.T) {

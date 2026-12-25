@@ -412,6 +412,25 @@ AJQ 本体と HTTP の待ち受けには手を入れていないので、元の 
 - 同じ `workdir` を書き込むジョブ同士の競合は、`concurrency` が 1 なら起きません(2 以上にすると、今までどおり同じ workdir に同時に書き込むことがあります)。読むだけのジョブは、書き込み中のジョブと同じ workdir を読むことがあり、書きかけのファイルを見る可能性があります。これは仕様として許容しています。書き終わった状態を読ませたいときは、セッションレーンに入れるか、書き込みジョブの完了後に登録してください。
 - ワーカーは片方の枠が埋まると、もう片方の permission だけを `POST /jobs/claim` の `permissions` で求めます。この項目を知らない古いサーバーは 400 を返すので、サーバーを先に更新します(両方の枠が空いているときは送らないので、そのあいだは古いサーバーでも動きます)。
 
+## 保護するファイル(H-1)
+
+`workspace_write` のジョブは作業ディレクトリの中ならどこにでも書けます。その中には、後で**サンドボックスの外で**読み込まれて動くファイルがあります(Claude の `hooks`、プロジェクトの MCP サーバー、git のフックなど)。CLI にこれらへの書き込みを確実に拒否させる方法が無いため、ワーカーは `workspace_write` のジョブの実行前後で次のファイルのハッシュ(と権限ビット、シンボリックリンクの行き先)を比べます。対象は作業ディレクトリと、`allowed_workdirs` の根までの親ディレクトリです(サブディレクトリは見ません)。実装は `internal/worker/protect.go`。
+
+| 段階 | 対象 | 変わっていたとき |
+| --- | --- | --- |
+| block(人の操作なしで実行される) | `.claude/settings.json`、`.claude/settings.local.json`、`.claude/hooks/`、`.mcp.json`、`.codex/config.toml`、`.gemini/settings.json`、`.vscode/settings.json`、`.vscode/tasks.json`、`.git/hooks/`、`.git/config`、`.git`(ファイルのとき) | ジョブを `protected_path_modified` で失敗させ、再試行せずに `dead` にする。ワーカーは `<data_dir>/quarantine/` に印を書き、**印がある間はジョブを claim しない**(read_only も) |
+| warn(以後のプロンプトを左右する、または人や CI が実行する) | `CLAUDE.md`、`CLAUDE.local.md`、`.claude/CLAUDE.md`、`.claude/commands/`、`.claude/agents/`、`.claude/skills/`、`AGENTS.md`、`GEMINI.md`、`.agents/`、`.envrc`、`.github/workflows/`、`.husky/`、`.githooks/`、`.pre-commit-config.yaml`、`Makefile`、`package.json` | ジョブは失敗させない。結果の `protected_changes` に `{"path","change","level"}` の一覧が入る |
+
+止まったときの手順:
+
+1. ジョブの `error_message` か、印のファイル(`<data_dir>/quarantine/*.json`)で、変わったファイルを確かめる。
+2. 中身を確かめ、意図しないものなら元に戻す(`git diff` / `git checkout -- <path>`。`.git/hooks` と `.git/config` は git の管理外なので手で確かめる)。**確かめ終わるまで、その作業ディレクトリで Claude などの CLI を開かない**(フックが動きます)。
+3. 印のファイルを消す。ワーカーは次の poll から claim を再開します(再起動は不要)。
+
+意図して設定を変えたいとき(権限を足すなど)は、ジョブにさせずに人が直接編集してください。warn のファイルの変更も、レビューやマージの前に `protected_changes` を見て確かめてください。
+
+限界: 検知であって防止ではありません。ファイルは止まった時点で書かれたままです。ワーカーの外(人の CLI、エディター)からは、確かめる前に読み込まれることがあります。`concurrency` を 2 以上にすると、同じ作業ディレクトリで並行して動いた別のジョブの変更が、どちらのジョブにも記録されることがあります。
+
 ## セッション管理の運用
 
 更新順はサーバー、ワーカー、依頼主。旧ワーカーは通常ジョブだけを処理する。閲覧には jobs:read、切り替え・解除・憲章編集・閉鎖には jobs:create を使う。jobs:propose だけのトークンはレーンを変更できない(承認なしの引き継ぎジョブを生むため)。他人が作ったレーンを変更できるのは持ち主(tokens:write または上限なしの jobs:approve)だけ。専用スコープは不要で、提案ジョブは引き続き承認を待つ。

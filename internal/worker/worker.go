@@ -190,8 +190,12 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 }
 
 // claim flushes the outbox, then claims one job with one of perms (nil: any).
+// It claims nothing while a quarantine marker exists (see protect.go).
 func (w *Worker) claim(ctx context.Context, perms []string) (*store.Job, error) {
 	w.FlushOutbox(ctx)
+	if m := w.quarantined(); m != "" {
+		return nil, fmt.Errorf("in quarantine: a job changed protected files; inspect them, then delete %s", m)
+	}
 	roots, err := w.allowedWorkdirs()
 	if err != nil {
 		return nil, err
@@ -326,14 +330,57 @@ func (w *Worker) execute(ctx context.Context, j store.Job, attemptDir, finalDir,
 			env = append(env, key+"="+value)
 		}
 	}
-	if err := w.checkCurrentWorkdir(j.Workdir); err != nil {
+	roots, err := w.allowedWorkdirs()
+	if err == nil {
+		err = checkWorkdir(j.Workdir, roots)
+	}
+	if err != nil {
 		stopHB()
 		return nil, &failure{class: "forbidden_workdir", msg: err.Error()}, false
+	}
+	// Only write jobs are compared: read_only jobs cannot write files.
+	var scan []string
+	var before protectedSnapshot
+	if j.Permission == store.PermWorkspaceWrite {
+		if scan, err = scanDirs(j.Workdir, roots); err != nil {
+			stopHB()
+			return nil, &failure{class: "forbidden_workdir", msg: err.Error()}, false
+		}
+		before = snapshotProtected(scan)
 	}
 	pr := runProcess(timeoutCtx, cmd, env, logDir, onStart)
 	stopHB()
 	hbWG.Wait()
 
+	// Checked whatever the outcome: the files exist even if the run failed.
+	var changes []protectedChange
+	if scan != nil {
+		changes = diffProtected(before, snapshotProtected(scan))
+	}
+	if blocked := blocking(changes); len(blocked) > 0 {
+		f := w.holdClaims(j, changes, blocked, sessionID)
+		if errors.Is(context.Cause(timeoutCtx), errLeaseLost) {
+			return nil, nil, true
+		}
+		return nil, f, false
+	}
+	result, f, leaseLost := w.evaluate(ctx, timeoutCtx, j, ad, run, pr, sessionID, artDir, finalDir, logDir)
+	if len(changes) > 0 {
+		if f != nil {
+			if f.result == nil {
+				f.result = map[string]any{}
+			}
+			f.result["protected_changes"] = changes
+		} else if result != nil {
+			result["protected_changes"] = changes
+		}
+	}
+	return result, f, leaseLost
+}
+
+// evaluate judges a finished run from its exit, output and artifacts.
+func (w *Worker) evaluate(ctx, timeoutCtx context.Context, j store.Job, ad adapter.Adapter, run adapter.Run, pr procResult,
+	sessionID, artDir, finalDir, logDir string) (map[string]any, *failure, bool) {
 	switch cause := context.Cause(timeoutCtx); {
 	case errors.Is(cause, errLeaseLost):
 		return nil, nil, true
@@ -540,15 +587,17 @@ func checkWorkdir(workdir string, roots []string) error {
 	}
 	for _, r := range roots {
 		root, err := filepath.EvalSymlinks(r)
-		if err != nil {
-			continue
-		}
-		rel, err := filepath.Rel(root, wd)
-		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+		if err == nil && inside(root, wd) {
 			return nil
 		}
 	}
 	return fmt.Errorf("workdir %q is outside allowed_workdirs", workdir)
+}
+
+// inside reports whether path p is root or below it. Both must be resolved.
+func inside(root, p string) bool {
+	rel, err := filepath.Rel(root, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
 func listArtifacts(dir string) (map[string]map[string]any, error) {

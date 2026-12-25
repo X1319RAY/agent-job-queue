@@ -26,7 +26,7 @@ type fakeAdapter struct{ adapter.Adapter }
 
 func (a fakeAdapter) Build(r adapter.Run) (adapter.Command, error) {
 	cmd, err := a.Adapter.Build(r)
-	for _, k := range []string{"AJQ_FAKE_CLI", "FAKE_CHECK_ENV", "FAKE_ARGS_FILE", "FAKE_PID_FILE", "FAKE_ARTIFACTS", "FAKE_CLAUDE", "FAKE_CODEX"} {
+	for _, k := range []string{"AJQ_FAKE_CLI", "FAKE_CHECK_ENV", "FAKE_ARGS_FILE", "FAKE_PID_FILE", "FAKE_ARTIFACTS", "FAKE_CLAUDE", "FAKE_CODEX", "FAKE_WORKDIR_WRITES"} {
 		cmd.Env = append(cmd.Env, k+"="+os.Getenv(k))
 	}
 	cmd.Env = append(cmd.Env, "FAKE_DIR="+r.ArtifactDir)
@@ -90,6 +90,13 @@ func writeArtifacts() {
 		_ = os.MkdirAll(filepath.Dir(p), 0o755)
 		_ = os.WriteFile(p, []byte("artifact "+name), 0o644)
 	}
+	// FAKE_WORKDIR_WRITES lists paths, relative to the working directory, that
+	// the job writes outside its artifact directory.
+	for _, name := range strings.Fields(os.Getenv("FAKE_WORKDIR_WRITES")) {
+		p := filepath.FromSlash(name)
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		_ = os.WriteFile(p, []byte("written by job"), 0o644)
+	}
 }
 
 // sleepWithGrandchild starts a long-running grandchild, then sleeps, so tests
@@ -130,6 +137,10 @@ func fakeClaude(args []string) int {
 		emit(true, "API Error: 529 overloaded")
 		return 0
 	case "exit1":
+		fmt.Fprintln(os.Stderr, "boom")
+		return 1
+	case "write_then_exit1":
+		writeArtifacts()
 		fmt.Fprintln(os.Stderr, "boom")
 		return 1
 	case "rate_limit":

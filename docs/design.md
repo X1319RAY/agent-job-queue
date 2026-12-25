@@ -139,6 +139,7 @@ review と fix のジョブは、ルートの `title`(一覧に出る1行の説�
 | `session_busy` | 同じセッションが使用中。30秒後に再試行 | しない |
 | `session_not_found` | resume が非ゼロ終了し、履歴なしのパターンに一致。レーンでは実行先が一致し連続2回なら履歴消失 | する |
 | `lease_expired` | 回収処理が設定する | する |
+| `protected_path_modified` | `workspace_write` のジョブが、後でサンドボックスの外で実行されるファイル(CLI の設定・フック、git のフックなど)を変えた。再試行せずに `dead` にし、ワーカーは claim を止める([運用](operations.md#保護するファイルh-1)) | する(再試行しない) |
 
 ## 会話層を後から足すとき
 
