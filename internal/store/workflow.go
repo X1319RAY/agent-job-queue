@@ -270,5 +270,8 @@ func escalate(ctx context.Context, tx *sql.Tx, now int64, rootID, actor, reason 
 	if cur.String == ReviewEscalated || cur.String == ReviewApproved {
 		return nil
 	}
-	return setReviewStatus(ctx, tx, now, rootID, ReviewEscalated, actor, map[string]any{"reason": reason})
+	if err := setReviewStatus(ctx, tx, now, rootID, ReviewEscalated, actor, map[string]any{"reason": reason}); err != nil {
+		return err
+	}
+	return addEscalation(ctx, tx, now, rootID, ReasonReviewEscalated, nil)
 }

@@ -6,7 +6,7 @@
 
 | スコープ | 許可される操作 | 想定する担当 |
 | --- | --- | --- |
-| `jobs:read` | `GET /sessions` と詳細・履歴、`GET /jobs`、`GET /jobs/{id}`、`GET /jobs/{id}/events`、`GET /events`、`GET /agents`、`GET /models`、`GET /workers`、`GET /tokens`、`GET /whoami` | 人間、Muse |
+| `jobs:read` | `GET /sessions` と詳細・履歴、`GET /escalations` と `POST /escalations/{id}/resolve`(オーケストレーターと持ち主だけ)、`GET /jobs`、`GET /jobs/{id}`、`GET /jobs/{id}/events`、`GET /events`、`GET /agents`、`GET /models`、`GET /workers`、`GET /tokens`、`GET /whoami` | 人間、Muse |
 | `jobs:create` | セッションの変更、`POST /jobs`(`queued`。`require_approval` で承認待ちにもできる) | 人間、自分の AI(Muse など) |
 | `jobs:propose` | `POST /jobs`(常に `awaiting_approval`)。セッションの変更はできない | 承認を挟みたい依頼主 |
 | `jobs:approve` | `POST /jobs/{id}/approve` | 人間、上限付きの代理承認者 |
@@ -21,6 +21,7 @@
 知らないキー(廃止済みの `workdirs` など)や未知のスコープがあるとサーバーは起動しない。
 一番上に `colors`(画面のバッジの色。名前 → `#rrggbb`)を書ける。
 ワーカーの `lease_owner` はトークンの名前になる。ワーカーごとに別のトークンを発行する。
+`"role":"orchestrator"` を付けたトークンはオーケストレーターになり、上申を読んで片付けられる。付けられるのは `jobs:read` を持つ mcp でないトークンだけ([ADR-0015](adr/0015-orchestrator-and-escalations.md))。
 
 ### MCP 上流トークン
 
@@ -272,7 +273,33 @@ GET /tokens
 ### `GET /whoami`
 `{"name": "reed", "scopes": ["jobs:approve", "jobs:cancel", "jobs:create", "jobs:read"], "colors": {"reed": "#3f6fd8"}}`(スコープは名前順)。
 `colors` は tokens.json の `colors`(バッジの色。名前 → `#rrggbb`。無ければ `{}`)。
+オーケストレーターのトークンには `"role": "orchestrator"` が付く。
 ブラウザ画面が、出すボタンを決めるために使う。権限の判定は、各操作のときにサーバーが行う。
+
+### `GET /escalations?state=&forwarded=&after=&limit=`(オーケストレーターと持ち主)
+
+キューが自分では決められないことの一覧(ID 順)。`state` は `open` か `resolved`、`forwarded` は `true` か `false`、`after` はこの ID より後、`limit` は 1〜1000(既定 100)。
+それ以外のトークンは 403。
+
+```json
+{"escalations": [{"id": 3, "job_id": "...", "reason": "rate_limited",
+  "detail": {"agent": "claude", "paused_until": "2026-12-26T21:00:00Z"},
+  "forwarded": false, "state": "open", "created_at": "..."}]}
+```
+
+| `reason` | 当たるとき | `detail` |
+| --- | --- | --- |
+| エラーの種類(`nonzero_exit` など) | ジョブが dead になった | `agent`、`error_class`、`attempt` |
+| `lease_expired` | リース切れで dead になった | 同上 |
+| `rate_limited` | CLI が使用量の上限を返した | `agent`、`paused_until` |
+| `review_escalated` | ワークフローが要判断になった(ルートジョブ) | なし |
+
+`detail` に自由文は入らない。同じジョブ・同じ理由で開いている上申があれば、新しくは作らない。
+
+### `POST /escalations/{id}/resolve`(オーケストレーターと持ち主)
+
+`{"action": "close" | "forward", "note": "500 字以内(任意)"}`。`close` は片付け(`state=resolved`)、`forward` はユーザーに渡す(開いたまま `forwarded=true`)。
+解決済みは 409、無い ID は 404。CLI: `ajq escalation list` と `ajq escalation resolve ID --action close|forward [--note TEXT]`。
 
 ## Job の表現
 

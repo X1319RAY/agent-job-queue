@@ -53,7 +53,13 @@ type ApproveLimits struct {
 	RequireReason bool                     `json:"require_reason"`
 }
 
+// RoleOrchestrator marks the token that reads and resolves escalations
+// (ADR-0015). It needs jobs:read and cannot be an mcp token.
+const RoleOrchestrator = "orchestrator"
+
 type Principal struct {
+	// Orchestrator is set by "role": "orchestrator" in the tokens file.
+	Orchestrator  bool
 	Delegates     map[string]*ApproveLimits
 	MCP           bool
 	MaxPending    int
@@ -63,6 +69,10 @@ type Principal struct {
 }
 
 func (p Principal) Has(scope string) bool { return p.Scopes[scope] }
+
+// Escalations reports whether p may read and resolve escalations: the
+// orchestrator, or the owner (who can already approve any job).
+func (p Principal) Escalations() bool { return p.Orchestrator || p.LaneAdmin() }
 
 // LaneAdmin reports whether p may manage lanes and CLI sessions it did not
 // create: the owner (tokens:write) or an unlimited approver, who can already
@@ -131,6 +141,7 @@ type fileFormat struct {
 		Profile          json.RawMessage `json:"profile"`
 		MaxPending       int             `json:"max_pending"`
 		ApproveLimits    json.RawMessage `json:"approve_limits"`
+		Role             json.RawMessage `json:"role"`
 		Name             string          `json:"name"`
 		DisplayName      string          `json:"display_name"`
 		SHA256           string          `json:"sha256"`
@@ -249,6 +260,13 @@ func parse(b []byte) ([]entry, map[string]string, error) {
 		}
 		if p.MCP && (len(p.Scopes) != 2 || !p.Has(ScopeRead) || !p.Has(ScopePropose) || p.ApproveLimits != nil) {
 			return nil, nil, fmt.Errorf("invalid mcp scopes")
+		}
+		if t.Role != nil {
+			var role string
+			if json.Unmarshal(t.Role, &role) != nil || role != RoleOrchestrator || p.MCP || !p.Has(ScopeRead) {
+				return nil, nil, fmt.Errorf("tokens file: %s: role must be %q on a non-mcp token with jobs:read", t.Name, RoleOrchestrator)
+			}
+			p.Orchestrator = true
 		}
 		if len([]rune(t.DisplayName)) > 32 || strings.ContainsAny(t.DisplayName, "\r\n") {
 			return nil, nil, fmt.Errorf("tokens file: %s: display_name must be one line of at most 32 characters", t.Name)

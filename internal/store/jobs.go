@@ -796,6 +796,18 @@ func (s *Store) Fail(ctx context.Context, id string, l Lease, in FailInput) (Job
 		if err := finishLane(ctx, tx, now, j, to, in.ErrorClass, in.AgentSessionID, in.Result); err != nil {
 			return err
 		}
+		switch {
+		case in.ErrorClass == ErrClassRateLimited:
+			if err := addEscalation(ctx, tx, now, j.ID, ErrClassRateLimited, map[string]any{
+				"agent": j.Agent, "paused_until": time.UnixMilli(notBefore.(int64)).UTC().Format(time.RFC3339)}); err != nil {
+				return err
+			}
+		case to == StateDead:
+			if err := addEscalation(ctx, tx, now, j.ID, in.ErrorClass, map[string]any{
+				"agent": j.Agent, "error_class": in.ErrorClass, "attempt": j.Attempt}); err != nil {
+				return err
+			}
+		}
 		if to == StateDead && j.RootID != "" {
 			if err := escalate(ctx, tx, now, j.RootID, "system", "a workflow job is dead: "+in.ErrorClass); err != nil {
 				return err
@@ -886,6 +898,12 @@ func (s *Store) reapTx(ctx context.Context, tx *sql.Tx, now int64) (int, error) 
 		}
 		if err := finishLane(ctx, tx, now, j, to, ErrClassLeaseExpired, "", nil); err != nil {
 			return 0, err
+		}
+		if to == StateDead {
+			if err := addEscalation(ctx, tx, now, j.ID, ErrClassLeaseExpired, map[string]any{
+				"agent": j.Agent, "error_class": ErrClassLeaseExpired, "attempt": j.Attempt}); err != nil {
+				return 0, err
+			}
 		}
 		if to == StateDead && j.RootID != "" {
 			if err := escalate(ctx, tx, now, j.RootID, "reaper", "a workflow job is dead: lease expired"); err != nil {

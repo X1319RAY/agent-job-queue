@@ -58,6 +58,8 @@ func New(st *store.Store, tokens *auth.TokenStore, logger *slog.Logger) http.Han
 	mux.HandleFunc("PUT /models", s.authed(s.models, auth.ScopeModelsWrite))
 	mux.HandleFunc("PUT /workers/self/models", s.authed(s.reportModels, auth.ScopeWorker))
 	mux.HandleFunc("PUT /workers/{name}/tiers", s.authed(s.workerTiers, auth.ScopeModelsWrite))
+	mux.HandleFunc("GET /escalations", s.authed(s.listEscalations, auth.ScopeRead))
+	mux.HandleFunc("POST /escalations/{id}/resolve", s.authed(s.resolveEscalation, auth.ScopeRead))
 	s.sessionRoutes(mux)
 	return mux
 }
@@ -438,7 +440,11 @@ func (s *server) whoami(w http.ResponseWriter, _ *http.Request, p auth.Principal
 		writeJSON(w, 200, map[string]any{"name": p.Name, "scopes": scopes, "max_pending": p.MaxPending, "restriction": map[string]any{"profile": "mcp", "version": 1}})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"name": p.Name, "scopes": scopes, "colors": s.tokens.Colors()})
+	out := map[string]any{"name": p.Name, "scopes": scopes, "colors": s.tokens.Colors()}
+	if p.Orchestrator {
+		out["role"] = auth.RoleOrchestrator
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // workers lists the workers a job can be aimed at (target_worker), with the
