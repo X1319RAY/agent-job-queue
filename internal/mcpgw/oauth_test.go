@@ -301,7 +301,9 @@ func exerciseOAuth(t *testing.T, g *Gateway, path string) {
 	}
 	// DCR without token_endpoint_auth_method or with an unknown scope.
 	send("POST", "/oauth/register", `{"redirect_uris":["`+callback+`"],"scope":"mcp"}`, nil, 201)
-	send("POST", "/oauth/register", `{"redirect_uris":["`+callback+`"],"token_endpoint_auth_method":"client_secret_post"}`, nil, 400)
+	// A requested confidential method is replaced with none (RFC 7591 §3.2.1).
+	send("POST", "/oauth/register", `{"redirect_uris":["`+callback+`"],"token_endpoint_auth_method":"client_secret_post"}`, nil, 201)
+	send("POST", "/oauth/register", `{"redirect_uris":["`+callback+`"],"grant_types":["client_credentials"]}`, nil, 400)
 	// Every OAuth route is logged with route and status only.
 	for _, want := range []string{"route=/oauth/token method=POST status=400 error=client_auth_failed", "route=/oauth/token method=POST status=200", "route=/oauth/authorize method=POST status=303", "route=/oauth/register method=POST status=201", "route=/oauth/register method=POST status=400 error=invalid_client_metadata", "route=/.well-known/oauth-authorization-server"} {
 		if !strings.Contains(logs.String(), want) {

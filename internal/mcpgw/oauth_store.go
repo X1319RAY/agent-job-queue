@@ -62,7 +62,11 @@ func (g *Gateway) registerOwned(uri string, confidential bool, owner string) (st
 		secret = opaque()
 		hash = digest(secret)
 	}
-	if !slices.Contains(g.cfg.Registration, mode) || !slices.Contains(g.cfg.Redirects, uri) {
+	allowed := g.cfg.anyRedirect(uri)
+	if owner != "" {
+		allowed = slices.Contains(g.cfg.redirects(owner), uri)
+	}
+	if !slices.Contains(g.cfg.Registration, mode) || !allowed {
 		return "", "", errGrant
 	}
 	id := opaque()
@@ -85,10 +89,15 @@ func (g *Gateway) ConnectionCode(owner, id string) (string, error) {
 	if !g.enabled(owner, "") {
 		return "", errGrant
 	}
+	// The registration's callback must be one this participant may use.
+	var uri string
+	if g.db.QueryRow("SELECT uri FROM oauth_clients WHERE id=?", id).Scan(&uri) != nil || !slices.Contains(g.cfg.redirects(owner), uri) {
+		return "", errGrant
+	}
 	code := opaque()
 	now := time.Now().Unix()
 	r, e := g.db.Exec(`UPDATE oauth_clients SET owner=?,connect=?,connect_until=?
- WHERE id=? AND (owner=? OR (owner='' AND pending_until>?))`, owner, digest(code), now+600, id, owner, now)
+ WHERE id=? AND uri=? AND (owner=? OR (owner='' AND pending_until>?))`, owner, digest(code), now+600, id, uri, owner, now)
 	if e != nil {
 		return "", e
 	}
@@ -151,7 +160,7 @@ func (g *Gateway) registration(ctx context.Context, db querier, id string) (regi
 	if c.secret != "" {
 		mode = "preregistered"
 	}
-	return c, e == nil && slices.Contains(g.cfg.Registration, mode) && slices.Contains(g.cfg.Redirects, c.uri)
+	return c, e == nil && slices.Contains(g.cfg.Registration, mode) && slices.Contains(g.cfg.redirects(c.owner), c.uri)
 }
 
 func (g *Gateway) authenticate(ctx context.Context, bearer string) (string, string, []string) {
@@ -168,18 +177,20 @@ func (g *Gateway) authenticate(ctx context.Context, bearer string) (string, stri
 func (g *Gateway) ActiveParticipant(name string) bool { return g.enabled(name, "") }
 
 // Provision registers a confidential client. An empty redirect is allowed only
-// when exactly one redirect URI is configured; otherwise it must be listed.
+// when the participant may use exactly one redirect URI; otherwise it must be
+// one of the participant's (or, without its own list, the global) URIs.
 func (g *Gateway) Provision(name, redirect string) (string, string, error) {
 	if !g.ActiveParticipant(name) {
 		return "", "", errGrant
 	}
+	allowed := g.cfg.redirects(name)
 	if redirect == "" {
-		if len(g.cfg.Redirects) != 1 {
-			return "", "", errors.New("several allowed_redirect_uris are configured: pass --redirect-uri")
+		if len(allowed) != 1 {
+			return "", "", errors.New("the participant may use zero or several allowed_redirect_uris: pass --redirect-uri")
 		}
-		redirect = g.cfg.Redirects[0]
-	} else if !slices.Contains(g.cfg.Redirects, redirect) {
-		return "", "", errors.New("redirect_uri is not in allowed_redirect_uris")
+		redirect = allowed[0]
+	} else if !slices.Contains(allowed, redirect) {
+		return "", "", errors.New("redirect_uri is not in the participant's allowed_redirect_uris")
 	}
 	return g.registerOwned(redirect, true, name)
 }

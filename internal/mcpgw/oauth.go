@@ -22,6 +22,13 @@ import (
 func (g *Gateway) issuer() string   { return strings.TrimSuffix(g.cfg.PublicURL, "/") }
 func (g *Gateway) resource() string { return g.issuer() + "/mcp" }
 
+// resourceMatches reports whether an RFC 8707 resource names this server.
+// Clients differ on the trailing slash (the MCP spec prefers none), so both
+// forms are accepted; grants are always stored under resource().
+func (g *Gateway) resourceMatches(v string) bool {
+	return v == g.resource() || v == g.resource()+"/"
+}
+
 type pool struct {
 	rate   bucket
 	active int
@@ -281,7 +288,10 @@ func (h *oauth) serve(w http.ResponseWriter, r *http.Request) {
 		if slices.Contains(g.cfg.Registration, "preregistered") {
 			methods = append(methods, "client_secret_basic", "client_secret_post")
 		}
-		data := object{"issuer": base, "authorization_endpoint": base + "/oauth/authorize", "token_endpoint": base + "/oauth/token", "response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token"}, "code_challenge_methods_supported": []string{"S256"}, "scopes_supported": scopes}
+		data := object{"issuer": base, "authorization_endpoint": base + "/oauth/authorize", "token_endpoint": base + "/oauth/token", "response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token"}, "code_challenge_methods_supported": []string{"S256"}, "scopes_supported": scopes,
+			// RFC 9207: every authorization response carries iss. Errors are
+			// shown on the consent page and never redirected.
+			"authorization_response_iss_parameter_supported": true}
 		if dcr {
 			data["registration_endpoint"] = base + "/oauth/register"
 			methods = append(methods, "none")
@@ -304,8 +314,11 @@ func (h *oauth) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		b, e := io.ReadAll(r.Body)
 		mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if e != nil || mt != "application/json" || !decode(b, &req) || len(req.URIs) != 1 || (req.Method != "none" && req.Method != "") || !subset(req.Grants, []string{"authorization_code", "refresh_token"}) || !subset(req.Responses, []string{"code"}) {
-			// The requested scope is not checked here: it is decided at authorization.
+		if e != nil || mt != "application/json" || !decode(b, &req) || len(req.URIs) != 1 || !subset(req.Grants, []string{"authorization_code", "refresh_token"}) || !subset(req.Responses, []string{"code"}) {
+			// The requested scope is not checked here: it is decided at
+			// authorization. A requested token_endpoint_auth_method is not
+			// checked either: DCR clients are always public and the response
+			// says "none" (RFC 7591 §3.2.1 lets the server replace values).
 			deny(w, "invalid_client_metadata")
 			reply(w, 400, object{"error": "invalid_client_metadata"})
 			return
@@ -361,6 +374,28 @@ func unique(q url.Values) bool {
 	}
 	return true
 }
+
+// narrow returns the allowed scopes that were requested, in allowed's order.
+func narrow(requested string, allowed []string) string {
+	fields := strings.Fields(requested)
+	var out []string
+	for _, s := range allowed {
+		if slices.Contains(fields, s) && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+// redirectTo appends parameters to a callback, keeping any query it already
+// has (RFC 6749 §3.1.2).
+func redirectTo(uri string, v url.Values) string {
+	if strings.Contains(uri, "?") {
+		return uri + "&" + v.Encode()
+	}
+	return uri + "?" + v.Encode()
+}
+
 func subset(requested, allowed []string) bool {
 	for _, s := range requested {
 		if !slices.Contains(allowed, s) {
@@ -392,7 +427,7 @@ func (h *oauth) authorize(w http.ResponseWriter, r *http.Request, q url.Values) 
 		reject = "unknown_client"
 	case q.Get("redirect_uri") != c.uri:
 		reject = "redirect_uri_mismatch"
-	case q.Has("resource") && q.Get("resource") != g.resource():
+	case q.Has("resource") && !g.resourceMatches(q.Get("resource")):
 		reject = "invalid_resource"
 	case q.Get("response_type") != "code":
 		reject = "unsupported_response_type"
@@ -406,8 +441,16 @@ func (h *oauth) authorize(w http.ResponseWriter, r *http.Request, q url.Values) 
 		http.Error(w, "Invalid authorization request", 400)
 		return
 	}
-	if a := g.clients[c.owner]; a != nil && !q.Has("scope") {
-		scope = strings.Join(a.Scopes, " ")
+	// Clients differ in what they ask for (nothing, scopes_supported, or extra
+	// scopes such as openid or offline_access). Grant the requested scopes the
+	// participant holds and drop the rest (RFC 6749 §3.3); the consent page and
+	// token response show the result. Nothing grantable is an error.
+	if a := g.clients[c.owner]; a != nil {
+		if !q.Has("scope") {
+			scope = strings.Join(a.Scopes, " ")
+		} else if len(scope) <= 1024 {
+			scope = narrow(scope, a.Scopes)
+		}
 	}
 	if len(scope) > 256 || len(strings.Fields(scope)) == 0 || !g.enabled(c.owner, scope) || len(g.clients[c.owner].DisplayName) > 1024 {
 		deny(w, "invalid_scope")
@@ -464,11 +507,11 @@ func (h *oauth) authorize(w http.ResponseWriter, r *http.Request, q url.Values) 
 	h.codeMu.Lock()
 	delete(h.failures, id+"|"+digest(r.PostForm.Get("connection_code")))
 	h.codeMu.Unlock()
-	out := url.Values{"code": {code}}
+	out := url.Values{"code": {code}, "iss": {g.issuer()}}
 	if q.Has("state") {
 		out.Set("state", q.Get("state"))
 	}
-	w.Header().Set("Location", c.uri+"?"+out.Encode())
+	w.Header().Set("Location", redirectTo(c.uri, out))
 	w.WriteHeader(303)
 }
 
@@ -514,7 +557,7 @@ func (g *Gateway) exchange(r *http.Request) (object, string) {
 		password = f.Get("client_secret")
 	}
 	// RFC 8707 resource is optional; when sent it must name this server.
-	if f.Has("resource") && f.Get("resource") != g.resource() {
+	if f.Has("resource") && !g.resourceMatches(f.Get("resource")) {
 		return nil, "invalid_resource"
 	}
 	tx, e := g.db.BeginTx(r.Context(), nil)
@@ -549,7 +592,8 @@ func (g *Gateway) exchange(r *http.Request) (object, string) {
 		if e != nil {
 			return nil, "invalid_code_or_verifier"
 		}
-		if f.Has("scope") && scope != f.Get("scope") {
+		// A client may repeat its original request; it must narrow to the grant.
+		if f.Has("scope") && (len(f.Get("scope")) > 1024 || narrow(f.Get("scope"), strings.Fields(scope)) != scope) {
 			return nil, "invalid_scope"
 		}
 		expires = now + 30*86400
@@ -568,11 +612,12 @@ func (g *Gateway) exchange(r *http.Request) (object, string) {
 			return nil, "invalid_refresh_token"
 		}
 		if f.Has("scope") {
-			requested := strings.Fields(f.Get("scope"))
-			if len(f.Get("scope")) > 256 || len(requested) == 0 || !subset(requested, strings.Fields(scope)) {
+			// Never wider than the grant; scopes outside it are dropped.
+			requested := narrow(f.Get("scope"), strings.Fields(scope))
+			if len(f.Get("scope")) > 1024 || requested == "" {
 				return nil, "invalid_scope"
 			}
-			scope = strings.Join(requested, " ")
+			scope = requested
 		}
 		res, e = tx.Exec("INSERT INTO spent SELECT ?,? WHERE (SELECT count(*) FROM spent)<65536", hash, family)
 		if e != nil {

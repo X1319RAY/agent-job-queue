@@ -465,11 +465,15 @@ R18 の対象はゲートウェイだけです。Reed が DW にログイン不�
 
 以下は管理権限を持つ Reed が自分のシェルから実行する例です。各コマンドに `sudo -u ajq-mcp --` を付けて実行先の UID を指定します。専用ユーザーのログインや専用ユーザー自身の sudo 権限は不要です。AI や Muse には作成を依頼しません。設定例の許可リストは空です。契約・管理画面・通信条件を確認後、Claude.ai は `https://claude.ai/api/mcp/auth_callback` を allowed_redirect_uris に完全一致で設定します。allowed_origins には確認した HTTPS Origin だけを追加します。ChatGPT(Dots)は実機確認に基づき、`https://chatgpt.com/connector/oauth/<id>`(`<id>` は1セグメント)を allowed_redirect_uris に、`https://chatgpt.com` を allowed_origins に設定できます。
 
+ほかの提供元も、管理画面に表示される callback を同じように完全一致で足せば使えます(https・ワイルドカードなし。[設計 §5.2「提供元への対応」](mcp-gateway-design.md#提供元への対応一般形)の手順)。提供元ごとに参加者を分けるときは、参加者の `allowed_redirect_uris` に書きます。空でなければ全体のリストの代わりにその参加者だけに使われ、ほかの参加者はその callback で接続できません。確認済みの形(Claude.ai・ChatGPT)に当てはまらない値は、起動時に「is not a verified provider form」とログに出ます(拒否はしません)。値を管理画面と見比べてください。redirect の設定を変えたらサービスを再起動します。
+
+既存の設定(全体の allowed_redirect_uris に Claude.ai の callback だけ)は、そのまま動きます。移行作業は要りません。
+
 サービスの初回起動で作られる /var/lib/ajq-mcp (0700) を使います。mcp.db、SQLite の -wal・-shm、oauth.json、connect.json の所有者はすべて ajq-mcp です。root で直接 CLI を実行しないでください。稼働中も同じローカル DB を指定できます。WAL を使用し、書き込みの競合時は最大10秒待ちます。エラーの場合は成功とみなさず、所有者と競合を確認します。
 
 事前登録なら Reed が次の手順で client_secret を作成し、非公開の JSON から client_id とともにコネクタの設定画面へ入力します。DCR なら client_registration に dcr を許可し、new --oauth-client の行を省いて登録後24時間以内に一覧を確認します。
 
-allowed_redirect_uris が1件だけなら、その URI で登録されます。Claude 用と ChatGPT 用のように2件以上あるときは `--redirect-uri` が必須で、省くとエラーになります。値は allowed_redirect_uris に完全一致で含まれるものだけ受け付けます(それ以外はエラーで、ファイルも作られません)。`--redirect-uri` は `--oauth-client` とだけ併用できます。接続コードの発行(`--client-id`)は登録済みの URI をそのまま使います。
+参加者が使える allowed_redirect_uris(参加者の値、なければ全体の値)が1件だけなら、その URI で登録されます。Claude 用と ChatGPT 用のように2件以上あるときは `--redirect-uri` が必須で、省くとエラーになります。値は参加者が使える URI に完全一致で含まれるものだけ受け付けます(それ以外はエラーで、ファイルも作られません)。`--redirect-uri` は `--oauth-client` とだけ併用できます。接続コードの発行(`--client-id`)は登録済みの URI をそのまま使い、その URI を参加者が使えないときはエラーになります(DCR で別の提供元が登録した ID を取り違えた場合など)。
 
 参加者ごとの登録手順(`<id>` は ChatGPT コネクタ画面に表示される redirect_uri の1セグメント。実際の値を設定の allowed_redirect_uris に入れておきます):
 

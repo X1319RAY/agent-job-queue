@@ -129,7 +129,8 @@ mcp_gateway:
   ajq_url: null     # 内部の上流はどこか
   participants: []  # 参加者名と許可する作業場所は何か
   allowed_origins: []
-  allowed_redirect_uris: []  # 初期は空、確認後に Claude.ai のみ
+  allowed_redirect_uris: []  # 初期は空。有効にする提供元の callback を管理画面で確認して完全一致で足す
+                             # (参加者ごとに分けるなら participants 側に書く)
 
 
 # ---------------------------------------------------------------------------

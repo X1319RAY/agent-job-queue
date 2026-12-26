@@ -52,6 +52,7 @@
 | U-M6 | 確認済み(契約は未判定) | ChatGPT: OAuth 2.1(PKCE S256)・認証なし・混在。事前登録・CIMD・DCR。redirect は RFC 9207 の条件で固定 URL か `{callback_id}` 付きかが分かれる(個別 ID の実値は記載なし)。書き込みは既定で確認。Web のフル MCP は Business・Enterprise・Edu で明記、個人プランは記載なし | 同上。固定 URL を使うには AS が RFC 9207 の条件を満たす必要がある(M5) |
 | U-M7 | 対応は確認済み、安全な取得は未検証 | 両社が CIMD に対応。仕様は HTTPS 取得・client_id 一致・redirect 照合・SSRF 対策を要求 | **安全な取得方式の検証まで CIMD は実装も広告もしない** |
 | U-M8 | 未検証 | Tailscale Funnel が `X-Forwarded-For` を付けるか、クライアントが送った値を**上書き**するか(追記・素通しではないか) | `trust_forwarded_for` は false のまま。このとき全リクエストが `127.0.0.1` に見えるので、送信元ごとの制限は使わず、未認証の経路は全体の上限だけ、有効なアクセストークン付きの `/mcp` は参加者ごとの別枠で数える。接続コードの失敗は登録ごとに数える(設計 §5.2)。Funnel の上書きを実測で確かめてから true にする。`internal/mcpgw/oauth.go` の `sourceKey` |
+| U-M9 | 未検証(2026-12-26 の一般化で追加) | 提供元ごとの細部を設定とプロバイダ非依存の扱いで吸収した(設計 §5.2「提供元への対応」)。次は実機で未確認: ChatGPT の固定 callback(`connector_platform_oauth_redirect`)が RFC 9207 対応の AS で実際に選ばれるか / Claude.ai・ChatGPT が authorize と token で送る `resource` の正確な値(末尾 `/` の有無)と、`openid`・`offline_access` など余分な scope を送るか / DCR で要求する `token_endpoint_auth_method` に `none` で応答して受け入れられるか / Claude・ChatGPT 以外(Gemini、Copilot、Mistral など)の callback と登録方式 | 実機の一巡で確かめ、確認できたら §11.3 と `verifiedRedirects` に足す。可変ポートの loopback callback(ネイティブアプリ)と `private_key_jwt` は扱わない |
 
 設計書 §10.3 の R18〜R21 は決定済み。DW の専用 UID とシステムサービスを使い、Claude.ai を先行する。ChatGPT は Reed の実機確認まで無効。SDK の混在ライセンスは許容したが実装は標準ライブラリを採用。2025-11-25 に限定し、移行は別途判断する。R12 により結果は Reed が公開した写しに限定する。M7 では隔離・承認境界・提案から公開までの一巡を確認する。
 

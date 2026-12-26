@@ -232,15 +232,16 @@ M0 の調査(2026-12-24、§11.3)で、両社とも OAuth、事前登録、DCR�
 
 どの方式でも、許可を出すには Reed の**接続コード**(下記)が要る。登録方式は「誰がクライアントを名乗れるか」を決めるだけで、「誰の許可で動くか」は接続コードで決まる。
 コールバック URL は設定の `allowed_redirect_uris` で持つ。**空から始め**、M0 で確認済みの値(§11.3)を、その提供元を有効にするときに完全一致で足す。ChatGPT の個別 ID 形式の実値は公式資料に記載なしで、管理画面の本番 URI 全体を完全一致で登録する(テンプレート・ワイルドカードは登録しない)。
+どの提供元の callback を使えるかはコードではなく設定で決める(下の「提供元への対応」)。参加者ごとにも `allowed_redirect_uris` を持てる。
 固定の Bearer ヘッダーは、コネクタが対応すると確認できても既定では使わない。漏れたときに失効させる仕組み(期限、交換)が無いため。
 
 | エンドポイント | 内容 |
 | --- | --- |
 | `GET /.well-known/oauth-protected-resource`(と `/mcp` 付きの形) | RFC 9728。`resource` = `<public_url>/mcp`、`authorization_servers` = `[<public_url>]` |
-| `GET /.well-known/oauth-authorization-server` | RFC 8414。`code_challenge_methods_supported: ["S256"]` など |
-| `POST /oauth/register` | DCR(設定で有効にしたときだけ)。`redirect_uris` は設定の許可リストに一致するものだけ受け付ける |
-| `GET/POST /oauth/authorize` | 認可コード + PKCE(S256 必須)。`resource` は任意(送られたときは自分以外なら拒否。許可は常に自分に束縛)。画面で**接続コード**の入力を求める(下記) |
-| `POST /oauth/token` | 認可コード → アクセストークン(1時間)+ リフレッシュトークン(30日、使うたびに交換)。`resource` は任意(送られて自分以外なら拒否)。事前登録クライアントの認証は `client_secret_basic` と `client_secret_post`(両方同時は拒否) |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414。`code_challenge_methods_supported: ["S256"]`、RFC 9207 の `authorization_response_iss_parameter_supported: true` など |
+| `POST /oauth/register` | DCR(設定で有効にしたときだけ)。`redirect_uris` は設定の許可リスト(全体または有効な参加者のどれか)に一致するものだけ受け付ける。要求された `token_endpoint_auth_method` は無視し、常に公開クライアント(`none`)として登録して応答で示す(RFC 7591 §3.2.1) |
+| `GET/POST /oauth/authorize` | 認可コード + PKCE(S256 必須)。`resource` は任意(送られたときは `<public_url>/mcp` か末尾 `/` 付きだけ受け付ける。許可は常に `<public_url>/mcp` に束縛)。要求 scope は参加者に許したものへ絞る。画面で**接続コード**の入力を求める(下記)。成功時の転送には `iss` を付ける(RFC 9207)。エラーは転送せず画面に出す |
+| `POST /oauth/token` | 認可コード → アクセストークン(1時間)+ リフレッシュトークン(30日、使うたびに交換)。`resource` は authorize と同じ扱い。事前登録クライアントの認証は `client_secret_basic` と `client_secret_post`(両方同時は拒否) |
 
 **接続コード**: Reed が参加者ごとに `ajq mcp client new dots --client-id <id> --out <file> --config mcp.json --db mcp.db` で作る使い捨ての値(`ajq token new --out` と同じく値はファイルにだけ書き、sha256 だけを表示)。
 コネクタ登録の途中で開くブラウザの認可画面にこれを入れると、その OAuth の許可が参加者 `dots` に結び付く。
@@ -261,18 +262,47 @@ M0 の調査(2026-12-24、§11.3)で、両社とも OAuth、事前登録、DCR�
 
 #### M5 の実装と制限
 
-`Gateway.OAuthHandler()` が上記の経路と M4 の `/mcp` をまとめる。公開 URL は設定から取り、Host ヘッダーでは決めない。R19 に従い、許可リストの初期値は空で、設定できるのは Claude.ai の callback と、ChatGPT(Dots)の実機確認に基づいて追加した `https://chatgpt.com/connector/oauth/<id>`(`<id>` は英数字・`_`・`-` の1セグメント)のみ。認可時の redirect_uri は従来どおり設定値との完全一致で照合する。CIMD は扱わない。
+`Gateway.OAuthHandler()` が上記の経路と M4 の `/mcp` をまとめる。公開 URL は設定から取り、Host ヘッダーでは決めない。許可リストの初期値は空。設定できる callback の形と、提供元ごとの扱いは下の「提供元への対応」に従う。認可時の redirect_uri は従来どおり設定値との完全一致で照合する。CIMD は扱わない。
 
-- DCR は公開クライアント(`token_endpoint_auth_method: "none"`、転送先1件)に限定。事前登録は `RegisterClient` と HTTP Basic または `client_secret_post` を使う。DCR で `token_endpoint_auth_method` を省略したときは `none` とみなす。どちらも管理者が登録 ID を確認して `ConnectionCode` で参加者を結び付ける。登録 ID ごとに参加者は1人。再発行で前の接続コードは無効になる。管理操作はローカル用で、CLI は M6。
-- 認可画面は Secure・HttpOnly・SameSite=Strict の Cookie とクエリ全体に結び付けたフォーム値を照合する。scope 省略時は設定で許可した全権限を表示する。認可コードは60秒。resource は任意(送られたら一致を必須)。OAuth の全ルートは route・method・status と固定のエラーコードだけをログに出す(値・コード・トークンは出さない)。アクセスは最長1時間、更新は初回交換から通算30日。更新ごとに前のアクセスも無効化し、過去の更新用ハッシュは許可の終了まで保持する。
-- `Revoke` は参加者の接続コードと許可を削除し、登録自体は残す。disabled と scope は利用のたびに設定を読み直して確認し、読み込み失敗時は拒否する。起動時に無効だった参加者の有効化や登録方式の変更には再起動が必要。
+- DCR は公開クライアント(`token_endpoint_auth_method: "none"`、転送先1件)に限定。事前登録は `RegisterClient` と HTTP Basic または `client_secret_post` を使う。DCR で `token_endpoint_auth_method` を省略または別の方式を要求したときも `none` で登録する(秘密は発行しない)。どちらも管理者が登録 ID を確認して `ConnectionCode` で参加者を結び付ける。結び付けるときは、登録の callback がその参加者に許した callback であることを確かめる。登録 ID ごとに参加者は1人。再発行で前の接続コードは無効になる。管理操作はローカル用で、CLI は M6。
+- 認可画面は Secure・HttpOnly・SameSite=Strict の Cookie とクエリ全体に結び付けたフォーム値を照合する。scope 省略時は設定で許可した全権限、指定時は要求のうち参加者に許したものだけを表示・発行する(何も残らなければ拒否)。認可コードは60秒。resource は任意(送られたら一致を必須。末尾 `/` の有無は同一視)。OAuth の全ルートは route・method・status と固定のエラーコードだけをログに出す(値・コード・トークンは出さない)。アクセスは最長1時間、更新は初回交換から通算30日。更新ごとに前のアクセスも無効化し、過去の更新用ハッシュは許可の終了まで保持する。
+- `Revoke` は参加者の接続コードと許可を削除し、登録自体は残す。disabled と scope は利用のたびに設定を読み直して確認し、読み込み失敗時は拒否する。起動時に無効だった参加者の有効化、登録方式や `allowed_redirect_uris`(全体・参加者ごと)の変更には再起動が必要。
 - 未確認の登録は24時間。登録は合計1,024件、認可コードを含む許可は4,096件、使用済み更新ハッシュは65,536件まで。上限時は新規発行を拒否し、10分ごとに期限切れを回収する。期限は利用時にも検査する。
 - 制限は2つの枠に分ける。外部の誰もが使える未認証の枠で、参加者の利用を止められないようにするため。
   - **未認証の枠**(`/.well-known`、`/oauth/*`、トークンが無い・無効な `/mcp`): 同時数は全体64、経路32。毎分のトークンバケットは全体1,200件。
   - **参加者の枠**(有効なアクセストークン付きの `/mcp`。受付時にトークンを確かめる): 同時数は全体64・参加者ごと8、毎分は参加者ごと120件。ツール呼び出しには従来どおり参加者ごとの `calls_per_minute` も効く。
   - **信頼するプロキシの前提**: ゲートウェイは loopback だけで待ち受けるので、入口(Funnel)経由のリクエストはすべて `127.0.0.1` に見える。送信元ごとの制限は `trust_forwarded_for: true`(入口が `X-Forwarded-For` を上書きすると確かめた場合だけ。open-questions U-M8)のときだけ使い、未認証の枠に送信元ごと同時8・毎分90件を足す。上書き済みの単一の値だけを受け付け、IPv6 は /64 でまとめる。送信元は最大4,096件をメモリに保持する。false のときは `X-Forwarded-For` を読まない。
   - **接続コードの失敗**は送信元ではなく、登録(client_id)と発行したコードの組ごとに数える。5回間違えるとそのコードを無効にし(429 ではなく、以後は正しいコードも 400)、Reed の再発行で回復する。他の登録には影響しない。回数はメモリ上で、再起動でリセットする(コードは高エントロピーなので総当たりの助けにはならない)。
-- 処理は15秒、URI は8 KiB、OAuth 本文は16 KiB、MCP 本文は128 KiB まで。認可画面に転記する表示名は1,024バイト、scope は256バイトまで。入口側の制限と実通信の確認は配備時に行う。
+- 処理は15秒、URI は8 KiB、OAuth 本文は16 KiB、MCP 本文は128 KiB まで。認可画面に転記する表示名は1,024バイト、要求 scope は1,024バイト、絞った後の scope は256バイトまで。入口側の制限と実通信の確認は配備時に行う。
+
+#### 提供元への対応(一般形)
+
+当初は Claude.ai だけを想定し、ChatGPT の接続で callback のハードコード・登録時の URI 選択・scope と resource の扱いを後から直した。2026-12-26 に Reed の指示で、**提供元ごとの違いを設定で吸収し、コードに提供元名を持たない**形に見直した。セキュリティの境界は変えない: callback は設定で明示して完全一致、許可には接続コードが必須、上限と scope は参加者ごと。
+
+| 提供元で変わる点 | ゲートウェイの扱い |
+| --- | --- |
+| redirect_uri | 設定の `allowed_redirect_uris`(全体)と `clients[].allowed_redirect_uris`(参加者ごと。空でなければ全体の代わりに使う)。値は `https`・ホストあり・ユーザー情報なし・フラグメントなし・`*` や空白なし・2,048 バイト以内・重複なし。クエリ付きの callback は可で、応答の値はクエリの後ろに足す。照合は常に完全一致。可変ポートの loopback(ネイティブアプリ)は扱わない |
+| Origin | 従来どおり `allowed_origins`(実測した値だけ) |
+| クライアント登録 | `client_registration` で `preregistered`・`dcr` を選ぶ。DCR は匿名なので、どれかの許可リストに載った callback なら登録し、接続コードの発行時に参加者の callback か確かめる。CIMD は保留(U-M7) |
+| token の認証方式 | 事前登録は `client_secret_basic`・`client_secret_post`。DCR は要求に関係なく `none`(公開クライアント + PKCE)。`private_key_jwt` は扱わない |
+| scope | 省略・`scopes_supported` の全部・`openid` や `offline_access` などの余分を含む要求のどれでも、参加者に許したものだけに絞る(RFC 6749 §3.3)。token・リフレッシュで送られた scope も許可の範囲に絞り、広げない |
+| resource(RFC 8707) | 任意。送られたら `<public_url>/mcp` か末尾 `/` 付きだけ。許可は常に `<public_url>/mcp` に束縛 |
+| 認可応答の `iss`(RFC 9207) | 常に付け、メタデータでも宣言する。エラーは転送しないので、転送される応答はすべて同じ `iss` を持つ。ChatGPT の固定 callback の条件を満たす |
+| PKCE | S256 だけ(MCP 仕様の必須) |
+| メタデータ | RFC 9728(`/.well-known/oauth-protected-resource` と `/mcp` 付き)と RFC 8414。値は `public_url` から作る |
+| 同意画面 | 提供元によらず同じ。参加者の表示名・client_id・callback・絞った後の scope と接続コード欄 |
+
+**残している提供元名**: `verifiedRedirects`(`internal/mcpgw/config.go`)に、実機または公式資料で確かめた callback の形(Claude.ai の `https://claude.ai/api/mcp/auth_callback`、ChatGPT の `https://chatgpt.com/connector/oauth/<id>` と `https://chatgpt.com/connector_platform_oauth_redirect`)を持つ。これは**何も許可しない**。起動時に、この形に当てはまらない設定値を「検証済みの形ではない」とログに出すだけ(値は出さない)。新しい提供元の値も設定すれば使えるが、打ち間違いに早く気付けるようにするため。
+
+**提供元を追加する手順**:
+
+1. 提供元の公式資料と管理画面で、callback の正確な値、対応する登録方式(事前登録・DCR)、送られる Origin を確かめる。分からない項目は open-questions に載せる。
+2. `allowed_redirect_uris` に callback を完全一致で足す。その提供元を使う参加者だけに許すなら、全体ではなく `clients[].allowed_redirect_uris` に書く(全体の値はその参加者に使えなくなる)。`allowed_origins` に Origin を足す。
+3. 事前登録なら `ajq mcp client new <name> --oauth-client --redirect-uri <callback>` で client_id と secret を作る(参加者に許した callback が1つなら `--redirect-uri` は省ける)。DCR なら `client_registration` に `dcr` を入れ、コネクタが登録した ID を `client list` で確かめる。
+4. ゲートウェイを再起動し、ログに「検証済みの形ではない」が出たら値を管理画面と見比べる。
+5. 接続コードを作って一巡を確かめ、確認できたら §11.3 に出典と日付を書き、`verifiedRedirects` に形を足す(任意)。
+
+**既存設定との互換**: 参加者ごとの `allowed_redirect_uris` は省略可で、省けば全体の値を使う。Claude.ai の callback だけを全体に書いた既存の設定(duet)と、その登録・許可・トークンは変更なしで使える。DCR が別方式を要求したときに 400 を返していたのを、`none` で登録するよう変えた(既存の登録には影響しない)。
 
 ### 5.3 スコープ(ゲートウェイ独自)
 
@@ -303,12 +333,13 @@ OAuth の `scope` で要求されても、`mcp.json` でその参加者に許し
   "clients": [
     {"name": "dots", "display_name": "Dots (ChatGPT)", "upstream_token_file": "~/.config/ajq/mcp-dots.token",
      "scopes": ["ajq.jobs.read", "ajq.jobs.propose"], "workspaces": ["video-x"], "max_permission": "read_only",
+     "allowed_redirect_uris": [],                                         // 任意。空でなければ全体の代わりにこの参加者だけに使う
      "limits": {"calls_per_minute": 30, "creates_per_hour": 5, "creates_per_day": 20, "max_pending": 5, "max_prompt_bytes": 20000}}
   ]
 }
 ```
 
-M3 の `internal/mcpgw.Open` は設定ファイルと専用の `mcp.db` のパスを受け取る。上流の期待名は `mcp-<clients[].name>`。有効な参加者ごとに `whoami` の `max_pending` も設定と照合するため、この項目がないサーバーでは起動しない。制限確認は10分ごとに繰り返す。無効な参加者(`disabled: true`)は読み込み時に接続対象から外す。R19 により redirect は空か、Claude.ai の確認済み callback、または ChatGPT の実機確認に基づいて追加した `https://chatgpt.com/connector/oauth/<id>` だけを許す。
+M3 の `internal/mcpgw.Open` は設定ファイルと専用の `mcp.db` のパスを受け取る。上流の期待名は `mcp-<clients[].name>`。有効な参加者ごとに `whoami` の `max_pending` も設定と照合するため、この項目がないサーバーでは起動しない。制限確認は10分ごとに繰り返す。無効な参加者(`disabled: true`)は読み込み時に接続対象から外す。redirect(全体・参加者ごと)は §5.2「提供元への対応」の形の検査に通る値だけを許し、通らなければ起動しない。
 
 作業場所の `max_attempts` は既定 2。分・時間の枠はメモリ上で回復し、日次枠は直近24時間の予約で数える。同じ参加者の登録は直列化し、上流の応答を受け取れなければ同じキーで再照合する。成否不明の予約は再送で確定するか24時間で失効する。確定した記録は再送時の状態照会と作業場所の表示に使う。公開した写しは publications に参加者とジョブ ID の組で保存する。fix はその子ジョブ ID と試行番号で出典を記録する。
 
@@ -550,7 +581,7 @@ Codex に実装させ、各段階を Claude がレビューする。どの段階
 | M1c | サーバー: MCP の上流トークンと代理承認の追加制限(§5.5、§6.2 の追加分。R11・R14・R15 は 2026-12-25 に採用済み) | 上流トークンに許す操作の列挙(セッション API・全体とジョブごとのイベントの拒否、`resolveLane` より前のレーン指定の拒否、`auto_review=false` の固定)、所有ルートでの読み取りの絞り込み、上流トークンへの応答項目の絞り込み(承認時刻 `approved_at` は含め、作業場所の公開名はゲートウェイが `mcp.db` に記録して返す。§4.3)、`GET /whoami` での適用中の制限(profile と版)の申告、登録者ごとの冪等キー、登録トランザクション内の `max_pending`。`approve_limits` の `destinations` などの追加、`models:write` の禁止、null・空・重複キー・sha256 重複の拒否、制限付きトークンの `manual` 名乗りの拒否、tokens.json の版。CLI の `ajq job approve --basis --reason`(フラグを省略すると本文なし) | 実ハンドラと一時 DB で: 上流トークンの全セッション操作が 403 でレーン・イベント・ジョブが不変、レーン指定・resume・model 付きの提案が 400/403、新規の提案が承認前に claim できない、子を含む他人のジョブ・全体イベントが見えない、自分のジョブでも `GET /jobs/{id}/events` が 403、完了・失敗した自分のジョブ(子を含む)の `GET /jobs`・`GET /jobs/{id}`・冪等キーの再送への応答に、ダミーの機密文字列を入れた結果・エラー文・成果物名・プロンプト・パス類が出ない(承認済みのジョブでは `approved_at` が出て、承認の理由・承認者名は出ない)、`GET /whoami` が印のあるトークンでだけ `restriction` を返す、別主体の同じキーが別ジョブ、同じキーで内容違いが 409、並行登録で `max_pending` を超えない。代理承認で、各項目(配置・mode・セッション・model・auto_review・試行数)を1つずつ変えた直接 API の提案が 403、方針を変えて再起動した後の既存の承認待ちに新しい方針が効く |
 | M3 | ゲートウェイ: 設定と方針 | `internal/mcpgw` の設定の読み込みと検証、作業場所の解決、permission の上限、冪等キー、プロンプトの印、レート制限、上流トークンの whoami 検査 | 方針の表(§5.4)を表駆動テストで全部押さえる。余分なスコープ・期待と違う主体名の上流トークンで起動失敗。§5.1 の制限の確認で、(a) tokens.json の印が無いトークン(名前とスコープは正しい)、(b) `restriction` を返さない古いサーバー(偽の上流で再現。`GET /sessions` などが 200)、(c) 版の違い、(d) 申告はあるが確認の要求が 200 になるサーバー、のどれでも起動に失敗し、確認の要求に書き込みが含まれない。稼働中に定期の確認が失敗したら提案と照会が `upstream_unavailable` になる。並行登録・再送・再起動で日次枠と `max_pending` を超えない。偽 CLI の出力に混ぜたダミーの機密文字列が、未公開のときどの応答(`structuredContent`・`content`・エラー)にも出ない。上流の応答に `workdir`・イベントが無くても既定の応答(§4.3)の `workspace`(`mcp.db` の記録)と `approval.at`(上流の `approved_at`)が出て、`mcp.db` に記録が無いジョブは `workspace` を返さない。M3〜M5 は偽の上流に加えて、実ハンドラと一時 DB の ajq server でも結合テストする |
 | M4 | ゲートウェイ: MCP の口とツール | Go SDK の採否を確かめて ADR を書く。`/mcp`、4 ツール、既定の応答の絞り込み(§4.3)と公開した写し(§4.6)、エラー表現、`Origin`・版ヘッダーの検証。開発用の固定トークンはテスト専用(本番起動では無効) | 偽の ajq server での結合テスト。承認系ツールが無いこと。他人のジョブが `not_found`。結果からパスが消えていること。SDK でも自前でも、`notifications/initialized` と通知への本文なし 202、GET の 405、版・`Origin` の不正、セッションと主体の不一致を試す。ログにヘッダー・クエリ・本文・上流エラーが出ない |
-| M5 | ゲートウェイ: OAuth | メタデータ、DCR、authorize(接続コード)、token、リフレッシュの交換、取り消し、`mcp.db`、§5.2 の「認可の結び付け」、未認証の経路の制限と保存期限。**ChatGPT の固定 callback(`https://chatgpt.com/connector_platform_oauth_redirect`)を選ぶ場合に限り**、RFC 9207 への対応(AS メタデータの `authorization_response_iss_parameter_supported: true`、issuer と保護リソースの `authorization_servers` の一致、成功・エラーの全認可応答に同一の `iss`)。選ばない場合は個別 URL 形式で登録し、この対応は必須にしない | PKCE 必須、固定 callback を選ぶ場合のみ: メタデータの宣言があること、issuer と `authorization_servers` が一致すること、成功応答とエラー応答(`access_denied` など)の両方で `iss` が付き同一値であること(どれか欠ければ固定 callback は無効のまま)、`resource` の不一致を拒否、redirect_uri の完全一致、接続コードの使い捨て・期限・失敗回数・並行消費、別クライアントへのコード交換の拒否、旧リフレッシュトークンの再利用で後続も失効、revoke・disabled が既存の MCP セッションの `tools/call` に即時に効く、期限切れトークンで 401 と `WWW-Authenticate`、未認証の連打と期限切れの回収 |
+| M5 | ゲートウェイ: OAuth | メタデータ、DCR、authorize(接続コード)、token、リフレッシュの交換、取り消し、`mcp.db`、§5.2 の「認可の結び付け」、未認証の経路の制限と保存期限。**ChatGPT の固定 callback(`https://chatgpt.com/connector_platform_oauth_redirect`)を選ぶ場合に限り**、RFC 9207 への対応(AS メタデータの `authorization_response_iss_parameter_supported: true`、issuer と保護リソースの `authorization_servers` の一致、成功・エラーの全認可応答に同一の `iss`)。選ばない場合は個別 URL 形式で登録し、この対応は必須にしない。**2026-12-26 の一般化で RFC 9207 は常時対応にした**(エラーは転送しないので、転送される応答はすべて `iss` 付き。§5.2「提供元への対応」) | PKCE 必須、固定 callback を選ぶ場合のみ: メタデータの宣言があること、issuer と `authorization_servers` が一致すること、成功応答とエラー応答(`access_denied` など)の両方で `iss` が付き同一値であること(どれか欠ければ固定 callback は無効のまま)、`resource` の不一致を拒否、redirect_uri の完全一致、接続コードの使い捨て・期限・失敗回数・並行消費、別クライアントへのコード交換の拒否、旧リフレッシュトークンの再利用で後続も失効、revoke・disabled が既存の MCP セッションの `tools/call` に即時に効く、期限切れトークンで 401 と `WWW-Authenticate`、未認証の連打と期限切れの回収 |
 | M6 | CLI・運用・文書 | `ajq mcp serve`、`ajq mcp client new/list/revoke`、`ajq mcp publish`(§4.6。R12)、systemd の例(R13 の隔離。R18 の決定により、DW 上の専用 UID のシステムサービス。ユニットは専用ユーザーで動かし、ajq server・ワーカー・承認の処理の権限を渡さない)、operations.md・api.md・muse-integration.md(代理承認のルール)・setup の質問票と手順書・open-questions | 文書と実装の食い違いが無いこと(レビューで確認)。setup・operations・design.md(「会話層を後から足すとき」の API の範囲)との照合。接続コードと client_secret の作成が Reed の手順として書かれていること |
 | M7 | 実機確認(Reed 同席) | tailnet 内で §8 の手順。公開の入口とコネクタの登録は、その後 Reed と行う | 提案 → 承認 → 公開した写しの照会が一巡。段階 0 で承認用トークンの承認が 403 になること。**分離の確認**: 承認用の SSH 鍵で `ajq job submit`、`cat ~/.config/ajq/muse.token`、シェルの起動がすべて拒否される。Muse 側の承認の処理の実行環境に `muse` の鍵とトークンのパス・共有ファイル・SSH agent のソケットが無いことを Reed が確かめる。模擬の外部指示が通常の Muse の登録経路に届かない。**公開プロセスの隔離の確認**(§8.1。R18 の専用 UID のシステムサービスで): ゲートウェイのサービス権限から、ダミーの承認ファイル・サーバーの DB・設定・SSH 鍵・サービス制御のソケットへのアクセスが拒否される。段階 1 の境界は隔離した試験環境で確かめ、段階 0 への戻しも確かめる |
 

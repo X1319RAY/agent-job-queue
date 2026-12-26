@@ -51,7 +51,7 @@ func gatewayCommand(args []string, out io.Writer) error {
 			flags.StringVar(&file, "out", "", "new credentials file")
 			flags.BoolVar(&prereg, "oauth-client", false, "create confidential client")
 			flags.StringVar(&id, "client-id", "", "reviewed registration ID")
-			flags.StringVar(&redirect, "redirect-uri", "", "redirect URI from allowed_redirect_uris (with --oauth-client)")
+			flags.StringVar(&redirect, "redirect-uri", "", "redirect URI the participant may use (its allowed_redirect_uris, else the global list; with --oauth-client)")
 		}
 	case "publish":
 		if len(args) == 0 {

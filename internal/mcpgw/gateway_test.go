@@ -252,7 +252,7 @@ func TestInvalidConfig(t *testing.T) {
 	}
 	for _, tc := range [][2]string{
 		{`"max_pending":1`, `"max_pending":0`}, {`"max_pending":1`, `"max_pending":1,"MAX_PENDING":2`},
-		{`"client_registration"`, `"allowed_redirect_uris":["https://chatgpt.com/connector_platform_oauth_redirect"],"client_registration"`},
+		{`"client_registration"`, `"allowed_redirect_uris":["http://chatgpt.com/connector_platform_oauth_redirect"],"client_registration"`},
 		{"C:/work", "relative"}, {"preregistered", "cimd"}, {"https://example.test", "http://example.test"},
 		{"workspace_write", "admin"}, {"ajq.jobs.read", "jobs:read"}, {`"workspaces":["x"]`, `"workspaces":["y"]`},
 		{`"default_agent":"codex"`, `"default_agent":"other"`}, {`"listen"`, `"unknown"`},
@@ -280,35 +280,49 @@ func TestRedirectAllowList(t *testing.T) {
 		_, err := Load(p)
 		return err
 	}
+	// Any provider's callback may be configured; matching stays exact.
 	for _, ok := range []string{
 		`"https://claude.ai/api/mcp/auth_callback"`,
 		`"https://chatgpt.com/connector/oauth/abc_DEF-123"`,
 		`"https://claude.ai/api/mcp/auth_callback","https://chatgpt.com/connector/oauth/x1"`,
+		`"https://chatgpt.com/connector_platform_oauth_redirect"`,
+		`"https://provider.example/oauth/callback"`,
+		`"https://provider.example:8443/cb?tenant=a"`,
 	} {
 		if err := try(ok, `"https://chatgpt.com"`); err != nil {
 			t.Errorf("rejected %s: %v", ok, err)
 		}
 	}
 	for _, bad := range []string{
-		`"https://chatgpt.com/connector/oauth/"`,
-		`"https://chatgpt.com/connector/oauth/a/b"`,
-		`"https://chatgpt.com/connector/oauth/a?x=1"`,
-		`"https://chatgpt.com/connector/oauth/a#f"`,
-		`"https://chatgpt.com/connector/oauth/a%2Fb"`,
-		`"https://chatgpt.com/connector/oauth/a\n"`,
+		`""`,
+		`"/relative/cb"`,
 		`"http://chatgpt.com/connector/oauth/a"`,
-		`"https://chatgpt.com.evil.test/connector/oauth/a"`,
-		`"https://evil.test/connector/oauth/a"`,
+		`"http://localhost:3000/cb"`,
+		`"https://chatgpt.com/connector/oauth/a#f"`,
+		`"https://chatgpt.com/connector/oauth/a\n"`,
+		`"https://chatgpt.com/connector/oauth/a b"`,
 		`"https://user@chatgpt.com/connector/oauth/a"`,
-		`"https://chatgpt.com:444/connector/oauth/a"`,
-		`"https://chatgpt.com/connector/oauth/a/"`,
-		`"https://chatgpt.com/connector/oauth/.."`,
-		`"https://chatgpt.com/connector_platform_oauth_redirect"`,
-		`"https://claude.ai/api/mcp/auth_callback/"`,
+		`"https://*.chatgpt.com/cb"`,
+		`"https://chatgpt.com/connector/oauth/*"`,
+		`"https:///cb"`,
+		`"https://chatgpt.com/cb?"`,
+		`"https://claude.ai/api/mcp/auth_callback","https://claude.ai/api/mcp/auth_callback"`,
+		`"https://provider.example/` + strings.Repeat("a", 2048) + `"`,
 	} {
 		if err := try(bad, ""); err == nil {
 			t.Errorf("accepted %s", bad)
 		}
+	}
+	// Participant lists follow the same rules.
+	s := strings.Replace(string(b), `"max_permission":"workspace_write",`+"\n"+`"limits"`, `"max_permission":"workspace_write","allowed_redirect_uris":["http://chatgpt.com/cb"],`+"\n"+`"limits"`, 1)
+	if s == string(b) {
+		t.Fatal("fixture changed")
+	}
+	if err := os.WriteFile(p, []byte(s), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(p); err == nil {
+		t.Error("accepted an invalid participant redirect")
 	}
 }
 

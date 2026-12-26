@@ -50,7 +50,10 @@ type Client struct {
 	Scopes        []string `json:"scopes"`
 	Workspaces    []string `json:"workspaces"`
 	MaxPermission string   `json:"max_permission"`
-	Limits        struct {
+	// Redirects, when non-empty, replaces the global allowed_redirect_uris for
+	// this participant, so one provider's callback cannot connect as another.
+	Redirects []string `json:"allowed_redirect_uris,omitempty"`
+	Limits    struct {
 		Calls   int `json:"calls_per_minute"`
 		Hour    int `json:"creates_per_hour"`
 		Day     int `json:"creates_per_day"`
@@ -82,10 +85,59 @@ func validURL(raw string, local bool) bool {
 	return e == nil && u.Hostname() != "" && u.User == nil && (u.Scheme == "https" || local && u.Scheme == "http") && !strings.Contains(raw, "#") && (u.Path == "" || u.Path == "/") && u.RawQuery == "" && !u.ForceQuery
 }
 
-var chatgptRedirectRE = regexp.MustCompile(`^https://chatgpt\.com/connector/oauth/[A-Za-z0-9_-]+$`)
+// validRedirect checks the shape of a configured callback. Which callbacks a
+// provider uses is configuration, not code: the security boundary is that each
+// value is listed explicitly and compared by exact string match. Wildcards,
+// fragments, user info and plain http are refused (OAuth 2.1 §2.3.1, RFC 6749
+// §3.1.2). Native-app loopback redirects with variable ports are not supported.
+func validRedirect(raw string) bool {
+	u, e := url.Parse(raw)
+	return e == nil && len(raw) <= 2048 && u.Scheme == "https" && u.Host != "" && u.Hostname() != "" && u.User == nil && u.Fragment == "" && !u.ForceQuery &&
+		!strings.ContainsAny(raw, "#* \t\r\n\\") && u.String() == raw
+}
 
-func allowedRedirect(v string) bool {
-	return v == "https://claude.ai/api/mcp/auth_callback" || chatgptRedirectRE.MatchString(v)
+// verifiedRedirects are callbacks seen working on a real device or stated in
+// the provider's documentation (docs/mcp-gateway-design.md §11.3). They do not
+// grant anything; Open only logs a notice for other values so a typo in the
+// configuration is noticed before a connector fails.
+var verifiedRedirects = []*regexp.Regexp{
+	regexp.MustCompile(`^https://claude\.ai/api/mcp/auth_callback$`),               // Claude.ai (U-M5, duet)
+	regexp.MustCompile(`^https://chatgpt\.com/connector/oauth/[A-Za-z0-9_-]+$`),    // ChatGPT per-connector (Dots, 2026-12-26)
+	regexp.MustCompile(`^https://chatgpt\.com/connector_platform_oauth_redirect$`), // ChatGPT fixed, needs RFC 9207 (U-M6, documented only)
+}
+
+func verifiedRedirect(v string) bool {
+	return slices.ContainsFunc(verifiedRedirects, func(r *regexp.Regexp) bool { return r.MatchString(v) })
+}
+
+func validRedirects(list []string) bool {
+	for i, v := range list {
+		if !validRedirect(v) || slices.Contains(list[:i], v) {
+			return false
+		}
+	}
+	return true
+}
+
+// redirects returns the callbacks a participant may use: its own list when
+// non-empty, otherwise the global allowed_redirect_uris.
+func (c Config) redirects(owner string) []string {
+	for _, a := range c.Clients {
+		if a.Name == owner && len(a.Redirects) > 0 {
+			return a.Redirects
+		}
+	}
+	return c.Redirects
+}
+
+// anyRedirect reports whether some participant may use v. DCR runs before a
+// participant is known, so it accepts any configured callback; the connection
+// code later binds the registration to a participant that may use it.
+func (c Config) anyRedirect(v string) bool {
+	if slices.Contains(c.Redirects, v) {
+		return true
+	}
+	return slices.ContainsFunc(c.Clients, func(a Client) bool { return !a.Disabled && slices.Contains(a.Redirects, v) })
 }
 
 func permission(s string) bool {
@@ -112,12 +164,8 @@ func Load(path string) (Config, error) {
 			return Config{}, invalid
 		}
 	}
-	for _, v := range c.Redirects {
-		// R19 permits only the confirmed Claude callback and, added after
-		// ChatGPT (Dots) was confirmed on a real device, its connector callback.
-		if !allowedRedirect(v) {
-			return Config{}, invalid
-		}
+	if !validRedirects(c.Redirects) {
+		return Config{}, invalid
 	}
 	for _, v := range c.Registration {
 		if v != "preregistered" && v != "dcr" {
@@ -141,7 +189,7 @@ func Load(path string) (Config, error) {
 	seen := map[string]bool{}
 	for i, a := range c.Clients {
 		l := a.Limits
-		if !nameRE.MatchString(a.Name) || seen[a.Name] || strings.TrimSpace(a.DisplayName) == "" || strings.ContainsAny(a.DisplayName, "\r\n") || a.TokenFile == "" || !permission(a.MaxPermission) || len(a.Scopes) == 0 || len(a.Workspaces) == 0 || min(l.Calls, l.Hour, l.Day, l.Pending) < 1 || l.Prompt < 0 {
+		if !nameRE.MatchString(a.Name) || seen[a.Name] || strings.TrimSpace(a.DisplayName) == "" || strings.ContainsAny(a.DisplayName, "\r\n") || a.TokenFile == "" || !permission(a.MaxPermission) || len(a.Scopes) == 0 || len(a.Workspaces) == 0 || min(l.Calls, l.Hour, l.Day, l.Pending) < 1 || l.Prompt < 0 || !validRedirects(a.Redirects) {
 			return Config{}, invalid
 		}
 		seen[a.Name] = true

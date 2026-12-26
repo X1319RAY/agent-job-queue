@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -80,6 +81,22 @@ func sqliteURI(path string, q url.Values) (string, error) {
 	return "file://" + (&url.URL{Path: p}).EscapedPath() + "?" + q.Encode(), nil
 }
 
+// noteRedirects logs callbacks that are not a known provider form. It never
+// rejects them: adding a provider is a configuration change.
+func noteRedirects(cfg Config) {
+	note := func(where string, list []string) {
+		for i, v := range list {
+			if !verifiedRedirect(v) {
+				log.Printf("gateway: %s allowed_redirect_uris[%d] is not a verified provider form; confirm it matches the provider's console exactly", where, i)
+			}
+		}
+	}
+	note("global", cfg.Redirects)
+	for _, a := range cfg.Clients {
+		note("participant "+a.Name, a.Redirects)
+	}
+}
+
 // Open verifies every participant before accepting calls. Close stops periodic checks.
 func Open(ctx context.Context, path, dbPath string) (*Gateway, error) {
 	return openGateway(ctx, path, dbPath, false)
@@ -94,6 +111,9 @@ func openGateway(ctx context.Context, path, dbPath string, local bool) (*Gateway
 	cfg, e := Load(path)
 	if e != nil {
 		return nil, e
+	}
+	if !local {
+		noteRedirects(cfg)
 	}
 	g := &Gateway{configPath: path, cfg: cfg, clients: map[string]*participant{}, done: make(chan struct{})}
 	for _, a := range cfg.Clients {
