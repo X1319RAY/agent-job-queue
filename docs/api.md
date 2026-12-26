@@ -77,7 +77,8 @@
   "max_attempts": 3,
   "auto_review": true,
   "max_review_rounds": 2,
-  "require_approval": false
+  "require_approval": false,
+  "ops": ["push"]
 }
 ```
 - `title` は前後の空白を除いて保存する。レビューと修正の子ジョブは、ルートの `title` を引き継ぐ。無ければ画面がプロンプトの先頭から見出しを作る。
@@ -93,6 +94,11 @@
 - `kind` は `produce` だけ受け付ける(`review` と `fix` はワークフローが作る)。
 - 他人の CLI セッションを続けるジョブは、`queued` ではなく `awaiting_approval` になる(承認されれば実行する)。対象は、`mode=resume` で所有者が自分でない、または所有者が記録されていないセッションと、他人が作ったレーンへのジョブ(`session` 指定、またはレーンのセッションIDを指す resume)。持ち主(tokens:write、または上限なしの jobs:approve)は例外で、そのまま `queued` になる。自分のセッションとレーン、ワークフローが作る fix は今までどおり承認なし。
   セッションの所有者は、そのセッションを始めた主体として記録し、変わらない。mode=new のジョブなら登録者(review はルートジョブの登録者)、レーンのジョブならレーンの作成者。resume で CLI が新しいIDを返したときは、再開したセッションの所有者を引き継ぐ。resume で使っただけでは所有者にならない。
+- `ops` は任意の構造化した印。今は `"push"` だけ([ADR-0016](adr/0016-push-jobs.md))。push の印のあるジョブは:
+  - `permission=workspace_write` と `agent` が `claude` か `codex` でなければ 400。MCP の提案では指定できない。
+  - 登録者によらず必ず `awaiting_approval` になり、`auto_review=false` になる。承認できるのは持ち主(`tokens:write`)だけ。それ以外の承認は 403。
+  - ワーカーは、そのジョブにだけ push の権限を足す(Claude は `--allowedTools` に `Bash(git push:*)`、`Bash(git tag:*)`、`Bash(gh release:*)`。Codex は `-c sandbox_workspace_write.network_access=true`)。
+  - 返す Job の `ops` は、印が無ければ `[]`。CLI では `ajq job submit --push`。
 - `expected_artifacts` は成果物ディレクトリからの相対パス(`/` 区切り、`..` 不可)。
 - 応答: 新規なら 201、同じ登録者・同じ `idempotency_key`・同じ登録内容なら既存ジョブを 200 で返す。内容が異なる場合と移行前のジョブで元の入力を照合できない場合は 409。別の登録者のキーとは競合しない。
 

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -57,6 +58,12 @@ func NewClaude(cfg ClaudeConfig) *Claude {
 	return &Claude{cfg: cfg, missing: compilePatterns(cfg.SessionNotFoundPatterns), rateLimit: compilePatterns(cfg.RateLimitPatterns)}
 }
 
+// PushTools are added to the allowed tools of a job marked "push" (store.OpPush),
+// and to no other job. The server makes such a job wait for the owner's approval.
+var PushTools = []string{"Bash(git push:*)", "Bash(git tag:*)", "Bash(gh release:*)"}
+
+func isPush(j store.Job) bool { return slices.Contains(j.Ops, store.OpPush) }
+
 func isEditTool(t string) bool {
 	name, _, _ := strings.Cut(t, "(")
 	for _, e := range editTools {
@@ -86,6 +93,9 @@ func (c *Claude) Build(r Run) (Command, error) {
 			continue
 		}
 		tools = append(tools, t)
+	}
+	if isPush(r.Job) && r.Job.Permission == store.PermWorkspaceWrite {
+		tools = append(tools, PushTools...)
 	}
 	prompt := r.Prompt
 	if len(r.Job.OutputSchema) > 0 {

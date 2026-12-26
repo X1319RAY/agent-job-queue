@@ -25,6 +25,12 @@ const (
 	PermWorkspaceWrite = "workspace_write"
 )
 
+// Ops are structured marks on a job, set by whoever submits it and never
+// derived from the prompt. OpPush lets the job push, tag and release: it
+// always waits for the owner's approval, and the worker grants the push
+// tools to that job alone (ADR-0016).
+const OpPush = "push"
+
 // Execution states of a single job. See docs/state-machine.md.
 const (
 	StateAwaitingApproval = "awaiting_approval"
@@ -98,6 +104,7 @@ type Job struct {
 	Prompt            string          `json:"prompt"`
 	OutputSchema      json.RawMessage `json:"output_schema,omitempty"`
 	ExpectedArtifacts []string        `json:"expected_artifacts"`
+	Ops               []string        `json:"ops"`
 	State             string          `json:"state"`
 	Attempt           int             `json:"attempt"`
 	MaxAttempts       int             `json:"max_attempts"`
@@ -136,6 +143,7 @@ type NewJob struct {
 	Prompt            string          `json:"prompt"`
 	OutputSchema      json.RawMessage `json:"output_schema,omitempty"`
 	ExpectedArtifacts []string        `json:"expected_artifacts,omitempty"`
+	Ops               []string        `json:"ops,omitempty"`
 	AgentSessionID    string          `json:"agent_session_id,omitempty"`
 	TargetWorker      string          `json:"target_worker,omitempty"`
 	MaxAttempts       int             `json:"max_attempts,omitempty"`

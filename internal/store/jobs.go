@@ -101,6 +101,16 @@ func validateNewJob(nj *NewJob) error {
 			return err
 		}
 	}
+	seen := map[string]bool{}
+	for _, op := range nj.Ops {
+		if op != OpPush || seen[op] {
+			return validationErr("ops may hold %q once", OpPush)
+		}
+		seen[op] = true
+	}
+	if seen[OpPush] && (nj.Permission != PermWorkspaceWrite || (nj.Agent != "claude" && nj.Agent != "codex")) {
+		return validationErr("a push job needs permission=workspace_write and agent claude or codex")
+	}
 	if nj.MaxAttempts == 0 {
 		nj.MaxAttempts = 3
 	}
@@ -141,6 +151,14 @@ func (s *Store) CreateFor(ctx context.Context, nj NewJob, p auth.Principal, requ
 		if nj.Session != nil || nj.Model != "" || nj.AgentSessionID != "" || nj.ReviewAgent != "" || nj.OutputSchema != nil || nj.Kind != KindProduce || nj.Mode != ModeNew {
 			return Job{}, false, validationErr("unsupported MCP proposal")
 		}
+		if len(nj.Ops) > 0 {
+			return Job{}, false, validationErr("unsupported MCP proposal")
+		}
+		nj.AutoReview = new(bool)
+		requireApproval = true
+	}
+	if slices.Contains(nj.Ops, OpPush) {
+		// A push job always waits for the owner and is never reviewed by another run.
 		nj.AutoReview = new(bool)
 		requireApproval = true
 	}
@@ -223,7 +241,7 @@ func (s *Store) CreateFor(ctx context.Context, nj NewJob, p auth.Principal, requ
 		job, created, e = insertJob(ctx, tx, s.now(), jobRow{
 			delegates: p.Delegates, hash: digest[:], mcp: p.MCP, lane: lane, key: nj.IdempotencyKey, title: nj.Title, kind: nj.Kind, agent: nj.Agent, reviewAgent: nj.ReviewAgent,
 			tier: nj.Tier, model: nj.Model, mode: nj.Mode, permission: nj.Permission, workdir: nj.Workdir, prompt: nj.Prompt,
-			schema: nj.OutputSchema, artifacts: nj.ExpectedArtifacts, state: state,
+			schema: nj.OutputSchema, artifacts: nj.ExpectedArtifacts, ops: nj.Ops, state: state,
 			maxAttempts: nj.MaxAttempts, session: nj.AgentSessionID, autoReview: autoReview,
 			maxReviewRounds: nj.MaxReviewRounds, createdBy: actor, target: nj.TargetWorker,
 		})
@@ -259,7 +277,7 @@ type jobRow struct {
 	tier, model                                                                           string
 	key, title, parent, root, kind, agent, reviewAgent, mode, permission, workdir, prompt string
 	schema                                                                                json.RawMessage
-	artifacts                                                                             []string
+	artifacts, ops                                                                        []string
 	state, target, session, createdBy                                                     string
 	maxAttempts, reviewRound, maxReviewRounds                                             int
 	autoReview                                                                            bool
@@ -274,6 +292,11 @@ func insertJob(ctx context.Context, tx *sql.Tx, now int64, r jobRow) (Job, bool,
 		r.artifacts = []string{}
 	}
 	arts, _ := json.Marshal(r.artifacts)
+	var ops any
+	if len(r.ops) > 0 {
+		b, _ := json.Marshal(r.ops)
+		ops = string(b)
+	}
 	var schema any
 	if len(r.schema) > 0 {
 		schema = string(r.schema)
@@ -301,6 +324,11 @@ func insertJob(ctx context.Context, tx *sql.Tx, now int64, r jobRow) (Job, bool,
 	if n == 0 {
 		j, err := scanJob(tx.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobs WHERE created_by=? AND request_key=?`, r.createdBy, r.key))
 		return j, false, err
+	}
+	if ops != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO job_ops (job_id, ops) VALUES (?, ?)`, id.String(), ops); err != nil {
+			return Job{}, false, err
+		}
 	}
 	j, err := getJob(ctx, tx, id.String())
 	if err != nil {
@@ -337,6 +365,10 @@ func (s *Store) Approve(ctx context.Context, id string, actor auth.Principal, de
 			return err
 		}
 		if j.CreatedBy == actor.Name {
+			return ErrForbidden
+		}
+		// Only the owner approves a push, whatever other approval rights a token has.
+		if slices.Contains(j.Ops, OpPush) && !actor.Has(auth.ScopeTokensWrite) {
 			return ErrForbidden
 		}
 		if limits := actor.ApproveLimits; limits != nil {

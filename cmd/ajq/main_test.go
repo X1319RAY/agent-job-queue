@@ -124,8 +124,14 @@ func TestSubmitTargetWorkerFlag(t *testing.T) {
 	if err := cmdJob([]string{"submit", "-f", file, "--target-worker", "ubuntu-worker"}); err != nil {
 		t.Fatal(err)
 	}
-	if got["target_worker"] != "ubuntu-worker" || got["prompt"] != "p" {
+	if got["target_worker"] != "ubuntu-worker" || got["prompt"] != "p" || got["ops"] != nil {
 		t.Fatalf("sent %v", got)
+	}
+	if err := cmdJob([]string{"submit", "-f", file, "--push"}); err != nil {
+		t.Fatal(err)
+	}
+	if ops, _ := got["ops"].([]any); len(ops) != 1 || ops[0] != "push" {
+		t.Fatalf("--push sent %v", got)
 	}
 }
 

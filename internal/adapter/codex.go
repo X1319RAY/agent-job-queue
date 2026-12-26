@@ -50,6 +50,12 @@ func sandboxMode(perm string) string {
 // --add-dir, so the sandbox is set with -c and the workdir is the process cwd.
 // UNVERIFIED: the sandbox_workspace_write.writable_roots key used for the
 // artifact directory on resume.
+// codexNetwork lets the workspace-write sandbox reach the network. It is
+// passed only for a job marked "push" (store.OpPush), which waits for the
+// owner's approval. UNVERIFIED: that git push and gh authenticate from inside
+// the sandbox with this setting alone.
+const codexNetwork = "sandbox_workspace_write.network_access=true"
+
 func (c *Codex) Build(r Run) (Command, error) {
 	if err := store.ValidateAgentSessionID(r.sessionID()); err != nil {
 		return Command{}, err
@@ -72,6 +78,9 @@ func (c *Codex) Build(r Run) (Command, error) {
 		if r.ArtifactDir != "" && r.Job.Permission == store.PermWorkspaceWrite {
 			args = append(args, "--add-dir", r.ArtifactDir)
 		}
+	}
+	if isPush(r.Job) && r.Job.Permission == store.PermWorkspaceWrite {
+		args = append(args, "-c", codexNetwork)
 	}
 	if r.SchemaFile != "" {
 		args = append(args, "--output-schema", r.SchemaFile)
