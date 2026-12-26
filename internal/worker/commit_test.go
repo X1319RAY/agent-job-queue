@@ -165,3 +165,15 @@ func TestWorkerCommitsMarkedJob(t *testing.T) {
 		t.Fatalf("overlap: state=%s class=%s msg=%s", got.State, got.ErrorClass, got.ErrorMessage)
 	}
 }
+
+func TestPromptNotesForMarks(t *testing.T) {
+	plain := buildPrompt(store.Job{ID: "j", Kind: "produce", Prompt: "do it"}, "")
+	if strings.Contains(plain, "[ajq commit]") || strings.Contains(plain, "[ajq push]") {
+		t.Fatalf("unmarked prompt has notes: %q", plain)
+	}
+	c := buildPrompt(store.Job{ID: "j", Kind: "produce", Prompt: "do it", Ops: []string{store.OpCommit}}, "")
+	p := buildPrompt(store.Job{ID: "j", Kind: "produce", Prompt: "do it", Ops: []string{store.OpPush}}, "")
+	if !strings.Contains(c, "[ajq commit]") || !strings.Contains(p, "[ajq push]") {
+		t.Fatalf("notes missing: %q / %q", c, p)
+	}
+}

@@ -575,6 +575,13 @@ func buildPrompt(j store.Job, artDir string) string {
 			fmt.Fprintf(&b, "\nRequired files (relative to that directory): %s", strings.Join(j.ExpectedArtifacts, ", "))
 		}
 	}
+	// Notes from the worker about the job's structured marks (never from the prompt).
+	if slices.Contains(j.Ops, store.OpCommit) {
+		b.WriteString("\n\n[ajq commit] The worker commits the files this job changes after a successful run. Do not commit yourself. Files that already had uncommitted changes when the job started belong to someone else: do not edit them.")
+	}
+	if slices.Contains(j.Ops, store.OpPush) {
+		b.WriteString("\n\n[ajq push] This job carries the push mark, which only the queue owner can approve; the worker grants push, tag and release for this run only. Do only the push, tag or release the job asks for.")
+	}
 	if asksForSignal(j) {
 		b.WriteString(`
 
