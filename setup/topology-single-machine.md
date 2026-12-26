@@ -1,7 +1,7 @@
 # 手順書: 1台構成(server と worker を同じマシンに置く)
 
 `topology.kind: single_machine` の場合の手順です。お試しや、常時稼働のマシンが無い場合に使います。
-どの OS でも同じ流れです。`<...>` は `setup/environment.yaml` の値に読み替えてください。
+どの OS でも同じ流れです。`<...>` は `local/environment.yaml` の値に読み替えてください。
 
 - server は `127.0.0.1:<port>` でだけ待ち受けます(Tailscale は不要)。
 - このマシンが起動していないと、ジョブは処理されません(常時稼働のマシンを用意したら server_plus_workers に移ります)。

@@ -11,10 +11,11 @@
 
 1. 読む
    README.md、AGENTS.md、docs/operations.md、setup/ 以下のファイルを読む。
+   local/ に環境のメモ(environment.yaml 以外も)があれば読む。
 
 2. 環境記録を用意する
-   - setup/environment.yaml があれば読み、progress から続きを判断する。
-   - 無ければ setup/environment.template.yaml を setup/environment.yaml にコピーし、
+   - local/environment.yaml があれば読み、progress から続きを判断する。
+   - 無ければ setup/environment.template.yaml を local/environment.yaml にコピーし、
      質問(Q1〜Q16)を私に聞いて記入する。
      * 一度に聞くのは 3〜4 問まで。関係する質問をまとめる。
      * このマシンで調べられることは先に調べ、既定値として提案する
@@ -42,7 +43,8 @@
     `ajq token new --out <token_file>` を実行する(値はファイルにだけ書かれ、sha256 だけが表示される)。
     sha256 をサーバーの tokens.json に書く。トークンファイルは別のマシンに運ばない(運ぶのは sha256 だけ)。
   * false なら、私に `ajq token new --out <token_file>` を実行してもらい、sha256 だけを受け取る。
-- environment.yaml とトークンファイルを git にコミットしない。
+- environment.yaml とトークンファイルを git にコミットしない。local/ の中身(.gitkeep と見本を除く)は git の管理対象外。
+- このマシンの構成や運用の状況(ホスト名、接続した AI など)は local/ にメモし、コミットされるファイルには書かない。
 - ai_operator で false になっている操作(sudo、ファイアウォール・ACL、git push)は、
   実行するコマンドを示して、私の許可を得てから行う。
 - サーバーを 0.0.0.0 で待ち受けさせない。インターネットに公開しない(Tailscale Funnel / Serve も使わない)。
@@ -55,7 +57,7 @@
 
 ## 補足
 
-- 2台目以降のマシンでは、1台目で作った `setup/environment.yaml` をそのマシンのリポジトリにコピーしてから、同じプロンプトを渡します(git の管理対象外なので、手でコピーします)。そのマシンでの作業が終わったら、更新された progress を1台目にも戻しておくと、全体の状態が一か所で分かります。
+- 2台目以降のマシンでは、1台目で作った `local/environment.yaml` をそのマシンのリポジトリにコピーしてから、同じプロンプトを渡します(git の管理対象外なので、手でコピーします)。そのマシンでの作業が終わったら、更新された progress を1台目にも戻しておくと、全体の状態が一か所で分かります。
 - 手順の ID(S1、W1 など)は、手順書ごとに決まっています。progress にはこの ID で記録します。
 
 ## 任意の MCP 連携

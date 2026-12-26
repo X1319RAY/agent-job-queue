@@ -1,7 +1,7 @@
 # 手順書: 常時稼働の Linux サーバー + Windows の作業マシン
 
 `topology.kind: server_plus_workers` で、server が Linux、worker が Windows の場合の手順です。
-`<...>` は `setup/environment.yaml` の値に読み替えてください。各手順の ID を progress に記録します。
+`<...>` は `local/environment.yaml` の値に読み替えてください。各手順の ID を progress に記録します。
 
 > Windows 側の手順は、基本の流れと自動起動まで実機で確認済みです(docs/open-questions.md の C4〜C7)。残りの検証項目があるので、うまくいかない点があれば notes に残してください。
 

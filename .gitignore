@@ -4,7 +4,6 @@
 *.token
 tokens.json
 auth.json
-/setup/environment.yaml
 /docs/tasks/
 /docs/reports/*
 !/docs/reports/.gitkeep
@@ -36,3 +35,8 @@ Thumbs.db
 
 # Local drafts (proposals, notes): never commit
 drafts/*
+
+# Personal environment notes (setup record, hosts, operating status): never commit
+/local/*
+!/local/.gitkeep
+!/local/*.example.*

@@ -1,7 +1,7 @@
 # agent-job-queue セットアップの質問票 兼 環境記録のひな形
 #
 # 使い方:
-#   1. このファイルを setup/environment.yaml にコピーする(environment.yaml は git の管理対象外)。
+#   1. このファイルを local/environment.yaml にコピーする(environment.yaml は git の管理対象外)。
 #   2. 各項目のコメント(質問)に答えて値を書く。AI にセットアップさせる場合は、
 #      AI が setup/SETUP_PROMPT.md に従って質問し、回答をここに書き込む。
 #   3. セットアップ中の進み具合は、末尾の progress に記録する。
