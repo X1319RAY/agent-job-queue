@@ -5,7 +5,7 @@
 
 ## 背景
 
-DW(dynabook-white、Linux、サーバーと同じマシン)でも Claude Code を使えるようにすると、claude のジョブを MV(Windows)と DW のどちらが claim するか決まらない。
+サーバーマシン(Linux。ajq server と同じマシン)でも Claude Code を使えるようにすると、claude のジョブを作業用 PC(Windows)とサーバーマシンのどちらが claim するか決まらない。
 作業ディレクトリは片方のマシンにしか無いので、違う方が claim すると `forbidden_workdir` で失敗する。
 区別したいのは CLI の種類ではなく、実行する場所(ワーカー)である。プロジェクトは `workdir`、セッションは `agent_session_id` で既に表せている。
 
@@ -15,7 +15,7 @@ DW(dynabook-white、Linux、サーバーと同じマシン)でも Claude Code �
 - 列は新しく足さず、既存の `pin_worker` を `target_worker` に改名して一本化する(マイグレーション 0003、値はそのまま)。
   `pin_worker` は子ジョブの固定だけに使っていて、条件は同じだったため。子ジョブには、ルートの `target_worker`、無ければルートを実行したワーカーを入れる(今までと同じ)。
 - 登録時に、worker スコープを持つトークンの名前でなければ 400 にする。サーバーは tokens.json からワーカーを知っている。警告付きで受けると、ジョブが誰にも claim されずに残るため。
-- ワーカーの表示名(MV / DW)は、tokens.json の各トークンの `display_name` に書く。`GET /workers` で返す。
+- ワーカーの表示名(例: PC / Server)は、tokens.json の各トークンの `display_name` に書く。`GET /workers` で返す。
   トークン名を mv-worker / dw-worker に変える案もあった。しかし、Windows のワーカーのトークンファイルと設定を作り直す必要があり、過去のジョブの `lease_owner` とも合わなくなるので採らなかった。
   ワーカーの設定に `display_name` を持たせる案は、ワーカーが一度も接続していないと名前が分からないので採らなかった。
 
@@ -35,4 +35,4 @@ DW(dynabook-white、Linux、サーバーと同じマシン)でも Claude Code �
   代わりに、worker スコープのトークンが2つ以上あるときは `target_worker` を必須にする(省くと 400、メッセージに候補を並べる)。1つだけなら省けて、サーバーがそのワーカーを入れる(単一構成で設定を増やさないため)。
   台数は tokens.json の worker スコープで数える(接続しているかどうかではない。登録時の結果が接続状況で変わらないように)。resume はそのセッションを実行したワーカー、子ジョブはルートを引き継ぐ。
   フォルダーを実行してよいかは、各ワーカーの `allowed_workdirs` と claim 側の絞り込みだけで守る。実行先の無い既存のジョブはそのまま残る。
-- 画面は担当を「Claude@MV」の形で出す(実行済みなら実行したワーカー、未実行なら指定先、無ければ「—」)。
+- 画面は担当を「Claude@PC」の形で出す(実行済みなら実行したワーカー、未実行なら指定先、無ければ「—」)。

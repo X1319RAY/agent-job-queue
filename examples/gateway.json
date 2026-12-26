@@ -14,8 +14,8 @@
     }
   },
   "clients": [{
-    "name": "dots", "display_name": "Dots",
-    "upstream_token_file": "/etc/ajq-mcp/dots.token",
+    "name": "chatgpt", "display_name": "ChatGPT",
+    "upstream_token_file": "/etc/ajq-mcp/chatgpt.token",
     "scopes": ["ajq.jobs.read", "ajq.jobs.propose"],
     "workspaces": ["demo"], "max_permission": "read_only",
     "limits": {"calls_per_minute": 30, "creates_per_hour": 3, "creates_per_day": 10, "max_pending": 2}

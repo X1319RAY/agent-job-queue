@@ -16,7 +16,7 @@ func TestGatewayCLI(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	b = bytes.ReplaceAll(b, []byte("/etc/ajq-mcp/dots.token"), []byte("missing-test-token"))
+	b = bytes.ReplaceAll(b, []byte("/etc/ajq-mcp/chatgpt.token"), []byte("missing-test-token"))
 	b = bytes.Replace(b, []byte(`"allowed_redirect_uris": []`), []byte(`"allowed_redirect_uris": ["https://claude.ai/api/mcp/auth_callback"]`), 1)
 	if e = os.WriteFile(cfg, b, 0600); e != nil {
 		t.Fatal(e)
@@ -33,7 +33,7 @@ func TestGatewayCLI(t *testing.T) {
 	}
 	issue := func(key string, args ...string) string {
 		path := d + "/" + key
-		a := append([]string{"client", "new", "dots", "--out", path}, args...)
+		a := append([]string{"client", "new", "chatgpt", "--out", path}, args...)
 		must(a...)
 		if run(a...) == nil {
 			t.Fatal("overwrote credentials")
@@ -58,18 +58,18 @@ func TestGatewayCLI(t *testing.T) {
 	if run("client", "revoke", "dot") == nil {
 		t.Fatal("unknown participant accepted")
 	}
-	must("client", "revoke", "dots")
-	must("publish", "12345678-1234-4234-8234-123456789012", "--client", "dots", "--attempt", "2", "--from-file", cfg)
+	must("client", "revoke", "chatgpt")
+	must("publish", "12345678-1234-4234-8234-123456789012", "--client", "chatgpt", "--attempt", "2", "--from-file", cfg)
 	db, e := sql.Open("sqlite", d+"/db")
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer db.Close()
 	var n int
-	if e = db.QueryRow("select count(*) from publications where client='dots' and attempt=2 and not exists(select 1 from oauth_clients where connect is not null)").Scan(&n); e != nil || n != 1 {
+	if e = db.QueryRow("select count(*) from publications where client='chatgpt' and attempt=2 and not exists(select 1 from oauth_clients where connect is not null)").Scan(&n); e != nil || n != 1 {
 		t.Fatal("publish/revoke", e)
 	}
-	must("client", "new", "dots", "--client-id", id, "--out", d+"/renewed")
+	must("client", "new", "chatgpt", "--client-id", id, "--out", d+"/renewed")
 	checkCode := func(want bool) {
 		t.Helper()
 		var present bool
@@ -78,14 +78,14 @@ func TestGatewayCLI(t *testing.T) {
 		}
 	}
 	checkCode(true)
-	disabled := bytes.Replace(b, []byte(`"name": "dots"`), []byte(`"name":"dots","disabled":true`), 1)
+	disabled := bytes.Replace(b, []byte(`"name": "chatgpt"`), []byte(`"name":"chatgpt","disabled":true`), 1)
 	if err := os.WriteFile(cfg, disabled, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if run("client", "new", "dots", "--client-id", id, "--out", d+"/blocked") == nil {
+	if run("client", "new", "chatgpt", "--client-id", id, "--out", d+"/blocked") == nil {
 		t.Fatal("disabled participant obtained a new code")
 	}
-	must("client", "revoke", "dots")
+	must("client", "revoke", "chatgpt")
 	checkCode(false)
 	if err := os.WriteFile(cfg, b, 0600); err != nil {
 		t.Fatal(err)
@@ -103,7 +103,7 @@ func TestGatewayCLIRedirectURI(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	b = bytes.ReplaceAll(b, []byte("/etc/ajq-mcp/dots.token"), []byte("missing-test-token"))
+	b = bytes.ReplaceAll(b, []byte("/etc/ajq-mcp/chatgpt.token"), []byte("missing-test-token"))
 	b = bytes.Replace(b, []byte(`"allowed_redirect_uris": []`), []byte(`"allowed_redirect_uris": ["`+claude+`","`+chatgpt+`"]`), 1)
 	if e = os.WriteFile(cfg, b, 0600); e != nil {
 		t.Fatal(e)
@@ -112,13 +112,13 @@ func TestGatewayCLIRedirectURI(t *testing.T) {
 	run := func(args ...string) error {
 		return gatewayCommand(append(args, "--db", d+"/db", "--config", cfg), &log)
 	}
-	if run("client", "new", "dots", "--oauth-client", "--out", d+"/none") == nil {
+	if run("client", "new", "chatgpt", "--oauth-client", "--out", d+"/none") == nil {
 		t.Fatal("ambiguous redirect accepted")
 	}
-	if run("client", "new", "dots", "--oauth-client", "--redirect-uri", "https://evil.example/cb", "--out", d+"/bad") == nil {
+	if run("client", "new", "chatgpt", "--oauth-client", "--redirect-uri", "https://evil.example/cb", "--out", d+"/bad") == nil {
 		t.Fatal("unlisted redirect accepted")
 	}
-	if run("client", "new", "dots", "--client-id", "x", "--redirect-uri", chatgpt, "--out", d+"/mix") == nil {
+	if run("client", "new", "chatgpt", "--client-id", "x", "--redirect-uri", chatgpt, "--out", d+"/mix") == nil {
 		t.Fatal("--redirect-uri without --oauth-client accepted")
 	}
 	for _, f := range []string{"none", "bad", "mix"} {
@@ -126,7 +126,7 @@ func TestGatewayCLIRedirectURI(t *testing.T) {
 			t.Fatalf("%s left behind", f)
 		}
 	}
-	if err := run("client", "new", "dots", "--oauth-client", "--redirect-uri", chatgpt, "--out", d+"/ok"); err != nil {
+	if err := run("client", "new", "chatgpt", "--oauth-client", "--redirect-uri", chatgpt, "--out", d+"/ok"); err != nil {
 		t.Fatal(err)
 	}
 	log.Reset()

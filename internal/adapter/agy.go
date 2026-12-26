@@ -60,7 +60,7 @@ func (a *Agy) Build(r Run) (Command, error) {
 		return Command{}, err
 	}
 	mode := "plan"
-	// UNVERIFIED: confirm effective tool restrictions on the logged-in DW host.
+	// UNVERIFIED: confirm effective tool restrictions on the logged-in server host.
 	allow := []string{}
 	deny := []string{"mcp(*)", "execute_url(*)", "download_url(*)"}
 	switch {

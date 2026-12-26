@@ -617,7 +617,7 @@ function initials(name, isAgent) {
 }
 
 // Machines (workers) get their own palette and shape, a pill with the short
-// name, so "MV" and "DW" never look like a person or an agent. The colour
+// name, so "PC" and "Server" never look like a person or an agent. The colour
 // comes from the token name, so it stays the same however many are added.
 const MACHINE_PALETTE = Array.from({ length: 8 }, (_, i) => `var(--ajq-machine-${i + 1})`);
 

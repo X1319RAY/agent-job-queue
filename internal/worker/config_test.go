@@ -13,8 +13,8 @@ import (
 func TestExampleConfigLoads(t *testing.T) {
 	t.Setenv("AJQ_TOKEN", "dummy")
 	for name, agents := range map[string][]string{
-		"worker.example.json":    {"claude", "codex"},
-		"worker.dw.example.json": {"claude", "codex", "agy"},
+		"worker.example.json":       {"claude", "codex"},
+		"worker.linux.example.json": {"claude", "codex", "agy"},
 	} {
 		cfg, err := LoadConfig(filepath.Join("..", "..", "examples", name), nil)
 		if err != nil {

@@ -171,8 +171,8 @@ CLI では `ajq job approve ID --basis auto:rule --reason "確認理由"` と指
 
 ```json
 {"name":"delegate","sha256":"<64桁のハッシュ>","scopes":["jobs:read","jobs:approve"],
- "approve_limits":{"requesters":["mcp-dots"],"permissions":["read_only"],"require_reason":true,
-   "destinations":{"mcp-dots":[{"target_worker":"win-worker","workdir":"/work/docs"}]},
+ "approve_limits":{"requesters":["mcp-chatgpt"],"permissions":["read_only"],"require_reason":true,
+   "destinations":{"mcp-chatgpt":[{"target_worker":"win-worker","workdir":"/work/docs"}]},
    "agents":["claude","codex"],"tiers":["standard"],"max_attempts":3}}
 ```
 
@@ -186,8 +186,8 @@ CLI では `ajq job approve ID --basis auto:rule --reason "確認理由"` と指
 ### `GET /workers`
 ```json
 {"workers": [
-  {"name": "ubuntu-worker", "display_name": "DW", "online": false, "agents": []},
-  {"name": "win-worker", "display_name": "MV", "online": true,
+  {"name": "ubuntu-worker", "display_name": "Server", "online": false, "agents": []},
+  {"name": "win-worker", "display_name": "PC", "online": true,
    "last_seen": "2026-12-21T12:40:05Z", "agents": ["claude", "codex"],
    "allowed_workdirs": ["C:\\ajq\\work"]}
 ]}
@@ -196,7 +196,7 @@ worker スコープを持つトークンの一覧(名前順)。`display_name` �
 `last_seen` はそのワーカーが最後に claim(仕事の問い合わせ)かハートビートを送った時刻、`agents` は最後の claim で名乗った担当、`online` は `last_seen` が 2 分以内かどうか。
 この3つはサーバーのメモリにだけあり、サーバーを再起動すると、各ワーカーが次に問い合わせるまで空になる。
 `allowed_workdirs` はワーカーが最後の claim で報告した、設定ファイルの値(報告が無ければ項目ごと無い)。表示用で、変える API は無い(各マシンの設定ファイルで変える)。
-ブラウザ画面は、担当を「Claude@MV」(担当@表示名)の形で出すのに使う。`jobs:read` が要る。
+ブラウザ画面は、担当を「Claude@PC」(担当@表示名)の形で出すのに使う。`jobs:read` が要る。
 各ワーカーには `tiers`(そのワーカー専用の対応表。無ければ `{}`)と、報告があれば `models`(下の `PUT /workers/self/models` で届いた一覧)も付く。
 `models` は SQLite に保存するので、サーバーを再起動しても、ワーカーが次に報告するまで前の一覧が残る。
 
@@ -230,7 +230,7 @@ GET /tokens
 ```json
 {"tokens": [
   {"name": "muse", "display_name": "muse", "scopes": ["jobs:propose", "jobs:read"], "worker": false},
-  {"name": "win-worker", "display_name": "MV", "scopes": ["worker"], "worker": true, "color": "#0369a1"}
+  {"name": "win-worker", "display_name": "PC", "scopes": ["worker"], "worker": true, "color": "#0369a1"}
 ]}
 ```
 
@@ -258,7 +258,7 @@ GET /tokens
 `tokens:write` が要る。URL の `name` は既存トークンの内部識別子。
 
 ```json
-{"display_name": "Claude@DW"}
+{"display_name": "Claude@Server"}
 ```
 
 表示名は前後の空白を除き32文字まで。改行、制御文字、双方向制御文字は不可。空文字で内部識別子を表示する。表示名の重複は許可する。内部識別子で認証・参照するため、表示名でトークンを指定することはできない。
@@ -325,5 +325,5 @@ claim で `"features":["session_lanes"]` を送るワーカーだけにレーン
 
 別プロセスの `POST /mcp` は MCP 2025-11-25 の JSON-RPC を OAuth Bearer で受け付けます。認可コードと PKCE S256 を使用し、resource は public_url の /mcp です。発見用の GET は /.well-known/oauth-protected-resource (末尾 /mcp も可) と /.well-known/oauth-authorization-server です。認可は GET/POST /oauth/authorize、交換・更新は POST /oauth/token、DCR 有効時の登録は POST /oauth/register です。
 
-- `ajq.jobs.read` で ajq_list_workspaces、ajq_list_jobs、ajq_get_job を使えます。参加者の範囲外の詳細は not_found です。生の結果やイベントは返しません。published=true のときだけ Reed が公開した写しを result.text と result.truncated で返します(上限8,000文字)。
+- `ajq.jobs.read` で ajq_list_workspaces、ajq_list_jobs、ajq_get_job を使えます。参加者の範囲外の詳細は not_found です。生の結果やイベントは返しません。published=true のときだけユーザーが公開した写しを result.text と result.truncated で返します(上限8,000文字)。
 - `ajq.jobs.propose` の ajq_create_job は承認待ちを作ります。承認、公開、接続コード発行、失効は MCP ツールに含みません。[管理手順](operations.md#mcp-ゲートウェイの運用)を参照してください。

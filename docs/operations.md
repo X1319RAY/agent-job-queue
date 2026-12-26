@@ -53,15 +53,15 @@ ajq token migrate --in tokens.old.json --out tokens.v1.json --unlimited reed
 ワーカー用に発行したときは、値をそのワーカーのマシンのトークンファイルに書きます。Windows なら、「コピー」したあと PowerShell で `Get-Clipboard | Set-Content -Encoding ascii C:\ajq\<名前>.token` を実行します(メモ帳は BOM 付きで保存することがあり、読めなくなるため使いません)。
 画面から消したり権限を変えたりはできません。消す・変えるときは、tokens.json を手で直してサーバーを再起動します。
 
-ワーカーのトークンには、`display_name` に人が呼ぶマシンの名前を書きます(例: `win-worker` → `MV`、`ubuntu-worker` → `DW`)。
-ブラウザ画面は、担当を「Claude@MV」のように出します。トークン名(ワーカー名)は変えずに済みます。
+ワーカーのトークンには、`display_name` に人が呼ぶマシンの名前を書きます(例: `win-worker` → `PC`、`ubuntu-worker` → `Server`)。
+ブラウザ画面は、担当を「Claude@PC」のように出します。トークン名(ワーカー名)は変えずに済みます。
 トークン名は、ジョブの `target_worker` や `lease_owner` に入る名前です。
 
 ワーカーが2台以上(worker スコープのトークンが2つ以上)あるときは、ジョブの `target_worker` が必須です([実行環境を指定する](#実行環境ワーカーを指定する))。
 ワーカーが1台なら省けます。
 
 ```json
-{"name": "win-worker", "display_name": "MV", "sha256": "...", "scopes": ["worker"]}
+{"name": "win-worker", "display_name": "PC", "sha256": "...", "scopes": ["worker"]}
 ```
 
 ### ワーカーの画面
@@ -216,9 +216,9 @@ $lnk.Save()
 - `claude` が `.cmd` のシム(npm で入れた場合)だと、引数の扱いで問題が起きることがあります。ネイティブの `claude.exe` を `command` に絶対パスで指定することを勧めます([open-questions.md](open-questions.md) を参照)。
 - ジョブごとのログは `data_dir\logs\<job_id>\attempt-<n>\`、送信待ちは `data_dir\outbox\` にあります。
 
-## ワーカー(Linux。例: DW = dynabook-white)
+## ワーカー(Linux。例: サーバーマシン)
 
-サーバーと同じマシンでもワーカーを動かせます。`examples/worker.dw.example.json` が元です。
+サーバーと同じマシンでもワーカーを動かせます。`examples/worker.linux.example.json` が元です。
 
 - `agents` に `claude` を加えると、claude のジョブも受けます。
 - 実行先は、ジョブの `target_worker` で決まります(ワーカーが2台以上なら必須。[実行環境を指定する](#実行環境ワーカーを指定する))。
@@ -227,7 +227,7 @@ $lnk.Save()
 - `allowed_workdirs` には、そのマシンの作業ディレクトリだけを書きます。
 - `server_url` は、サーバーの `--listen` のアドレスにします。Tailscale のアドレスだけで待ち受けているときは、同じマシンでも `127.0.0.1` ではつながりません。
 - `claude.command` と `codex.command` は絶対パスで書きます(`which claude`)。systemd や cron から起動すると、`PATH` に `~/.local/bin` が入らないことがあるためです。
-- トークンの `display_name` を `DW` にしておくと、画面で「Claude@DW」と出ます。
+- トークンの `display_name` を `Server` にしておくと、画面で「Claude@Server」と出ます。
 - 常駐させるときは、systemd のユーザーサービスにします(ログイン中でなくても、再起動後も動きます)。
 
   ```bash
@@ -249,7 +249,7 @@ $lnk.Save()
 - 再開(resume)のジョブは、省くと、そのセッションを前に実行したワーカーになります。セッションはそのマシンにしか無いためです。
 - そのフォルダーを実行してよいかは、各ワーカーの `allowed_workdirs` が決めます。外のフォルダーを指すジョブは、そのワーカーが claim しないので待ち続けます。
 - 存在しないワーカー名は、登録時に 400 になります。
-- 画面上部のバーに、ワーカーごとの接続状態と受け付けている担当が出ます(例: 「● MV claude・codex」「○ DW 未接続」)。接続中とは、2 分以内に問い合わせかハートビートがあったことです。
+- 画面上部のバーに、ワーカーごとの接続状態と受け付けている担当が出ます(例: 「● PC claude・codex」「○ Server 未接続」)。接続中とは、2 分以内に問い合わせかハートビートがあったことです。
 - 新規ジョブの画面と、承認待ち・実行待ちのジョブの詳細には、今つながっているワーカーで実行できるかどうかが出ます。指定先が未接続のときや、指定先がその担当を受け付けていないときは、⚠ で知らせます。登録や承認は止めません。
 - レビューと修正のジョブは、ルートと同じワーカーで実行されます。
 - 画面の表示は「担当@環境」です。実行済み・実行中なら実際に実行したワーカー、未実行なら指定先、指定が無い古いジョブなら「—」です。ツールバーの「すべての環境」で絞り込めます。承認の確認ダイアログにも実行環境が出ます。
@@ -260,7 +260,7 @@ $lnk.Save()
 export AJQ_URL=http://100.x.y.z:8080 AJQ_TOKEN_FILE=~/.config/ajq/reed.token
 ajq job submit -f job.json                 # 登録
 ajq job submit -f job.json --require-approval
-ajq job submit -f job.json --target-worker ubuntu-worker   # DW だけで実行させる
+ajq job submit -f job.json --target-worker ubuntu-worker   # サーバーマシンだけで実行させる
 ajq job list --state awaiting_approval
 ajq job approve <id>
 ajq job get <id>
@@ -278,7 +278,7 @@ ajq job cancel <id>
 - 回答・プロンプトの「全文を開く」と「結果のJSONを見る」で、開いた時点の内容を別のダイアログで閲覧できる。自動更新中も閲覧位置と選択を維持する。ダイアログ内でコピーできる。最新の内容は閉じて開き直す。
 - 画面上部の「トークン」から登録済みトークンの名前、表示名、権限、色、ワーカーかどうかを確認できます。持ち主は各カードの「表示名を変更」から保存できます。空欄で元の内部識別子の表示に戻ります。内部識別子の name はジョブや認証で使用するので変更しないでください。値と sha256 は表示しません。`tokens:write` があれば、同じ画面で新しいトークンを発行できます([画面からトークンを発行する](#画面からトークンを発行する))。
 - 承認待ちの件数は、「承認待ち N」のチップとタブのタイトル(`(N) ajq キュー`)に出ます。チップを押すと、承認待ちだけを表示します。
-- 各ジョブに「誰から誰へ」のバッジが出ます(例: 「Ⓜ muse → Co Codex [MV]」)。
+- 各ジョブに「誰から誰へ」のバッジが出ます(例: 「Ⓜ muse → Co Codex [PC]」)。
   - 左は依頼主です。丸いアイコンです。レビューと修正のジョブは「⚙ 自動」です。
   - 右は担当と環境です。担当は角丸のアイコンで、既定では Claude は橙、Codex は緑です。
   - 環境(ワーカー)は、表示名を枠で囲んだ横長のバッジです。画面上部の接続状態にも同じ色で出ます。
@@ -304,7 +304,7 @@ ajq job cancel <id>
 **なぜ HTTPS か**
 - ブラウザは、PWA のインストールなどの機能を secure context(HTTPS か `localhost`)にだけ許します。
 - Tailscale は通信を WireGuard で暗号化しますが、ブラウザが見るのは URL のスキームです。`http://100.x.y.z:8080/ui/` のような origin は、暗号化されていても HTTPS とは扱われません。
-- 例: Android の Chrome では、HTTPS にしたあとで PWA としてインストールできた、という Reed の実測があります。ブラウザや端末の版によって結果は変わるので、一般的な保証ではありません。
+- 例: Android の Chrome では、HTTPS にしたあとで PWA としてインストールできた、というユーザーの実測があります。ブラウザや端末の版によって結果は変わるので、一般的な保証ではありません。
 
 **変わらないこと**
 - 公開範囲は tailnet の内側のままです。Funnel(インターネット公開)は使いません。
@@ -452,18 +452,18 @@ ajq session unblock video-x/claude/editor --action retry --reason '履歴を復�
 
 ## MCP ゲートウェイの運用
 
-### DW の隔離と起動
+### サーバーマシンでの隔離と起動
 
-R18 の対象はゲートウェイだけです。Reed が DW にログイン不可の専用システムユーザーと同名グループ `ajq-mcp` を用意します。兼用・追加グループ・sudo 権限は禁止です。[システムユニット例](../deploy/systemd/ajq-mcp.service)を /etc/systemd/system に置き、管理者所有で書き換え不可の専用バイナリを ExecStart の場所に置きます。ユーザーサービスには登録しません。
+R18 の対象はゲートウェイだけです。ユーザーがサーバーマシンにログイン不可の専用システムユーザーと同名グループ `ajq-mcp` を用意します。兼用・追加グループ・sudo 権限は禁止です。[システムユニット例](../deploy/systemd/ajq-mcp.service)を /etc/systemd/system に置き、管理者所有で書き換え不可の専用バイナリを ExecStart の場所に置きます。ユーザーサービスには登録しません。
 
-- [設定例](../examples/gateway.json)を /etc/ajq-mcp/mcp.json に置きます(root:ajq-mcp、0640)。listen は loopback IP とポートを明記し、ajq_url は内部サーバーの実アドレス、public_url は HTTPS の発行元に合わせます。作業場所はワーカー側の絶対パスです。DW にマウントしません。
-- Reed が参加者ごとに `ajq token new --out <新規ファイル>` で上流用を用意します。専用 UID 所有の通常ファイル 0600 で配置し、サーバー側にハッシュ、名前 mcp-dots、profile=mcp、jobs:propose と jobs:read のみ、例では max_pending=2 を設定します。起動時と10分ごとに whoami の応答(200)と sessions、events、tokens の GET がそれぞれ 403 になることを検査します。起動時の不一致は起動失敗、稼働中は上流操作を停止します。
-- 書き込み先は専用の /var/lib/ajq-mcp (0700)です。既存のサーバー DB、tokens.json、承認用ファイル、SSH 鍵、制御ソケットの実パスを確認し、例の InaccessiblePaths を補います。通信先もホスト側で上流に制限します。Reed がシステム側で daemon-reload 後に ajq-mcp.service を起動し、停止時は同サービスだけを止めます。設定変更後は再起動します。
-- M7 で Reed 同席のもと、サービス内からダミーの保護対象への読み書きと制御ソケットへの接続が拒否されること、tailnet 内での一巡と段階0の承認拒否を確認します。確認前は外部公開しません。入口は[設計 §8](mcp-gateway-design.md)の MCP・OAuth・メタデータ経路だけを転送し、ajq server と UI は非公開です。入口でもヘッダー・クエリ・本文を記録せず、転送元 IP の上書きが保証されるまで trust_forwarded_for は false とします(open-questions U-M8)。false のあいだは外部の全員が `127.0.0.1` に見えるため、未認証の経路(メタデータ・DCR・認可画面・token)は外部の誰かの連打で全体の上限に達し、一時的に 429 になることがあります。接続済みの参加者の `/mcp` は別枠なので止まりません。認可画面で 429 が続くときは時間を置いて再試行します。接続コードを5回間違えるとそのコードは無効になるので、下の手順で再発行します。
+- [設定例](../examples/gateway.json)を /etc/ajq-mcp/mcp.json に置きます(root:ajq-mcp、0640)。listen は loopback IP とポートを明記し、ajq_url は内部サーバーの実アドレス、public_url は HTTPS の発行元に合わせます。作業場所はワーカー側の絶対パスです。サーバーマシンにマウントしません。
+- ユーザーが参加者ごとに `ajq token new --out <新規ファイル>` で上流用を用意します。専用 UID 所有の通常ファイル 0600 で配置し、サーバー側にハッシュ、名前 mcp-chatgpt、profile=mcp、jobs:propose と jobs:read のみ、例では max_pending=2 を設定します。起動時と10分ごとに whoami の応答(200)と sessions、events、tokens の GET がそれぞれ 403 になることを検査します。起動時の不一致は起動失敗、稼働中は上流操作を停止します。
+- 書き込み先は専用の /var/lib/ajq-mcp (0700)です。既存のサーバー DB、tokens.json、承認用ファイル、SSH 鍵、制御ソケットの実パスを確認し、例の InaccessiblePaths を補います。通信先もホスト側で上流に制限します。ユーザーがシステム側で daemon-reload 後に ajq-mcp.service を起動し、停止時は同サービスだけを止めます。設定変更後は再起動します。
+- M7 でユーザー同席のもと、サービス内からダミーの保護対象への読み書きと制御ソケットへの接続が拒否されること、tailnet 内での一巡と段階0の承認拒否を確認します。確認前は外部公開しません。入口は[設計 §8](mcp-gateway-design.md)の MCP・OAuth・メタデータ経路だけを転送し、ajq server と UI は非公開です。入口でもヘッダー・クエリ・本文を記録せず、転送元 IP の上書きが保証されるまで trust_forwarded_for は false とします(open-questions U-M8)。false のあいだは外部の全員が `127.0.0.1` に見えるため、未認証の経路(メタデータ・DCR・認可画面・token)は外部の誰かの連打で全体の上限に達し、一時的に 429 になることがあります。接続済みの参加者の `/mcp` は別枠なので止まりません。認可画面で 429 が続くときは時間を置いて再試行します。接続コードを5回間違えるとそのコードは無効になるので、下の手順で再発行します。
 
-### Reed が行う登録と失効
+### ユーザーが行う登録と失効
 
-以下は管理権限を持つ Reed が自分のシェルから実行する例です。各コマンドに `sudo -u ajq-mcp --` を付けて実行先の UID を指定します。専用ユーザーのログインや専用ユーザー自身の sudo 権限は不要です。AI や Muse には作成を依頼しません。設定例の許可リストは空です。契約・管理画面・通信条件を確認後、Claude.ai は `https://claude.ai/api/mcp/auth_callback` を allowed_redirect_uris に完全一致で設定します。allowed_origins には確認した HTTPS Origin だけを追加します。ChatGPT(Dots)は実機確認に基づき、`https://chatgpt.com/connector/oauth/<id>`(`<id>` は1セグメント)を allowed_redirect_uris に、`https://chatgpt.com` を allowed_origins に設定できます。
+以下は管理権限を持つユーザーが自分のシェルから実行する例です。各コマンドに `sudo -u ajq-mcp --` を付けて実行先の UID を指定します。専用ユーザーのログインや専用ユーザー自身の sudo 権限は不要です。AI や Muse には作成を依頼しません。設定例の許可リストは空です。契約・管理画面・通信条件を確認後、Claude.ai は `https://claude.ai/api/mcp/auth_callback` を allowed_redirect_uris に完全一致で設定します。allowed_origins には確認した HTTPS Origin だけを追加します。ChatGPTは実機確認に基づき、`https://chatgpt.com/connector/oauth/<id>`(`<id>` は1セグメント)を allowed_redirect_uris に、`https://chatgpt.com` を allowed_origins に設定できます。
 
 ほかの提供元も、管理画面に表示される callback を同じように完全一致で足せば使えます(https・ワイルドカードなし。[設計 §5.2「提供元への対応」](mcp-gateway-design.md#提供元への対応一般形)の手順)。提供元ごとに参加者を分けるときは、参加者の `allowed_redirect_uris` に書きます。空でなければ全体のリストの代わりにその参加者だけに使われ、ほかの参加者はその callback で接続できません。確認済みの形(Claude.ai・ChatGPT)に当てはまらない値は、起動時に「is not a verified provider form」とログに出ます(拒否はしません)。値を管理画面と見比べてください。redirect の設定を変えたらサービスを再起動します。
 
@@ -471,7 +471,7 @@ R18 の対象はゲートウェイだけです。Reed が DW にログイン不�
 
 サービスの初回起動で作られる /var/lib/ajq-mcp (0700) を使います。mcp.db、SQLite の -wal・-shm、oauth.json、connect.json の所有者はすべて ajq-mcp です。root で直接 CLI を実行しないでください。稼働中も同じローカル DB を指定できます。WAL を使用し、書き込みの競合時は最大10秒待ちます。エラーの場合は成功とみなさず、所有者と競合を確認します。
 
-事前登録なら Reed が次の手順で client_secret を作成し、非公開の JSON から client_id とともにコネクタの設定画面へ入力します。DCR なら client_registration に dcr を許可し、new --oauth-client の行を省いて登録後24時間以内に一覧を確認します。
+事前登録ならユーザーが次の手順で client_secret を作成し、非公開の JSON から client_id とともにコネクタの設定画面へ入力します。DCR なら client_registration に dcr を許可し、new --oauth-client の行を省いて登録後24時間以内に一覧を確認します。
 
 参加者が使える allowed_redirect_uris(参加者の値、なければ全体の値)が1件だけなら、その URI で登録されます。Claude 用と ChatGPT 用のように2件以上あるときは `--redirect-uri` が必須で、省くとエラーになります。値は参加者が使える URI に完全一致で含まれるものだけ受け付けます(それ以外はエラーで、ファイルも作られません)。`--redirect-uri` は `--oauth-client` とだけ併用できます。接続コードの発行(`--client-id`)は登録済みの URI をそのまま使い、その URI を参加者が使えないときはエラーになります(DCR で別の提供元が登録した ID を取り違えた場合など)。
 
@@ -480,8 +480,8 @@ R18 の対象はゲートウェイだけです。Reed が DW にログイン不�
 ```sh
 # Claude.ai の参加者(例: alice)
 sudo -u ajq-mcp -- "$ajq" mcp client new alice --oauth-client --redirect-uri https://claude.ai/api/mcp/auth_callback --out "$state/alice-oauth.json" --config "$cfg" --db "$state/mcp.db"
-# ChatGPT の参加者(例: dots)
-sudo -u ajq-mcp -- "$ajq" mcp client new dots --oauth-client --redirect-uri https://chatgpt.com/connector/oauth/<id> --out "$state/dots-oauth.json" --config "$cfg" --db "$state/mcp.db"
+# ChatGPT の参加者(例: chatgpt)
+sudo -u ajq-mcp -- "$ajq" mcp client new chatgpt --oauth-client --redirect-uri https://chatgpt.com/connector/oauth/<id> --out "$state/chatgpt-oauth.json" --config "$cfg" --db "$state/mcp.db"
 ```
 
 作成後は `client list` の redirect_uri が意図した URI か確認してから、コネクタの設定画面へ client_id と client_secret を入力します。違う URI で登録してしまったとき(認可画面で redirect_uri_mismatch になる)は、既存登録の URI を変更する手段はありません。`client revoke` で参加者の認可を失効させ、正しい `--redirect-uri` で `client new --oauth-client` をやり直して、新しい client_id を使います。誤った登録は一覧に残りますが、その client_id に接続コードを発行しなければ使われません。コネクタ側も新しい client_id・client_secret に入れ替えます。
@@ -490,25 +490,25 @@ sudo -u ajq-mcp -- "$ajq" mcp client new dots --oauth-client --redirect-uri http
 state=/var/lib/ajq-mcp
 cfg=/etc/ajq-mcp/mcp.json
 ajq=/usr/local/libexec/ajq-mcp/ajq
-sudo -u ajq-mcp -- "$ajq" mcp client new dots --oauth-client --out "$state/oauth.json" --config "$cfg" --db "$state/mcp.db"
+sudo -u ajq-mcp -- "$ajq" mcp client new chatgpt --oauth-client --out "$state/oauth.json" --config "$cfg" --db "$state/mcp.db"
 sudo -u ajq-mcp -- "$ajq" mcp client list --config "$cfg" --db "$state/mcp.db"
 ```
 
-一覧は登録 ID、参加者、転送先、秘密の有無を返します。Reed が接続先の登録 ID と転送先を照合し、下の CLIENT_ID を置き換えて接続コードを作ります。認可画面で Reed が入力します。10分間有効で使い捨て、同じ ID で再発行すると旧コードは失効します。いずれの new も新規ファイル(0600)にだけ値を書き、標準出力は秘密値の SHA-256 のみです。使用後はファイルを安全に削除します。
+一覧は登録 ID、参加者、転送先、秘密の有無を返します。ユーザーが接続先の登録 ID と転送先を照合し、下の CLIENT_ID を置き換えて接続コードを作ります。認可画面でユーザーが入力します。10分間有効で使い捨て、同じ ID で再発行すると旧コードは失効します。いずれの new も新規ファイル(0600)にだけ値を書き、標準出力は秘密値の SHA-256 のみです。使用後はファイルを安全に削除します。
 
 ```sh
-sudo -u ajq-mcp -- "$ajq" mcp client new dots --client-id CLIENT_ID --out "$state/connect.json" --config "$cfg" --db "$state/mcp.db"
+sudo -u ajq-mcp -- "$ajq" mcp client new chatgpt --client-id CLIENT_ID --out "$state/connect.json" --config "$cfg" --db "$state/mcp.db"
 ```
 
-切断時は `sudo -u ajq-mcp -- "$ajq" mcp client revoke dots --config "$cfg" --db "$state/mcp.db"` で参加者の接続コードと認可を失効させます。登録自体は残ります。設定にない参加者名はエラーです。disabled の参加者も設定から削除する前に失効できます。継続停止には設定の当該参加者に disabled=true を指定します。管理コマンドは上流停止中にも使えます。DB の指定を誤ると別の DB が作られるため、サービスと同じパスを確認してください。
+切断時は `sudo -u ajq-mcp -- "$ajq" mcp client revoke chatgpt --config "$cfg" --db "$state/mcp.db"` で参加者の接続コードと認可を失効させます。登録自体は残ります。設定にない参加者名はエラーです。disabled の参加者も設定から削除する前に失効できます。継続停止には設定の当該参加者に disabled=true を指定します。管理コマンドは上流停止中にも使えます。DB の指定を誤ると別の DB が作られるため、サービスと同じパスを確認してください。
 
-### Reed が行う写しの公開
+### ユーザーが行う写しの公開
 
-実行承認と公開判断は別です。Reed が宛先、ジョブ ID、元の試行番号を照合し、外部に渡せる部分だけを UTF-8 の reviewed.txt に書きます。Reed の作業場所から次の install で専用 UID 所有のコピーを置きます。下の JOB_ID と試行番号を置き換えます。CLI は上流との照合を行いません。
+実行承認と公開判断は別です。ユーザーが宛先、ジョブ ID、元の試行番号を照合し、外部に渡せる部分だけを UTF-8 の reviewed.txt に書きます。ユーザーの作業場所から次の install で専用 UID 所有のコピーを置きます。下の JOB_ID と試行番号を置き換えます。CLI は上流との照合を行いません。
 
 ```sh
 sudo install -o ajq-mcp -g ajq-mcp -m 0600 -- reviewed.txt "$state/reviewed.txt"
-sudo -u ajq-mcp -- "$ajq" mcp publish JOB_ID --client dots --attempt 1 --from-file "$state/reviewed.txt" --config "$cfg" --db "$state/mcp.db"
+sudo -u ajq-mcp -- "$ajq" mcp publish JOB_ID --client chatgpt --attempt 1 --from-file "$state/reviewed.txt" --config "$cfg" --db "$state/mcp.db"
 ```
 
 専用 DB に写し、SHA-256、登録時刻、元の試行を記録します。同じ参加者・ジョブへの再登録は上書きです。外部には先頭8,000文字まで返します。

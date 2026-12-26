@@ -1,6 +1,6 @@
 # ADR-0009: 画面からトークンを発行する(tokens:write スコープ)
 
-- 状態: 採用(2026-12-21、Reed)
+- 状態: 採用(2026-12-21、ユーザー)
 - 関係: [ADR-0006](0006-browser-ui.md)、[ADR-0008](0008-edit-worker-settings-from-ui.md)(取り下げ。tokens.json をサーバーが書き換えた前例)
 
 ## 背景

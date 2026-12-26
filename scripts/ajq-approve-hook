@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Poll the approval SSH gate and deliver JSON notifications to Reed's inbox."""
+"""Poll the approval SSH gate and deliver JSON notifications to the user's inbox."""
 
 import argparse
 from datetime import datetime

@@ -101,8 +101,8 @@ func validRedirect(raw string) bool {
 // grant anything; Open only logs a notice for other values so a typo in the
 // configuration is noticed before a connector fails.
 var verifiedRedirects = []*regexp.Regexp{
-	regexp.MustCompile(`^https://claude\.ai/api/mcp/auth_callback$`),               // Claude.ai (U-M5, duet)
-	regexp.MustCompile(`^https://chatgpt\.com/connector/oauth/[A-Za-z0-9_-]+$`),    // ChatGPT per-connector (Dots, 2026-12-26)
+	regexp.MustCompile(`^https://claude\.ai/api/mcp/auth_callback$`),               // Claude.ai (U-M5)
+	regexp.MustCompile(`^https://chatgpt\.com/connector/oauth/[A-Za-z0-9_-]+$`),    // ChatGPT per-connector (2026-12-26)
 	regexp.MustCompile(`^https://chatgpt\.com/connector_platform_oauth_redirect$`), // ChatGPT fixed, needs RFC 9207 (U-M6, documented only)
 }
 

@@ -78,7 +78,7 @@ type entry struct {
 }
 
 // Worker is a token with the worker scope. DisplayName is the short name
-// people know the machine by (e.g. "MV"); it defaults to Name.
+// people know the machine by (e.g. "PC"); it defaults to Name.
 type Worker struct {
 	Name        string `json:"name"`
 	DisplayName string `json:"display_name"`
