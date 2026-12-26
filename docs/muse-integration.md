@@ -191,6 +191,19 @@ review は最低 standard、fix は元の tier に戻ります。Muse に表の�
 
 待ちが長ければ GET /sessions/{id} を確認する。blocked なら lane_id、blocked_reason、直近のジョブをユーザーに伝え、再試行か切り替えの判断を頼む。別レーンに重複登録しない。劣化した引き継ぎでは成果物と未完了の作業を再確認する。
 
+## オーケストレーターとして使う(ADR-0015)
+
+自分の AI をオーケストレーターにすると、キューの上申(dead、使用量の上限、レビューの要判断)を受け取って、次のジョブを積めます。
+
+1. **ユーザー**:tokens.json で、その AI のトークンに `"role": "orchestrator"` を足し、サーバーを再起動します。`ajq whoami` 相当の `GET /whoami` に `"role": "orchestrator"` が出れば有効です。
+2. **AI**:定期的に(例:cron で 5 分ごと)`ajq escalation list --state open --forwarded false --after <前回の最大 ID>` を実行します。
+3. **AI**:1 件ずつ片付けます。
+   - 作り直し・分割・担当の変更で済むなら、新しいジョブを積んでから `ajq escalation resolve <ID> --action close --note <短い理由>`。
+   - ユーザーの判断が要るもの(範囲外の作業、push、`dirty_overlap`、`protected_path_modified`、同じ原因の繰り返し)は `--action forward`。Webhook を設定していれば、ユーザーに通知が届きます。
+4. 書き込みジョブの変更をワーカーにコミットさせたいときは、`ajq job submit --commit`(`ops: ["commit"]`)を使います。push はユーザーに頼まれたときだけ `--push` で積みます(承認は持ち主だけ)。
+
+役割を与えても、承認の権限は増えません。上申の詳細には自由文が入らないので、MCP 由来のジョブの上申も読めます(本文は従来どおり読めません)。
+
 ## 代理承認の運用(R2・R17)
 
 初期の段階 0 ではユーザーが全件を承認し、承認用の `muse-approver` は `jobs:read` で通知だけを行います。

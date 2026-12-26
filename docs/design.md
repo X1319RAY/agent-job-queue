@@ -56,6 +56,12 @@ ajq worker ── adapter ── claude / codex / agy(子プロセス)
 担当ごとの一時停止。`paused_until` を過ぎるまで、その担当のジョブは claim で返さない。
 `consecutive_limits` は連続して上限に達した回数で、一時停止の長さを倍々にするのに使う(成功で 0 に戻る)。
 
+### escalations、job_ops、notify_sent
+
+- `escalations`:キューが自分では決められないこと(dead、使用量の上限、レビューの要判断)。移行 0010。詳細は列挙値だけ。オーケストレーターが閉じるかユーザーに渡す([ADR-0015](adr/0015-orchestrator-and-escalations.md))。
+- `job_ops`:ジョブの構造化した印(`push`、`commit`)。移行 0011。二度適用しても安全なように、`jobs` の列ではなく別の表にした([ADR-0016](adr/0016-push-jobs.md)、[ADR-0017](adr/0017-worker-commits.md))。
+- `notify_sent`:Webhook に送った通知(1 件 1 回)。移行 0012([ADR-0018](adr/0018-webhook-notifications.md))。
+
 ### session_owners
 
 CLI セッションIDごとの所有者(始めた主体)。移行 0008 で追加。ワーカーがセッションIDを報告したとき(heartbeat、complete、fail)に、最初の値だけを記録する。mode=new は登録者(review はルートジョブの登録者)、レーンのジョブはレーンの作成者、resume は再開したセッションの所有者を新しいIDに引き継ぐ。移行時は過去の mode=new ジョブ(登録者が1人に決まるもの)とレーンの世代から埋める。他人のセッションの resume、他人のレーンへのジョブは登録時に `awaiting_approval` にする(持ち主を除く)。adopt の所有者確認にも使う。
@@ -143,6 +149,8 @@ review と fix のジョブは、ルートの `title`(一覧に出る1行の説�
 | `session_busy` | 同じセッションが使用中。30秒後に再試行 | しない |
 | `session_not_found` | resume が非ゼロ終了し、履歴なしのパターンに一致。レーンでは実行先が一致し連続2回なら履歴消失 | する |
 | `lease_expired` | 回収処理が設定する | する |
+| `dirty_overlap` | commit の印のあるジョブが、開始時にすでに変更があったファイルを変えた。コミットせずに `dead` にする | する(再試行しない) |
+| `commit_failed` | commit の印のあるジョブで、作業ディレクトリが git のリポジトリでない、または git の操作に失敗した | する |
 | `protected_path_modified` | `workspace_write` のジョブが、後でサンドボックスの外で実行されるファイル(CLI の設定・フック、git のフックなど)を変えた。再試行せずに `dead` にし、ワーカーは claim を止める([運用](operations.md#保護するファイルh-1)) | する(再試行しない) |
 
 ## 会話層を後から足すとき
