@@ -266,6 +266,52 @@ func TestInvalidConfig(t *testing.T) {
 	}
 }
 
+func TestRedirectAllowList(t *testing.T) {
+	p, _ := fixture(t, "http://localhost")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	try := func(uris, origins string) error {
+		s := strings.Replace(string(b), `"client_registration"`, `"allowed_redirect_uris":[`+uris+`],"allowed_origins":[`+origins+`],"client_registration"`, 1)
+		if err := os.WriteFile(p, []byte(s), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Load(p)
+		return err
+	}
+	for _, ok := range []string{
+		`"https://claude.ai/api/mcp/auth_callback"`,
+		`"https://chatgpt.com/connector/oauth/abc_DEF-123"`,
+		`"https://claude.ai/api/mcp/auth_callback","https://chatgpt.com/connector/oauth/x1"`,
+	} {
+		if err := try(ok, `"https://chatgpt.com"`); err != nil {
+			t.Errorf("rejected %s: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{
+		`"https://chatgpt.com/connector/oauth/"`,
+		`"https://chatgpt.com/connector/oauth/a/b"`,
+		`"https://chatgpt.com/connector/oauth/a?x=1"`,
+		`"https://chatgpt.com/connector/oauth/a#f"`,
+		`"https://chatgpt.com/connector/oauth/a%2Fb"`,
+		`"https://chatgpt.com/connector/oauth/a\n"`,
+		`"http://chatgpt.com/connector/oauth/a"`,
+		`"https://chatgpt.com.evil.test/connector/oauth/a"`,
+		`"https://evil.test/connector/oauth/a"`,
+		`"https://user@chatgpt.com/connector/oauth/a"`,
+		`"https://chatgpt.com:444/connector/oauth/a"`,
+		`"https://chatgpt.com/connector/oauth/a/"`,
+		`"https://chatgpt.com/connector/oauth/.."`,
+		`"https://chatgpt.com/connector_platform_oauth_redirect"`,
+		`"https://claude.ai/api/mcp/auth_callback/"`,
+	} {
+		if err := try(bad, ""); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}
+
 func TestUnmarked(t *testing.T) {
 	ts, err := auth.Parse([]byte(fmt.Sprintf(`{"version":1,"tokens":[{"name":"mcp-dots","sha256":"%s","scopes":["jobs:read","jobs:propose"]}]}`, auth.HashToken("dummy"))))
 	if err != nil {

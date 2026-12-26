@@ -261,7 +261,7 @@ M0 の調査(2026-12-24、§11.3)で、両社とも OAuth、事前登録、DCR�
 
 #### M5 の実装と制限
 
-`Gateway.OAuthHandler()` が上記の経路と M4 の `/mcp` をまとめる。公開 URL は設定から取り、Host ヘッダーでは決めない。R19 に従い、許可リストの初期値は空で、設定できるのは Claude.ai の callback のみ。ChatGPT の固定 callback と CIMD は扱わない。
+`Gateway.OAuthHandler()` が上記の経路と M4 の `/mcp` をまとめる。公開 URL は設定から取り、Host ヘッダーでは決めない。R19 に従い、許可リストの初期値は空で、設定できるのは Claude.ai の callback と、ChatGPT(Dots)の実機確認に基づいて追加した `https://chatgpt.com/connector/oauth/<id>`(`<id>` は英数字・`_`・`-` の1セグメント)のみ。認可時の redirect_uri は従来どおり設定値との完全一致で照合する。CIMD は扱わない。
 
 - DCR は公開クライアント(`token_endpoint_auth_method: "none"`、転送先1件)に限定。事前登録は `RegisterClient` と HTTP Basic または `client_secret_post` を使う。DCR で `token_endpoint_auth_method` を省略したときは `none` とみなす。どちらも管理者が登録 ID を確認して `ConnectionCode` で参加者を結び付ける。登録 ID ごとに参加者は1人。再発行で前の接続コードは無効になる。管理操作はローカル用で、CLI は M6。
 - 認可画面は Secure・HttpOnly・SameSite=Strict の Cookie とクエリ全体に結び付けたフォーム値を照合する。scope 省略時は設定で許可した全権限を表示する。認可コードは60秒。resource は任意(送られたら一致を必須)。OAuth の全ルートは route・method・status と固定のエラーコードだけをログに出す(値・コード・トークンは出さない)。アクセスは最長1時間、更新は初回交換から通算30日。更新ごとに前のアクセスも無効化し、過去の更新用ハッシュは許可の終了まで保持する。
@@ -308,7 +308,7 @@ OAuth の `scope` で要求されても、`mcp.json` でその参加者に許し
 }
 ```
 
-M3 の `internal/mcpgw.Open` は設定ファイルと専用の `mcp.db` のパスを受け取る。上流の期待名は `mcp-<clients[].name>`。有効な参加者ごとに `whoami` の `max_pending` も設定と照合するため、この項目がないサーバーでは起動しない。制限確認は10分ごとに繰り返す。無効な参加者(`disabled: true`)は読み込み時に接続対象から外す。R19 により redirect は空か Claude.ai の確認済み callback だけを許す。
+M3 の `internal/mcpgw.Open` は設定ファイルと専用の `mcp.db` のパスを受け取る。上流の期待名は `mcp-<clients[].name>`。有効な参加者ごとに `whoami` の `max_pending` も設定と照合するため、この項目がないサーバーでは起動しない。制限確認は10分ごとに繰り返す。無効な参加者(`disabled: true`)は読み込み時に接続対象から外す。R19 により redirect は空か、Claude.ai の確認済み callback、または ChatGPT の実機確認に基づいて追加した `https://chatgpt.com/connector/oauth/<id>` だけを許す。
 
 作業場所の `max_attempts` は既定 2。分・時間の枠はメモリ上で回復し、日次枠は直近24時間の予約で数える。同じ参加者の登録は直列化し、上流の応答を受け取れなければ同じキーで再照合する。成否不明の予約は再送で確定するか24時間で失効する。確定した記録は再送時の状態照会と作業場所の表示に使う。公開した写しは publications に参加者とジョブ ID の組で保存する。fix はその子ジョブ ID と試行番号で出典を記録する。
 

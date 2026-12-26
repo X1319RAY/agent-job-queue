@@ -463,7 +463,7 @@ R18 の対象はゲートウェイだけです。Reed が DW にログイン不�
 
 ### Reed が行う登録と失効
 
-以下は管理権限を持つ Reed が自分のシェルから実行する例です。各コマンドに `sudo -u ajq-mcp --` を付けて実行先の UID を指定します。専用ユーザーのログインや専用ユーザー自身の sudo 権限は不要です。AI や Muse には作成を依頼しません。設定例の許可リストは空です。契約・管理画面・通信条件を確認後、Claude.ai のみ `https://claude.ai/api/mcp/auth_callback` を allowed_redirect_uris に完全一致で設定します。allowed_origins には確認した HTTPS Origin だけを追加します。ChatGPT は無効のままです。
+以下は管理権限を持つ Reed が自分のシェルから実行する例です。各コマンドに `sudo -u ajq-mcp --` を付けて実行先の UID を指定します。専用ユーザーのログインや専用ユーザー自身の sudo 権限は不要です。AI や Muse には作成を依頼しません。設定例の許可リストは空です。契約・管理画面・通信条件を確認後、Claude.ai は `https://claude.ai/api/mcp/auth_callback` を allowed_redirect_uris に完全一致で設定します。allowed_origins には確認した HTTPS Origin だけを追加します。ChatGPT(Dots)は実機確認に基づき、`https://chatgpt.com/connector/oauth/<id>`(`<id>` は1セグメント)を allowed_redirect_uris に、`https://chatgpt.com` を allowed_origins に設定できます。
 
 サービスの初回起動で作られる /var/lib/ajq-mcp (0700) を使います。mcp.db、SQLite の -wal・-shm、oauth.json、connect.json の所有者はすべて ajq-mcp です。root で直接 CLI を実行しないでください。稼働中も同じローカル DB を指定できます。WAL を使用し、書き込みの競合時は最大10秒待ちます。エラーの場合は成功とみなさず、所有者と競合を確認します。
 

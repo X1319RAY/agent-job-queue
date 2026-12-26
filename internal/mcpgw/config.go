@@ -82,6 +82,12 @@ func validURL(raw string, local bool) bool {
 	return e == nil && u.Hostname() != "" && u.User == nil && (u.Scheme == "https" || local && u.Scheme == "http") && !strings.Contains(raw, "#") && (u.Path == "" || u.Path == "/") && u.RawQuery == "" && !u.ForceQuery
 }
 
+var chatgptRedirectRE = regexp.MustCompile(`^https://chatgpt\.com/connector/oauth/[A-Za-z0-9_-]+$`)
+
+func allowedRedirect(v string) bool {
+	return v == "https://claude.ai/api/mcp/auth_callback" || chatgptRedirectRE.MatchString(v)
+}
+
 func permission(s string) bool {
 	return s == "" || s == store.PermReadOnly || s == store.PermWorkspaceWrite
 }
@@ -107,8 +113,9 @@ func Load(path string) (Config, error) {
 		}
 	}
 	for _, v := range c.Redirects {
-		// R19 permits only the confirmed Claude callback.
-		if v != "https://claude.ai/api/mcp/auth_callback" {
+		// R19 permits only the confirmed Claude callback and, added after
+		// ChatGPT (Dots) was confirmed on a real device, its connector callback.
+		if !allowedRedirect(v) {
 			return Config{}, invalid
 		}
 	}
