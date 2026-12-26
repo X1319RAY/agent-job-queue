@@ -131,17 +131,39 @@ export AJQ_URL=http://127.0.0.1:8080 AJQ_TOKEN_FILE=~/.config/ajq/me.token
 本番の構成(systemd、Tailscale ACL、Windows のサインイン時の起動)は [docs/operations.md](docs/operations.md) を参照してください。
 自分の AI(Muse など)からジョブを依頼させる方法は [docs/muse-integration.md](docs/muse-integration.md) にあります。
 
+## 外部チャット AI から使う(MCP ゲートウェイ)
+
+`ajq mcp serve` は、外部のチャット AI(Claude.ai や ChatGPT など)から MCP でジョブを**提案**させる別プロセスのゲートウェイです。ajq server とは別のシステムユーザー・別プロセスで動かします。設計は [docs/mcp-gateway-design.md](docs/mcp-gateway-design.md)、設定と運用は [docs/operations.md](docs/operations.md#mcp-ゲートウェイの運用)、上流 API の制限は [docs/api.md](docs/api.md#外部-mcp-の入口) にあります。
+
+> **実装は M6 まで。M7(Reed 同席の実機確認)は未実施です。** 隔離、承認境界、提案から公開までの一巡、外部公開の経路、各提供元(Claude.ai、ChatGPT)との接続は、実機で確認し終えていません。確認が済むまで外部へ公開しないでください。動作を保証するものではありません([docs/open-questions.md](docs/open-questions.md) の U-M3〜U-M9)。
+
+提供するツールは次の4つだけです。承認、取り消し、公開、接続コードの発行、失効は MCP からはできません。
+
+| ツール | 内容 |
+| --- | --- |
+| `ajq_list_workspaces` | そのクライアントが使える作業場所の一覧 |
+| `ajq_create_job` | ジョブを提案する。**常に承認待ち**で、承認されるまで実行されない |
+| `ajq_get_job` | 自分が提案したジョブ1件の状態 |
+| `ajq_list_jobs` | 自分が提案したジョブの一覧(新しい順、最大20件) |
+
+- **作業場所とクライアントの権限**: 設定の `workspaces`(ワーカー側の絶対パス)と、クライアントごとの `workspaces`、`max_permission` で決まります。`permission` は、クライアントと作業場所の `max_permission` の小さい方が上限で、既定は `read_only` です。生のパスは受け付けません([examples/gateway.json](examples/gateway.json))。
+- **承認必須**: 提案は人(または範囲を限った代理承認)が承認するまで実行されません。代理承認の対象は MCP 参加者の `read_only` だけです([ADR-0012](docs/adr/0012-delegated-approval.md))。
+- **結果の取得**: 既定で返すのは、状態と公開用の識別子と固定のコードだけです。ワーカーの出力は、Reed が確認して `ajq mcp publish` で公開した写しがあるときだけ `result` として返ります。成果物の中身は返しません。
+- **セットアップ**: 設定ファイル、専用ユーザー、上流トークン、参加者の登録(`ajq mcp client new`)、失効の手順は [docs/operations.md](docs/operations.md#mcp-ゲートウェイの運用) を参照してください。
+- **注意**: 外部 AI が書いた依頼文は、プロンプトの先頭に出どころの印が付きます。権限の判断には使われません。許可する callback URL は提供元の管理画面の値と完全一致で設定し、変更したらサービスを再起動します。
+
 ## ディレクトリ構造
 
 ```text
 agent-job-queue/
-├── cmd/ajq/              # バイナリの入口(server / reap / worker / job / token)
+├── cmd/ajq/              # バイナリの入口(server / reap / worker / job / token / mcp)
 ├── internal/
 │   ├── store/            # SQLite スキーマ、マイグレーション、状態遷移、レビューループ
 │   ├── api/              # HTTP API(net/http)とブラウザ画面(api/ui/)
 │   ├── auth/             # Bearer トークンとスコープ
 │   ├── client/           # API クライアント(ワーカーと CLI が使う)
 │   ├── adapter/          # CLI ごとのコマンド組み立てと結果判定(claude, codex)
+│   ├── mcpgw/            # MCP ゲートウェイ(別プロセス。OAuth、ツール、公開した写し)
 │   └── worker/           # ワーカー本体、プロセス管理、outbox、偽の CLI テスト
 ├── docs/                 # 要件、設計、状態遷移、API、運用、未決定事項、ADR(reports/ は手元だけ)
 ├── deploy/systemd/       # systemd ユニットの例
