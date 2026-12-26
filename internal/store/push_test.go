@@ -27,7 +27,13 @@ func TestPushJobValidation(t *testing.T) {
 	agy.Agent = "agy"
 	review := pushJob("review")
 	review.Kind = KindReview
-	for name, nj := range map[string]NewJob{"read_only": ro, "unknown op": bogus, "duplicate": dup, "agy": agy, "review kind": review} {
+	both := pushJob("both")
+	both.Ops = []string{OpPush, OpCommit}
+	roCommit := produceJob("ro-commit")
+	roCommit.Permission = PermReadOnly
+	roCommit.Ops = []string{OpCommit}
+	for name, nj := range map[string]NewJob{"read_only": ro, "unknown op": bogus, "duplicate": dup, "agy": agy, "review kind": review,
+		"push and commit": both, "read_only commit": roCommit} {
 		if _, _, err := s.CreateFor(ctx, nj, reedOwner, false); !errors.Is(err, ErrValidation) {
 			t.Errorf("%s: err = %v, want validation", name, err)
 		}

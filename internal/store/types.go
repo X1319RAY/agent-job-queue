@@ -31,6 +31,10 @@ const (
 // tools to that job alone (ADR-0016).
 const OpPush = "push"
 
+// OpCommit asks the worker to commit the files a workspace_write job changed,
+// leaving alone files that were already changed when it started (ADR-0017).
+const OpCommit = "commit"
+
 // Execution states of a single job. See docs/state-machine.md.
 const (
 	StateAwaitingApproval = "awaiting_approval"
@@ -65,6 +69,9 @@ const (
 	// ErrClassProtectedPathModified means a job changed files that run outside
 	// the sandbox later (CLI settings, git hooks). It is never retried.
 	ErrClassProtectedPathModified = "protected_path_modified"
+	// ErrClassDirtyOverlap means a job marked commit changed a file that
+	// already had someone else's uncommitted changes. It is never retried.
+	ErrClassDirtyOverlap = "dirty_overlap"
 )
 
 // MaxRateLimitRequeues is how many rate_limited failures of one job requeue it

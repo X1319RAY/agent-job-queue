@@ -18,6 +18,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -343,6 +344,14 @@ func (w *Worker) execute(ctx context.Context, j store.Job, attemptDir, finalDir,
 		}
 		before = snapshotProtected(scan)
 	}
+	var snap gitSnapshot
+	commit := j.Permission == store.PermWorkspaceWrite && slices.Contains(j.Ops, store.OpCommit)
+	if commit {
+		if snap, err = snapshotGit(ctx, j.Workdir); err != nil {
+			stopHB()
+			return nil, &failure{class: "commit_failed", msg: errNotRepo.Error() + ": " + err.Error()}, false
+		}
+	}
 	pr := runProcess(timeoutCtx, cmd, env, logDir, onStart)
 	stopHB()
 	hbWG.Wait()
@@ -360,6 +369,20 @@ func (w *Worker) execute(ctx context.Context, j store.Job, attemptDir, finalDir,
 		return nil, f, false
 	}
 	result, f, leaseLost := w.evaluate(ctx, timeoutCtx, j, ad, run, pr, sessionID, artDir, finalDir, logDir)
+	if commit && f == nil && !leaseLost && result != nil {
+		c, err := commitJob(ctx, snap, j.Workdir, j.Title, j.ID)
+		var overlap *dirtyOverlap
+		switch {
+		case errors.As(err, &overlap):
+			f = &failure{class: store.ErrClassDirtyOverlap, msg: err.Error(), result: result, session: sessionID}
+			result = nil
+		case err != nil:
+			f = &failure{class: "commit_failed", msg: err.Error(), result: result, session: sessionID}
+			result = nil
+		default:
+			result["commit"] = c
+		}
+	}
 	if len(changes) > 0 {
 		if f != nil {
 			if f.result == nil {

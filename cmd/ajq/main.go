@@ -39,7 +39,7 @@ Usage:
   ajq reap    [--db PATH]
   ajq worker  --config FILE
   ajq session list|get|events|rotate|unblock|close
-  ajq job     submit -f FILE [--project P --role R] [--require-approval] [--push] [--target-worker W] | list [--state S] [--root ID] [--created-by NAME]
+  ajq job     submit -f FILE [--project P --role R] [--require-approval] [--commit] [--push] [--target-worker W] | list [--state S] [--root ID] [--created-by NAME]
               | get ID | events ID | events --all [--after ID] [--type TYPES] [--limit N]
               | approve ID | cancel ID
   ajq escalation list [--state S] [--forwarded B] [--after ID] | resolve ID --action close|forward [--note TEXT]
@@ -56,7 +56,7 @@ Docs: https://github.com/X1319RAY/agent-job-queue
 
 const jobUsage = `Usage: ajq job <subcommand>
 
-  submit -f FILE [--project P --role R] [--require-approval] [--push] [--target-worker W]
+  submit -f FILE [--project P --role R] [--require-approval] [--commit] [--push] [--target-worker W]
                                         register a job (FILE "-" reads stdin)
   list [--state S] [--root ID] [--created-by NAME]
                                         list jobs, newest first
@@ -255,10 +255,11 @@ func cmdJob(args []string) error {
 		approval := fs.Bool("require-approval", false, "create as awaiting_approval")
 		tier := fs.String("tier", "", "light, standard or deep")
 		model := fs.String("model", "", "override tier with a model name")
+		commitOp := fs.Bool("commit", false, "the worker commits the files the job changed (ops: [\"commit\"])")
 		push := fs.Bool("push", false, "mark the job as a push job (ops: [\"push\"]); it waits for the owner's approval")
 		target := fs.String("target-worker", "", "the worker that runs the job (a worker token name; see GET /workers). Required when several workers are registered")
 		fs.Usage = func() {
-			fmt.Fprintln(fs.Output(), "Usage: ajq job submit -f FILE [--project P --role R] [--require-approval] [--push] [--target-worker NAME] [--tier TIER] [--model MODEL]")
+			fmt.Fprintln(fs.Output(), "Usage: ajq job submit -f FILE [--project P --role R] [--require-approval] [--commit] [--push] [--target-worker NAME] [--tier TIER] [--model MODEL]")
 			fs.PrintDefaults()
 			fmt.Fprintln(fs.Output(), "\nJob JSON fields:", docsURL+"docs/api.md (POST /jobs)")
 			fmt.Fprintln(fs.Output(), "Example job:    ", docsURL+"examples/job.example.json")
@@ -288,8 +289,15 @@ func cmdJob(args []string) error {
 		if *approval {
 			body["require_approval"] = true
 		}
+		var ops []string
+		if *commitOp {
+			ops = append(ops, "commit")
+		}
 		if *push {
-			body["ops"] = []string{"push"}
+			ops = append(ops, "push")
+		}
+		if ops != nil {
+			body["ops"] = ops
 		}
 		if *target != "" {
 			body["target_worker"] = *target

@@ -103,10 +103,17 @@ func validateNewJob(nj *NewJob) error {
 	}
 	seen := map[string]bool{}
 	for _, op := range nj.Ops {
-		if op != OpPush || seen[op] {
-			return validationErr("ops may hold %q once", OpPush)
+		if (op != OpPush && op != OpCommit) || seen[op] {
+			return validationErr("ops may hold %q and %q, each once", OpPush, OpCommit)
 		}
 		seen[op] = true
+	}
+	if seen[OpCommit] && nj.Permission != PermWorkspaceWrite {
+		return validationErr("a commit job needs permission=workspace_write")
+	}
+	if seen[OpCommit] && seen[OpPush] {
+		// The worker commits after the run, so a push in the same run would miss it.
+		return validationErr("push and commit cannot be combined; submit them as separate jobs")
 	}
 	if seen[OpPush] && (nj.Permission != PermWorkspaceWrite || (nj.Agent != "claude" && nj.Agent != "codex")) {
 		return validationErr("a push job needs permission=workspace_write and agent claude or codex")
@@ -802,7 +809,7 @@ func (s *Store) Fail(ctx context.Context, id string, l Lease, in FailInput) (Job
 		case ErrClassSessionBusy:
 			maxAttempts, to, notBefore = j.MaxAttempts+1, StateQueued, now+(30*time.Second).Milliseconds()
 		default:
-			if j.Attempt >= j.MaxAttempts || in.ErrorClass == ErrClassProtectedPathModified ||
+			if j.Attempt >= j.MaxAttempts || in.ErrorClass == ErrClassProtectedPathModified || in.ErrorClass == ErrClassDirtyOverlap ||
 				(j.LaneOp == "handoff" && in.ErrorClass == ErrClassSessionNotFound) {
 				to = StateDead
 			} else {

@@ -133,6 +133,12 @@ func TestSubmitTargetWorkerFlag(t *testing.T) {
 	if ops, _ := got["ops"].([]any); len(ops) != 1 || ops[0] != "push" {
 		t.Fatalf("--push sent %v", got)
 	}
+	if err := cmdJob([]string{"submit", "-f", file, "--commit"}); err != nil {
+		t.Fatal(err)
+	}
+	if ops, _ := got["ops"].([]any); len(ops) != 1 || ops[0] != "commit" {
+		t.Fatalf("--commit sent %v", got)
+	}
 }
 
 // ajq token new -h says what the command does and what to do with its output.
