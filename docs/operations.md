@@ -469,6 +469,19 @@ R18 の対象はゲートウェイだけです。Reed が DW にログイン不�
 
 事前登録なら Reed が次の手順で client_secret を作成し、非公開の JSON から client_id とともにコネクタの設定画面へ入力します。DCR なら client_registration に dcr を許可し、new --oauth-client の行を省いて登録後24時間以内に一覧を確認します。
 
+allowed_redirect_uris が1件だけなら、その URI で登録されます。Claude 用と ChatGPT 用のように2件以上あるときは `--redirect-uri` が必須で、省くとエラーになります。値は allowed_redirect_uris に完全一致で含まれるものだけ受け付けます(それ以外はエラーで、ファイルも作られません)。`--redirect-uri` は `--oauth-client` とだけ併用できます。接続コードの発行(`--client-id`)は登録済みの URI をそのまま使います。
+
+参加者ごとの登録手順(`<id>` は ChatGPT コネクタ画面に表示される redirect_uri の1セグメント。実際の値を設定の allowed_redirect_uris に入れておきます):
+
+```sh
+# Claude.ai の参加者(例: alice)
+sudo -u ajq-mcp -- "$ajq" mcp client new alice --oauth-client --redirect-uri https://claude.ai/api/mcp/auth_callback --out "$state/alice-oauth.json" --config "$cfg" --db "$state/mcp.db"
+# ChatGPT の参加者(例: dots)
+sudo -u ajq-mcp -- "$ajq" mcp client new dots --oauth-client --redirect-uri https://chatgpt.com/connector/oauth/<id> --out "$state/dots-oauth.json" --config "$cfg" --db "$state/mcp.db"
+```
+
+作成後は `client list` の redirect_uri が意図した URI か確認してから、コネクタの設定画面へ client_id と client_secret を入力します。違う URI で登録してしまったとき(認可画面で redirect_uri_mismatch になる)は、既存登録の URI を変更する手段はありません。`client revoke` で参加者の認可を失効させ、正しい `--redirect-uri` で `client new --oauth-client` をやり直して、新しい client_id を使います。誤った登録は一覧に残りますが、その client_id に接続コードを発行しなければ使われません。コネクタ側も新しい client_id・client_secret に入れ替えます。
+
 ```sh
 state=/var/lib/ajq-mcp
 cfg=/etc/ajq-mcp/mcp.json

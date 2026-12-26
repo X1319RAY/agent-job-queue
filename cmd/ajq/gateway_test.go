@@ -94,3 +94,49 @@ func TestGatewayCLI(t *testing.T) {
 		t.Fatal("missing upstream credentials")
 	}
 }
+
+func TestGatewayCLIRedirectURI(t *testing.T) {
+	const claude, chatgpt = "https://claude.ai/api/mcp/auth_callback", "https://chatgpt.com/connector/oauth/abc"
+	d := t.TempDir()
+	cfg := d + "/config"
+	b, e := os.ReadFile("../../examples/gateway.json")
+	if e != nil {
+		t.Fatal(e)
+	}
+	b = bytes.ReplaceAll(b, []byte("/etc/ajq-mcp/dots.token"), []byte("missing-test-token"))
+	b = bytes.Replace(b, []byte(`"allowed_redirect_uris": []`), []byte(`"allowed_redirect_uris": ["`+claude+`","`+chatgpt+`"]`), 1)
+	if e = os.WriteFile(cfg, b, 0600); e != nil {
+		t.Fatal(e)
+	}
+	var log bytes.Buffer
+	run := func(args ...string) error {
+		return gatewayCommand(append(args, "--db", d+"/db", "--config", cfg), &log)
+	}
+	if run("client", "new", "dots", "--oauth-client", "--out", d+"/none") == nil {
+		t.Fatal("ambiguous redirect accepted")
+	}
+	if run("client", "new", "dots", "--oauth-client", "--redirect-uri", "https://evil.example/cb", "--out", d+"/bad") == nil {
+		t.Fatal("unlisted redirect accepted")
+	}
+	if run("client", "new", "dots", "--client-id", "x", "--redirect-uri", chatgpt, "--out", d+"/mix") == nil {
+		t.Fatal("--redirect-uri without --oauth-client accepted")
+	}
+	for _, f := range []string{"none", "bad", "mix"} {
+		if _, err := os.Stat(d + "/" + f); err == nil {
+			t.Fatalf("%s left behind", f)
+		}
+	}
+	if err := run("client", "new", "dots", "--oauth-client", "--redirect-uri", chatgpt, "--out", d+"/ok"); err != nil {
+		t.Fatal(err)
+	}
+	log.Reset()
+	if err := run("client", "list"); err != nil {
+		t.Fatal(err)
+	}
+	var list []struct {
+		Redirect string `json:"redirect_uri"`
+	}
+	if err := json.Unmarshal(log.Bytes(), &list); err != nil || len(list) != 1 || list[0].Redirect != chatgpt {
+		t.Fatalf("registered redirect: %v %s", err, log.String())
+	}
+}

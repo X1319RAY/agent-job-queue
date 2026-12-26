@@ -19,7 +19,7 @@ const gatewayHelp = `ajq mcp COMMAND --config FILE --db FILE
   serve
   client list
   client revoke NAME
-  client new NAME --out FILE (--oauth-client | --client-id ID)
+  client new NAME --out FILE (--oauth-client [--redirect-uri URI] | --client-id ID)
   publish JOB_ID --client NAME --attempt N --from-file FILE`
 
 func gatewayCommand(args []string, out io.Writer) error {
@@ -37,7 +37,7 @@ func gatewayCommand(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet(action, flag.ContinueOnError)
 	config := flags.String("config", "", "gateway JSON")
 	db := flags.String("db", "", "gateway database")
-	var owner, job, file, id string
+	var owner, job, file, id, redirect string
 	var prereg bool
 	var attempt int
 	switch action {
@@ -51,6 +51,7 @@ func gatewayCommand(args []string, out io.Writer) error {
 			flags.StringVar(&file, "out", "", "new credentials file")
 			flags.BoolVar(&prereg, "oauth-client", false, "create confidential client")
 			flags.StringVar(&id, "client-id", "", "reviewed registration ID")
+			flags.StringVar(&redirect, "redirect-uri", "", "redirect URI from allowed_redirect_uris (with --oauth-client)")
 		}
 	case "publish":
 		if len(args) == 0 {
@@ -98,14 +99,14 @@ func gatewayCommand(args []string, out io.Writer) error {
 		}
 		return g.Publish(ctx, owner, job, attempt, string(data))
 	default:
-		if file == "" || prereg == (id != "") {
+		if file == "" || prereg == (id != "") || (redirect != "" && !prereg) {
 			return invalid
 		}
-		return writeCredentials(g, owner, id, file, out)
+		return writeCredentials(g, owner, id, redirect, file, out)
 	}
 }
 
-func writeCredentials(g *mcpgw.Gateway, owner, id, path string, out io.Writer) error {
+func writeCredentials(g *mcpgw.Gateway, owner, id, redirect, path string, out io.Writer) error {
 	f, err := os.OpenFile(path, os.O_EXCL|os.O_WRONLY|os.O_CREATE, 0600)
 	if err != nil {
 		return err
@@ -116,7 +117,7 @@ func writeCredentials(g *mcpgw.Gateway, owner, id, path string, out io.Writer) e
 		value, err = g.ConnectionCode(owner, id)
 	} else {
 		field = "client_secret"
-		id, value, err = g.Provision(owner)
+		id, value, err = g.Provision(owner, redirect)
 	}
 	if err == nil {
 		err = json.NewEncoder(f).Encode(map[string]string{"client_id": id, field: value})

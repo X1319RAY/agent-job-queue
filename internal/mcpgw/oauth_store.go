@@ -167,11 +167,21 @@ func (g *Gateway) authenticate(ctx context.Context, bearer string) (string, stri
 
 func (g *Gateway) ActiveParticipant(name string) bool { return g.enabled(name, "") }
 
-func (g *Gateway) Provision(name string) (string, string, error) {
-	if !g.ActiveParticipant(name) || len(g.cfg.Redirects) != 1 {
+// Provision registers a confidential client. An empty redirect is allowed only
+// when exactly one redirect URI is configured; otherwise it must be listed.
+func (g *Gateway) Provision(name, redirect string) (string, string, error) {
+	if !g.ActiveParticipant(name) {
 		return "", "", errGrant
 	}
-	return g.registerOwned(g.cfg.Redirects[0], true, name)
+	if redirect == "" {
+		if len(g.cfg.Redirects) != 1 {
+			return "", "", errors.New("several allowed_redirect_uris are configured: pass --redirect-uri")
+		}
+		redirect = g.cfg.Redirects[0]
+	} else if !slices.Contains(g.cfg.Redirects, redirect) {
+		return "", "", errors.New("redirect_uri is not in allowed_redirect_uris")
+	}
+	return g.registerOwned(redirect, true, name)
 }
 
 type ClientInfo struct {
