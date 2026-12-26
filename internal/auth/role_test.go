@@ -14,6 +14,9 @@ func TestOrchestratorRole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !ts.HasOrchestrator() {
+		t.Fatal("HasOrchestrator = false")
+	}
 	if p, _ := ts.Authenticate("m"); !p.Orchestrator {
 		t.Fatal("role orchestrator not set on the principal")
 	}

@@ -13,7 +13,7 @@
 | `jobs:cancel` | `POST /jobs/{id}/cancel` | 人間 |
 | `models:write` | `PUT /models`、`PUT /workers/{name}/tiers` | 対応表を管理する人間 |
 | `worker` | claim、heartbeat、complete、fail、`PUT /workers/self/models` | ワーカー |
-| `tokens:write` | `POST /tokens`、`PUT /tokens/{name}/display-name` | 持ち主(reed)だけ。AI には付けない |
+| `tokens:write` | `POST /tokens`、`PUT /tokens/{name}/display-name`、`GET`・`PUT /notify`、`POST /notify/test`、push の印のあるジョブの承認 | 持ち主(reed)だけ。AI には付けない |
 
 トークンファイルのトップレベルには `"version":1` が必須。版なし・未対応版・null・重複キー・同じ sha256 の別名登録は拒否する。[旧設定の移行手順](operations.md#トークン設定の移行)を参照。
 `jobs:approve` には `approve_limits` または `"approve_unlimited":true` の片方だけが必須。無制限でも自己承認は禁止。
@@ -275,6 +275,14 @@ GET /tokens
 表示名は前後の空白を除き32文字まで。改行、制御文字、双方向制御文字は不可。空文字で内部識別子を表示する。表示名の重複は許可する。内部識別子で認証・参照するため、表示名でトークンを指定することはできない。
 
 成功時は `200` と `{"name":"Claude"}`。不正入力は `400`、未登録の名前は `404`、保存失敗は `500`。保存後にメモリを更新し、再起動は不要。トークン値、ハッシュ、権限、色、内部識別子、既存ジョブの参照は維持する。
+
+### `GET /notify`、`PUT /notify`、`POST /notify/test`(tokens:write)
+
+Discord / Slack の Webhook 通知の設定([ADR-0018](adr/0018-webhook-notifications.md))。サーバーに設定ファイルが無い構成では 404。
+
+- `GET /notify`:`{"kind": "discord", "configured": true, "url_hint": "https://discord.com/…abcd", "ui_url": "https://.../ui/"}`。URL そのものは返さない。
+- `PUT /notify`:`{"kind": "discord" | "slack", "url": "https://...", "ui_url": "任意。通知のリンクに使う画面の URL"}`。`{"kind": "", "url": ""}` で止める。URL の形が違えば 400。止めた状態から有効にしたときは、その時点で溜まっている通知を送らない。
+- `POST /notify/test`:テストの通知を送る。成功は 204、止まっていれば 409、送り先が失敗を返せば 502(URL はメッセージに入らない)。
 
 ### `GET /agents`
 停止理由には MCP ジョブの出力が含まれる可能性があり、由来を区別できないため、muse には全エージェントの `reason` を省略します。

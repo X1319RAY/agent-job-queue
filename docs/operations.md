@@ -82,6 +82,15 @@ ajq server --db /var/lib/ajq/ajq.db --tokens /etc/ajq/tokens.json --listen 100.x
 - `--listen` の既定は `127.0.0.1:8080` です。Tailscale のIP(`tailscale ip -4`)を指定して、**tailnet の内側だけで**待ち受けます。`0.0.0.0` は使いません。
 - `--lease` の既定は 2 分です。ワーカーの `heartbeat_seconds` は、その 1/4 程度(30 秒)にします。
 - DB は WAL モードです。バックアップは `sqlite3 ajq.db ".backup backup.db"` で取ります(`-wal` ファイルを含めた整合が取れます)。
+- `--notify-file`(環境変数 `AJQ_NOTIFY_FILE`)は、Discord / Slack の Webhook 通知の設定ファイルです。既定は tokens ファイルと同じディレクトリの `notify.json` です。無ければ通知は止まっています。
+  - 設定は画面の「トークン」→「通知」から、持ち主のトークンで行います。サーバーがこのファイルを 0600 で書くので、そのディレクトリにサーバーの書き込み権限が要ります。
+  - URL は秘密です。ファイルをコミットしたり、画面・会話・ログに出したりしないでください([ADR-0018](adr/0018-webhook-notifications.md))。
+
+### オーケストレーター
+
+- tokens.json で、オーケストレーターにする AI のトークンに `"role": "orchestrator"` を足し、サーバーを再起動します。`jobs:read` が要ります。mcp のトークンには付けられません。
+- オーケストレーターは `ajq escalation list --state open --forwarded false` で上申を読み、新しいジョブを積んでから `ajq escalation resolve ID --action close`、ユーザーの判断が要るものは `--action forward` にします([ADR-0015](adr/0015-orchestrator-and-escalations.md))。
+- 役割を与えても、承認の権限は増えません。承認させるには、別に `jobs:approve` が要ります。push の印のあるジョブは、持ち主しか承認できません。
 
 ### systemd
 

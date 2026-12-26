@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/X1319RAY/agent-job-queue/internal/api"
 	"github.com/X1319RAY/agent-job-queue/internal/auth"
 	"github.com/X1319RAY/agent-job-queue/internal/client"
+	"github.com/X1319RAY/agent-job-queue/internal/notify"
 	"github.com/X1319RAY/agent-job-queue/internal/store"
 	"github.com/X1319RAY/agent-job-queue/internal/worker"
 )
@@ -35,7 +37,7 @@ const usage = `ajq - a reliable job queue for CLI AI agents
 
 Usage:
   ajq mcp serve|client|publish --help
-  ajq server  [--db PATH] [--listen ADDR] [--tokens FILE] [--lease DURATION]
+  ajq server  [--db PATH] [--listen ADDR] [--tokens FILE] [--lease DURATION] [--notify-file FILE]
   ajq reap    [--db PATH]
   ajq worker  --config FILE
   ajq session list|get|events|rotate|unblock|close
@@ -130,7 +132,11 @@ func cmdServer(args []string, logger *slog.Logger) error {
 	listen := fs.String("listen", envOr("AJQ_LISTEN", "127.0.0.1:8080"), "listen address; use the Tailscale IP to expose it on the tailnet only")
 	tokens := fs.String("tokens", envOr("AJQ_TOKENS_FILE", "tokens.json"), "tokens file (hashes only)")
 	lease := fs.Duration("lease", 2*time.Minute, "lease length granted by claim and heartbeat")
+	notifyFile := fs.String("notify-file", envOr("AJQ_NOTIFY_FILE", ""), "webhook setting file (0600; default notify.json next to the tokens file)")
 	fs.Parse(args)
+	if *notifyFile == "" {
+		*notifyFile = filepath.Join(filepath.Dir(*tokens), "notify.json")
+	}
 
 	ts, err := auth.LoadFile(*tokens)
 	if err != nil {
@@ -141,9 +147,15 @@ func cmdServer(args []string, logger *slog.Logger) error {
 		return err
 	}
 	defer st.Close()
-	srv := &http.Server{Addr: *listen, Handler: api.New(st, ts, logger), ReadHeaderTimeout: 10 * time.Second}
+	settings, err := notify.Load(*notifyFile)
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{Addr: *listen, Handler: api.NewWithNotify(st, ts, logger, settings), ReadHeaderTimeout: 10 * time.Second}
 	ctx, stop := signalContext()
 	defer stop()
+	n := &notify.Notifier{Store: st, Settings: settings, Client: &http.Client{Timeout: 10 * time.Second}, Log: logger, HasOrchestrator: ts.HasOrchestrator}
+	go n.Run(ctx, 30*time.Second)
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)

@@ -310,6 +310,18 @@ func parse(b []byte) ([]entry, map[string]string, error) {
 	return entries, colors, nil
 }
 
+// HasOrchestrator reports whether any token has the orchestrator role.
+func (ts *TokenStore) HasOrchestrator() bool {
+	ts.mu.RLock()
+	defer ts.mu.RUnlock()
+	for _, e := range ts.entries {
+		if e.principal.Orchestrator {
+			return true
+		}
+	}
+	return false
+}
+
 // Authenticate compares the token's hash against every entry in constant time.
 func (ts *TokenStore) Authenticate(token string) (Principal, bool) {
 	ts.mu.RLock()

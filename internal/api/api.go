@@ -13,12 +13,14 @@ import (
 	"time"
 
 	"github.com/X1319RAY/agent-job-queue/internal/auth"
+	"github.com/X1319RAY/agent-job-queue/internal/notify"
 	"github.com/X1319RAY/agent-job-queue/internal/store"
 )
 
 const maxBody = 8 << 20 // 8 MiB
 
 type server struct {
+	notify *notify.Settings // nil: the /notify routes answer 404
 	st     *store.Store
 	tokens *auth.TokenStore
 	log    *slog.Logger
@@ -27,10 +29,15 @@ type server struct {
 
 // New returns the HTTP handler. logger may be nil.
 func New(st *store.Store, tokens *auth.TokenStore, logger *slog.Logger) http.Handler {
+	return NewWithNotify(st, tokens, logger, nil)
+}
+
+// NewWithNotify is New with the webhook setting the owner can change (nil: off).
+func NewWithNotify(st *store.Store, tokens *auth.TokenStore, logger *slog.Logger, n *notify.Settings) http.Handler {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	s := &server{st: st, tokens: tokens, log: logger, seen: newPresence()}
+	s := &server{st: st, tokens: tokens, log: logger, seen: newPresence(), notify: n}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -60,6 +67,7 @@ func New(st *store.Store, tokens *auth.TokenStore, logger *slog.Logger) http.Han
 	mux.HandleFunc("PUT /workers/{name}/tiers", s.authed(s.workerTiers, auth.ScopeModelsWrite))
 	mux.HandleFunc("GET /escalations", s.authed(s.listEscalations, auth.ScopeRead))
 	mux.HandleFunc("POST /escalations/{id}/resolve", s.authed(s.resolveEscalation, auth.ScopeRead))
+	s.notifyRoutes(mux)
 	s.sessionRoutes(mux)
 	return mux
 }

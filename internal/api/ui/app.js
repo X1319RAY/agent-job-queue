@@ -67,6 +67,7 @@ async function api(path, method, body) {
     try { const b = await resp.json(); if (b.message) msg = b.message; } catch (_) { /* not JSON */ }
     throw new Error(msg);
   }
+  if (resp.status === 204) return null;
   return resp.json();
 }
 
@@ -571,10 +572,59 @@ async function issueToken(event) {
   }
 }
 
+// --- webhook notifications (tokens:write) ---
+// The URL field is always empty: the server never returns the URL, only a hint.
+
+function renderNotify(v) {
+  const form = $("notify-form");
+  form.kind.value = v.kind || "";
+  form.url.value = "";
+  message($("notify-status"), () => v.configured ? t("notify.on") + " " + (v.url_hint || "") : t("notify.off"));
+}
+
+async function loadNotify() {
+  const box = $("notify-settings");
+  box.hidden = !can("tokens:write");
+  $("notify-error").textContent = "";
+  if (box.hidden) return;
+  try {
+    renderNotify(await api("/notify"));
+  } catch (ex) {
+    if (ex instanceof Unauthorized) return handleError(ex);
+    $("notify-error").textContent = ex.message;
+  }
+}
+
+async function saveNotify(event) {
+  event.preventDefault();
+  const form = $("notify-form");
+  const kind = form.kind.value;
+  const body = kind ? { kind, url: form.url.value.trim(), ui_url: location.origin + "/ui/" } : { kind: "", url: "" };
+  $("notify-error").textContent = "";
+  try {
+    renderNotify(await api("/notify", "PUT", body));
+  } catch (ex) {
+    if (ex instanceof Unauthorized) return handleError(ex);
+    $("notify-error").textContent = ex.message;
+  }
+}
+
+async function testNotify() {
+  $("notify-error").textContent = "";
+  try {
+    await api("/notify/test", "POST");
+    message($("notify-status"), () => t("notify.sent"));
+  } catch (ex) {
+    if (ex instanceof Unauthorized) return handleError(ex);
+    $("notify-error").textContent = ex.message;
+  }
+}
+
 async function openTokens() {
   clearTokenResult();
   renderTokenIssue();
   updateTokenForm();
+  loadNotify();
   try {
     view.tokens = (await api("/tokens")).tokens || [];
   } catch (ex) {
@@ -1592,6 +1642,8 @@ document.addEventListener("DOMContentLoaded", () => {
   $("token-form").addEventListener("change", updateTokenForm);
   $("token-copy").addEventListener("click", copyToken);
   $("token-done").addEventListener("click", clearTokenResult);
+  $("notify-form").addEventListener("submit", saveNotify);
+  $("notify-test").addEventListener("click", testNotify);
   watchFade($("filters"));
   watchFade($("agents"));
   $("reader-close").addEventListener("click", closeReader);

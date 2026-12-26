@@ -197,6 +197,24 @@
     </form>
   </details>
   <div id="token-cards"></div>
+  <details id="notify-settings" hidden>
+    <summary data-i18n="notify.title">Notifications (Discord / Slack)</summary>
+    <p class="muted small" data-i18n="notify.note">Jobs awaiting approval and escalations forwarded to you are posted to this webhook. Only IDs and short codes are sent, never prompts or output. The URL is kept secret and never shown again.</p>
+    <form id="notify-form" autocomplete="off">
+      <div class="grid">
+        <label class="field"><span data-i18n="notify.kind">Service</span>
+          <select name="kind"><option value="" data-i18n="notify.off_option">Off</option><option value="discord">Discord</option><option value="slack">Slack</option></select></label>
+        <label class="field"><span data-i18n="notify.url">Webhook URL</span>
+          <input name="url" type="password" spellcheck="false" autocomplete="off" maxlength="500"></label>
+      </div>
+      <p id="notify-status" class="small" role="status"></p>
+      <p id="notify-error" class="error" role="alert"></p>
+      <div class="actions end">
+        <button id="notify-test" type="button" class="btn text" data-i18n="notify.test">Send a test</button>
+        <button type="submit" class="btn filled" data-i18n="notify.save">Save</button>
+      </div>
+    </form>
+  </details>
   <div class="actions end">
     <button id="tokens-close" type="button" class="btn text" data-i18n="action.close">Close</button>
   </div>
