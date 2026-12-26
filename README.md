@@ -12,8 +12,15 @@
 | 終わった | complete / fail(`state=succeeded`、または再試行・`dead`) |
 | 合格した | 別ベンダーのレビューで approved(ルートジョブの `review_status=approved`) |
 
-> 状態: フェーズ2の途中。Linux のサーバー + Windows のワーカーの構成で、produce → review → fix の一周と、
-> サインイン時の自動起動まで実機で確認しました。残りの検証項目と未検証の前提は [docs/open-questions.md](docs/open-questions.md) にまとめています。
+> 状態: 最新のタグは v0.4.0。作者の環境(Linux のサーバー + Windows のワーカー)で、実際のジョブの依頼に使っています。
+> ただし、すべての前提を実機で確かめ終えたわけではありません。
+>
+> - **実機で確認済み**: produce → review → fix の一周、サインイン時のワーカーの自動起動、read_only の claude が編集系ツールを使えないこと
+>   ([docs/open-questions.md](docs/open-questions.md) の C4〜C7)。
+> - **Windows 実機の残りの検証項目(フェーズ2)**: Claude / Codex の resume、タイムアウト時の子プロセスの終了、長いプロンプト、
+>   利用上限のエラー文言、ネットワーク断からの outbox の復旧、Tailscale ACL、成果物ディレクトリの改名など。一覧は
+>   [docs/open-questions.md](docs/open-questions.md) の「フェーズ2の検証項目」にあります。
+> - **MCP ゲートウェイ**: 実装は M6 まで。外部チャット AI との実接続を進めている途中で、M7 の全項目は完了していません(下の「外部チャット AI から使う」を参照)。
 
 > このツールは、作者が AI(Claude Code)に作らせ、作者の環境で実際に使いながら確かめているものです。
 > AI のエージェントにファイルの変更やコマンドの実行をさせるので、作業ディレクトリと権限の設定を確かめたうえで、
@@ -89,7 +96,7 @@
 
 ## セットアップ(AI に任せる場合)
 
-1. `setup/environment.template.yaml` を `setup/environment.yaml` にコピーする(git の管理対象外)。
+1. `setup/environment.template.yaml` を `local/environment.yaml` にコピーする(git の管理対象外)。
 2. 各マシンで、AI エージェントに [setup/SETUP_PROMPT.md](setup/SETUP_PROMPT.md) のプロンプトを渡す。
    AI が質問票(Q1〜Q16)で構成を聞き取って `environment.yaml` に記入し、構成ごとの手順書に従ってセットアップする。
 
@@ -135,7 +142,7 @@ export AJQ_URL=http://127.0.0.1:8080 AJQ_TOKEN_FILE=~/.config/ajq/me.token
 
 `ajq mcp serve` は、外部のチャット AI(Claude.ai や ChatGPT など)から MCP でジョブを**提案**させる別プロセスのゲートウェイです。ajq server とは別のシステムユーザー・別プロセスで動かします。設計は [docs/mcp-gateway-design.md](docs/mcp-gateway-design.md)、設定と運用は [docs/operations.md](docs/operations.md#mcp-ゲートウェイの運用)、上流 API の制限は [docs/api.md](docs/api.md#外部-mcp-の入口) にあります。
 
-> **実装は M6 まで。M7(Reed 同席の実機確認)は未実施です。** 隔離、承認境界、提案から公開までの一巡、外部公開の経路、各提供元(Claude.ai、ChatGPT)との接続は、実機で確認し終えていません。確認が済むまで外部へ公開しないでください。動作を保証するものではありません([docs/open-questions.md](docs/open-questions.md) の U-M3〜U-M9)。
+> **実装は M6 まで。実機での確認(M7)は途中で、全項目は終わっていません。** 隔離と承認境界の確認、提案 → 承認 → 公開した写しの照会の一巡、外部公開の経路、各提供元との接続の細部は、まだ確かめ終えていません。外部に公開する場合は、参加者と作業場所を絞り、すべての提案を人が承認する運用にしてください。動作を保証するものではありません([docs/open-questions.md](docs/open-questions.md) の U-M3〜U-M9)。
 
 提供するツールは次の4つだけです。承認、取り消し、公開、接続コードの発行、失効は MCP からはできません。
 
@@ -148,7 +155,7 @@ export AJQ_URL=http://127.0.0.1:8080 AJQ_TOKEN_FILE=~/.config/ajq/me.token
 
 - **作業場所とクライアントの権限**: 設定の `workspaces`(ワーカー側の絶対パス)と、クライアントごとの `workspaces`、`max_permission` で決まります。`permission` は、クライアントと作業場所の `max_permission` の小さい方が上限で、既定は `read_only` です。生のパスは受け付けません([examples/gateway.json](examples/gateway.json))。
 - **承認必須**: 提案は人(または範囲を限った代理承認)が承認するまで実行されません。代理承認の対象は MCP 参加者の `read_only` だけです([ADR-0012](docs/adr/0012-delegated-approval.md))。
-- **結果の取得**: 既定で返すのは、状態と公開用の識別子と固定のコードだけです。ワーカーの出力は、Reed が確認して `ajq mcp publish` で公開した写しがあるときだけ `result` として返ります。成果物の中身は返しません。
+- **結果の取得**: 既定で返すのは、状態と公開用の識別子と固定のコードだけです。ワーカーの出力は、ユーザーが確認して `ajq mcp publish` で公開した写しがあるときだけ `result` として返ります。成果物の中身は返しません。
 - **セットアップ**: 設定ファイル、専用ユーザー、上流トークン、参加者の登録(`ajq mcp client new`)、失効の手順は [docs/operations.md](docs/operations.md#mcp-ゲートウェイの運用) を参照してください。
 - **注意**: 外部 AI が書いた依頼文は、プロンプトの先頭に出どころの印が付きます。権限の判断には使われません。許可する callback URL は提供元の管理画面の値と完全一致で設定し、変更したらサービスを再起動します。
 
