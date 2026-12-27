@@ -101,6 +101,7 @@
 - `"push"`([ADR-0016](adr/0016-push-jobs.md))。push の印のあるジョブは:
   - `permission=workspace_write` と `agent` が `claude` か `codex` でなければ 400。MCP の提案では指定できない。
   - 登録者によらず必ず `awaiting_approval` になり、`auto_review=false` になる。承認できるのは持ち主(`tokens:write`)だけ。それ以外の承認は 403。
+  - 持ち主(`tokens:write`)の登録は 400(「直接 push してください」)。自分のジョブは承認できず、push の承認は持ち主だけなので、誰も承認できないジョブになるため。
   - ワーカーは、そのジョブにだけ push の権限を足す(Claude は `--allowedTools` に `Bash(git push:*)`、`Bash(git tag:*)`、`Bash(gh release:*)`。Codex は `-c sandbox_workspace_write.network_access=true`)。
   - 返す Job の `ops` は、印が無ければ `[]`。CLI では `ajq job submit --push`(commit の印は `--commit`)。
 - `expected_artifacts` は成果物ディレクトリからの相対パス(`/` 区切り、`..` 不可)。
