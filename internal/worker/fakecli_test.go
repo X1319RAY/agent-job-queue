@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -68,14 +67,7 @@ func TestFakeCLI(t *testing.T) {
 			os.Exit(1)
 		}
 		if dir := os.Getenv("FAKE_AGY_REVIEW_DIR"); dir != "" {
-			var settings struct {
-				Permissions struct{ Allow []string }
-			}
-			rule := "read_file(" + filepath.ToSlash(filepath.Join(dir, "**")) + ")"
-			if err := json.Unmarshal([]byte(flagValue(args, "--settings")), &settings); err != nil {
-				os.Exit(1)
-			}
-			if !slices.Contains(settings.Permissions.Allow, rule) {
+			if flagValue(args, "--add-dir") != dir {
 				fmt.Println(`{"status":"success","denied_actions":[{"action":"read_file"}]}`)
 				os.Exit(0)
 			}

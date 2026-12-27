@@ -65,13 +65,11 @@ func (a *Agy) Build(r Run) (Command, error) {
 	deny := []string{"mcp(*)", "execute_url(*)", "download_url(*)"}
 	switch {
 	case r.Job.Permission != store.PermWorkspaceWrite:
-		// UNVERIFIED: agy must match these recursive globs against resolved paths
-		// and reject traversal and symlink targets outside the allowed directories.
-		for _, path := range []string{r.Job.Workdir, r.ReviewArtifactDir} {
-			dir := filepath.ToSlash(filepath.Clean(path))
-			if filepath.IsAbs(path) && !strings.ContainsAny(dir, "*?[]{}()!\\") {
-				allow = append(allow, "read_file("+filepath.ToSlash(filepath.Join(path, "**"))+")")
-			}
+		// UNVERIFIED: agy must match this recursive glob against resolved paths
+		// and reject traversal and symlink targets outside the allowed directory.
+		dir := filepath.ToSlash(filepath.Clean(r.Job.Workdir))
+		if filepath.IsAbs(r.Job.Workdir) && !strings.ContainsAny(dir, "*?[]{}()!\\") {
+			allow = append(allow, "read_file("+filepath.ToSlash(filepath.Join(r.Job.Workdir, "**"))+")")
 		}
 		deny = append(deny, "command(*)", "write_file(*)")
 	case a.AllowCommands:
@@ -104,6 +102,9 @@ func (a *Agy) Build(r Run) (Command, error) {
 	}
 	if r.ArtifactDir != "" && r.Job.Permission == store.PermWorkspaceWrite {
 		args = append(args, "--add-dir", r.ArtifactDir)
+	} else if r.Job.Permission == store.PermReadOnly && r.Job.Kind == store.KindReview && filepath.IsAbs(r.ReviewArtifactDir) {
+		// UNVERIFIED: confirm workspace reads and deny-rule precedence with --add-dir.
+		args = append(args, "--add-dir", r.ReviewArtifactDir)
 	}
 	if len(r.Job.OutputSchema) > 0 {
 		args = append(args, "--json-schema", string(r.Job.OutputSchema))

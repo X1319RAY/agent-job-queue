@@ -59,12 +59,14 @@ func TestAgyReviewReadsSubjectArtifacts(t *testing.T) {
 	}
 	want := []string{
 		"read_file(" + filepath.ToSlash(filepath.Join(e.workdir, "**")) + ")",
-		"read_file(" + filepath.ToSlash(filepath.Join(subjectDir, "**")) + ")",
 	}
 	if !slices.Equal(settings.Permissions.Allow, want) {
 		t.Fatalf("allow = %v, want %v", settings.Permissions.Allow, want)
 	}
-	if slices.Contains(args, "--add-dir") || !slices.Contains(settings.Permissions.Deny, "write_file(*)") ||
+	if got := flagValue(args, "--add-dir"); got != subjectDir {
+		t.Fatalf("--add-dir = %q, want %q", got, subjectDir)
+	}
+	if !slices.Contains(settings.Permissions.Deny, "write_file(*)") ||
 		!slices.Contains(settings.Permissions.Deny, "command(*)") {
 		t.Fatalf("expected a read-only review: %v", args)
 	}

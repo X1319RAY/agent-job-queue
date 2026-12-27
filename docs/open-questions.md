@@ -136,7 +136,10 @@ Antigravity CLI 1.6.4 のサーバーマシンでの一時ジョブで、ファ�
 agy アダプタは本文が空で `denied_actions` がある場合に `permission_denied` を返し、ジョブは再試行されない。
 CLI 自身が利用上限を報告した場合は `rate_limited` が優先される。
 読み取り専用では `--mode plan` を省き、絶対パスの作業ディレクトリ配下を指定する
-`read_file(<workdir>/**)` を許可リストに渡す。自動レビューでは対象の produce または fix の公開済み成果物ディレクトリ(`<artifacts_dir>/<parent_id>/final`)にも同じ読み取りルールを追加する。
+`read_file(<workdir>/**)` を許可リストに渡す。自動レビューでは対象の produce または fix の公開済み成果物ディレクトリ(`<artifacts_dir>/<parent_id>/final`)を `--add-dir` でワークスペースに登録する。
+従来の `read_file(<成果物ディレクトリ>/**)` では実機で成果物の読み取りが拒否された。
+UNVERIFIED: `--add-dir` で成果物を読み取れることと、登録先でも
+`write_file(*)` と `command(*)` の拒否が有効なことを実機で確認する。
 ルール構文、作業ディレクトリ外にあるレビュー対象の読み取り、パス境界の強制は実機未確認。
 `--disable-slash-commands` を指定した一時ジョブで、直下およびサブディレクトリの読み取り、
 絶対パス・親ディレクトリ参照・シンボリックリンク経由での作業ディレクトリ外読み取りの拒否、
