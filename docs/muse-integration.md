@@ -142,6 +142,12 @@ ajq job submit -f job.json -require-approval   # 承認待ちで登録(人間が
 
 ## 5. 完了を検知する(依頼主の AI)
 
+サーバーで `--idle-escalation` を有効にし、ジョブに project を付けた場合、オーケストレーターは `ajq escalation list --state open --forwarded false` で `project_idle` を確認できる。成果物を確認し、次のいずれかで応答する。
+
+- 同じ project に次のジョブを登録してから `ajq escalation resolve ID --action close --outcome next`。すでに終了していたら 409 になるので状況を再確認する。
+- 完了なら `ajq escalation resolve ID --action close --outcome done`。
+- 人の判断が要るなら `ajq escalation resolve ID --action forward`。
+
 AI がずっと待ち続けると、その間も利用枠を消費します。Muse では次の形にしています。
 
 - **AI を使わない小さなスクリプト(フック)が、2分ごとに `ajq job list` を確認する**。

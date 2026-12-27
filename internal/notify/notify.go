@@ -160,6 +160,9 @@ func (s *Settings) Set(c Config) error {
 
 // Text renders a notice in one or two lines.
 func Text(n store.Notice, uiURL string) string {
+	if n.Reason == store.ReasonProjectIdle {
+		return "[ajq] 次の判断が必要です (project_idle) " + n.Project + " " + n.Ref
+	}
 	if n.Reason == store.ReasonKillSwitch && n.JobID == "" {
 		line := "[ajq] キュー緊急停止 (kill_switch)"
 		if uiURL != "" {

@@ -16,6 +16,7 @@ const (
 )
 
 type Notice struct {
+	Project    string   `json:"project,omitempty"`
 	Ref        string   `json:"ref"`
 	Kind       string   `json:"kind"`
 	JobID      string   `json:"job_id"`
@@ -56,9 +57,9 @@ func (s *Store) PendingNotices(ctx context.Context, allEscalations bool) ([]Noti
 	// Kill switch notices keep the same ref if the escalation is later forwarded.
 	rows, err = s.db.QueryContext(ctx, `WITH pending AS (
 		SELECT e.id, COALESCE(e.job_id,''), e.reason,
-			e.forwarded = 1 AND e.job_id IS NOT NULL AS forwarded_notice, COALESCE(j.agent,'')
+			e.forwarded = 1 AND e.reason <> 'kill_switch' AS forwarded_notice, COALESCE(j.agent,''),COALESCE(e.project,'')
 		FROM escalations e LEFT JOIN jobs j ON j.id = e.job_id
-		WHERE e.job_id IS NULL OR (e.state = 'open' AND (e.forwarded = 1 OR ?))
+		WHERE e.reason='kill_switch' OR (e.state = 'open' AND (e.forwarded = 1 OR (? AND e.job_id IS NOT NULL)))
 	)
 	SELECT * FROM pending
 	WHERE NOT EXISTS (SELECT 1 FROM notify_sent WHERE ref = (CASE WHEN forwarded_notice THEN 'forward:' ELSE 'escalation:' END) || pending.id)
@@ -71,7 +72,7 @@ func (s *Store) PendingNotices(ctx context.Context, allEscalations bool) ([]Noti
 		var n Notice
 		var id int64
 		var forwarded bool
-		if err := rows.Scan(&id, &n.JobID, &n.Reason, &forwarded, &n.Agent); err != nil {
+		if err := rows.Scan(&id, &n.JobID, &n.Reason, &forwarded, &n.Agent, &n.Project); err != nil {
 			return nil, err
 		}
 		n.Kind, n.Ref = NoticeEscalation, fmt.Sprintf("escalation:%d", id)

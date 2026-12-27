@@ -159,7 +159,7 @@ const jobColumns = `id, request_key, parent_id, root_id, kind, agent, review_age
 permission, workdir, prompt, output_schema, expected_artifacts, state, attempt, max_attempts,
 not_before, lease_owner, lease_until, target_worker, agent_session_id, result_json, error_class,
 error_message, auto_review, review_round, max_review_rounds, review_status, created_by,
-started_at, finished_at, created_at, updated_at, title, COALESCE(tier,''), COALESCE(model,''), COALESCE(resolved_model,''),coalesce(lane_id,''),coalesce(generation_id,''),coalesce(lane_op,''),coalesce(session_preamble,''),coalesce((SELECT ops FROM job_ops WHERE job_ops.job_id = jobs.id),'[]')`
+started_at, finished_at, created_at, updated_at, title, COALESCE(tier,''), COALESCE(model,''), COALESCE(resolved_model,''),coalesce(lane_id,''),coalesce(generation_id,''),coalesce(lane_op,''),coalesce(session_preamble,''),coalesce((SELECT ops FROM job_ops WHERE job_ops.job_id = jobs.id),'[]'),coalesce(project,'')`
 
 type rowScanner interface{ Scan(dest ...any) error }
 
@@ -177,7 +177,7 @@ func scanJob(r rowScanner) (Job, error) {
 		&j.Permission, &j.Workdir, &j.Prompt, &schema, &artifacts, &j.State, &j.Attempt, &j.MaxAttempts,
 		&notBefore, &owner, &leaseUntil, &pin, &sess, &result, &errClass,
 		&errMsg, &autoReview, &j.ReviewRound, &j.MaxReviewRounds, &reviewStatus, &j.CreatedBy,
-		&startedAt, &finishedAt, &created, &updated, &title, &j.Tier, &j.Model, &j.ResolvedModel, &j.LaneID, &j.GenerationID, &j.LaneOp, &j.SessionPreamble, &ops)
+		&startedAt, &finishedAt, &created, &updated, &title, &j.Tier, &j.Model, &j.ResolvedModel, &j.LaneID, &j.GenerationID, &j.LaneOp, &j.SessionPreamble, &ops, &j.Project)
 	if err != nil {
 		return j, err
 	}
@@ -241,6 +241,10 @@ func (s *Store) List(ctx context.Context, f ListFilter) ([]Job, error) {
 	if f.ID != "" {
 		where = append(where, "id=?")
 		args = append(args, f.ID)
+	}
+	if f.Project != "" {
+		where = append(where, "project=?")
+		args = append(args, f.Project)
 	}
 	if f.Owner != "" {
 		where = append(where, "coalesce(root_id,id) IN (SELECT id FROM jobs WHERE created_by=?)")

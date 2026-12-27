@@ -17,14 +17,18 @@ func TestAgyLane(t *testing.T) {
 func TestAgyMigrationWithLane(t *testing.T) {
 	s, _, _ := newTestStore(t)
 	j := mustCreate(t, s, laneJob("before"))
-	if _, err := s.db.Exec("PRAGMA user_version=6"); err != nil {
+	if _, err := s.db.Exec(`DROP INDEX jobs_project_state;
+ DROP TABLE project_state;
+ ALTER TABLE jobs DROP COLUMN project;
+ DROP TABLE escalations;
+ PRAGMA user_version=6`); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.migrate(); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.Get(t.Context(), j.ID)
-	if err != nil || got.LaneID != j.LaneID {
+	if err != nil || got.LaneID != j.LaneID || got.Project != "demo" {
 		t.Fatal(got, err)
 	}
 	var enabled int

@@ -11,7 +11,7 @@ import (
 )
 
 const escalationUsage = `ajq escalation list [--state open|resolved] [--forwarded true|false] [--after ID] [--limit N]
-ajq escalation resolve ID --action close|forward [--note TEXT]
+ajq escalation resolve ID --action close|forward [--outcome next|done] [--note TEXT]
 Escalations are read and resolved by the orchestrator ("role": "orchestrator") and the owner.`
 
 func cmdEscalation(args []string) error {
@@ -30,6 +30,7 @@ func cmdEscalation(args []string) error {
 	fs := flag.NewFlagSet(op, flag.ContinueOnError)
 	state := fs.String("state", "", "open or resolved")
 	forwarded := fs.String("forwarded", "", "true or false")
+	outcome := fs.String("outcome", "", "project_idle close: next or done")
 	after := fs.String("after", "", "only escalations after this id")
 	limit := fs.String("limit", "", "maximum to return (1-1000)")
 	action := fs.String("action", "", "close or forward")
@@ -56,7 +57,11 @@ func cmdEscalation(args []string) error {
 			return fmt.Errorf("escalation resolve: --action close|forward required")
 		}
 		method, path = http.MethodPost, "/escalations/"+url.PathEscape(id)+"/resolve"
-		body = map[string]string{"action": *action, "note": *note}
+		req := map[string]string{"action": *action, "note": *note}
+		if *outcome != "" {
+			req["outcome"] = *outcome
+		}
+		body = req
 	default:
 		return fmt.Errorf("escalation: unknown subcommand %q", op)
 	}

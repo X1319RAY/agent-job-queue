@@ -195,7 +195,7 @@ repeated issues can be detected across rounds.`, root.Prompt, root.Workdir, roun
 	if tier == "light" {
 		tier = "standard"
 	}
-	_, _, err := insertJob(ctx, tx, now, jobRow{
+	_, _, err := insertJob(ctx, tx, now, jobRow{project: root.Project,
 		tier: tier,
 		key:  fmt.Sprintf("%s:review:%d", root.ID, round), title: root.Title, parent: subject.ID, root: root.ID,
 		kind: KindReview, agent: reviewer, mode: ModeNew, permission: PermReadOnly,
@@ -231,7 +231,7 @@ Do not add a summary of your changes unless the original task asks for one: the 
 		mode = ModeNew
 		prompt = fmt.Sprintf("## Original task\n%s\n\n%s", root.Prompt, prompt)
 	}
-	_, _, err = insertJob(ctx, tx, now, jobRow{
+	_, _, err = insertJob(ctx, tx, now, jobRow{project: root.Project,
 		key: fmt.Sprintf("%s:fix:%d", root.ID, review.ReviewRound), title: root.Title, parent: review.ID, root: root.ID,
 		lane: root.LaneID, tier: root.Tier, model: root.Model, kind: KindFix, agent: root.Agent, mode: mode, permission: root.Permission,
 		workdir: root.Workdir, prompt: prompt, artifacts: root.ExpectedArtifacts, schema: root.OutputSchema,

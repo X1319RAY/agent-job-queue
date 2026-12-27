@@ -57,6 +57,10 @@
 画面で入力したトークンで下の API を呼ぶ(一覧と詳細は `GET`、承認と取り消しは `POST /jobs/{id}/approve`・`cancel`、登録は `POST /jobs`)。詳細は [operations.md](operations.md#ブラウザで確認する) と [ADR-0006](adr/0006-browser-ui.md)。
 
 ### `POST /jobs`
+
+任意の `project` は `^[a-z0-9][a-z0-9._-]{0,63}$`。レーンではレーン名の project を継承し、不一致は 400。review / fix はルートから継承する。MCP の提案には指定できない。`GET /jobs?project=NAME` と `ajq job list --project NAME` で絞れる。
+
+`ajq job submit -f FILE --project NAME` は通常ジョブに project を付ける。従来の既定レーンを使う場合は `--role main` を加える。JSON に session があれば従来どおりその project を指定する。
 ```json
 {
   "idempotency_key": "必須。最大200文字",
@@ -321,6 +325,7 @@ Discord / Slack の Webhook 通知の設定([ADR-0018](adr/0018-webhook-notifica
 | エラーの種類(`nonzero_exit` など) | ジョブが dead になった | `agent`、`error_class`、`attempt` |
 | `lease_expired` | リース切れで dead になった | 同上 |
 | `rate_limited` | CLI が使用量の上限を返した | `agent`、`paused_until` |
+| `project_idle` | プロジェクトの全ジョブが終了した。上申の `project` に名前が入り、`job_id` は空文字列 | `project`、`last_job`、前回以降の `succeeded`・`dead`・`cancelled` の件数、`round` |
 | `kill_switch` | キルスイッチを入れた(キュー全体、`job_id` は空文字列) | `changed_by` |
 | `review_escalated` | ワークフローが要判断になった(ルートジョブ) | なし |
 | `budget_exceeded` | ワークフローの予算を使い切り、キューがジョブを止めた(ルートジョブ。[設計](design.md#予算とキルスイッチ)) | `limit`(`runtime`・`claims`・`same_cause`)、`used`、`max`(実行時間は秒)、`agent`、`same_cause` では `error_class` |
@@ -331,7 +336,9 @@ Discord / Slack の Webhook 通知の設定([ADR-0018](adr/0018-webhook-notifica
 ### `POST /escalations/{id}/resolve`(オーケストレーターと持ち主)
 
 `{"action": "close" | "forward", "note": "500 字以内(任意)"}`。`close` は片付け(`state=resolved`)、`forward` はユーザーに渡す(開いたまま `forwarded=true`)。
-解決済みは 409、無い ID は 404。CLI: `ajq escalation list` と `ajq escalation resolve ID --action close|forward [--note TEXT]`。
+`project_idle` を close するときだけ `outcome` が必須。`next` は同じプロジェクトに未終了のジョブが必要(なければ 409)、`done` は次の登録まで完了扱い。応答にも outcome が残る。人に渡す場合は `{"action":"forward"}`。ほかの組み合わせは 400。
+
+解決済みは 409、無い ID は 404。CLI: `ajq escalation list` と `ajq escalation resolve ID --action close|forward [--outcome next|done] [--note TEXT]`。
 
 ### `GET /killswitch`(jobs:read)、`POST /killswitch`
 

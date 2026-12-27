@@ -174,6 +174,7 @@ func (s *server) createJob(w http.ResponseWriter, r *http.Request, p auth.Princi
 		// Shadow prohibited fields to reject even explicit null or empty values.
 		body := struct {
 			*createRequest
+			Project      json.RawMessage `json:"project"`
 			Session      json.RawMessage `json:"session"`
 			AgentSession json.RawMessage `json:"agent_session_id"`
 			Model        json.RawMessage `json:"model"`
@@ -183,7 +184,7 @@ func (s *server) createJob(w http.ResponseWriter, r *http.Request, p auth.Princi
 		if !decode(w, r, &body) {
 			return
 		}
-		if body.Session != nil || body.AgentSession != nil || body.Model != nil || body.Review != nil || body.Schema != nil {
+		if body.Project != nil || body.Session != nil || body.AgentSession != nil || body.Model != nil || body.Review != nil || body.Schema != nil {
 			writeErr(w, 400, "validation", "unsupported proposal field")
 			return
 		}
@@ -222,6 +223,7 @@ func (s *server) listJobs(w http.ResponseWriter, r *http.Request, p auth.Princip
 	f := visibility(p)
 	f.CreatedBy = q.Get("created_by")
 	f.LaneID = q.Get("lane_id")
+	f.Project = q.Get("project")
 	f.State = q.Get("state")
 	f.RootID = q.Get("root_id")
 	f.Limit = limit

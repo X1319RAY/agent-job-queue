@@ -54,8 +54,9 @@ func (s *server) listEscalations(w http.ResponseWriter, r *http.Request, p auth.
 }
 
 type resolveRequest struct {
-	Action string `json:"action"`
-	Note   string `json:"note,omitempty"`
+	Outcome string `json:"outcome,omitempty"`
+	Action  string `json:"action"`
+	Note    string `json:"note,omitempty"`
 }
 
 // resolveEscalation: POST /escalations/{id}/resolve {"action":"close"|"forward","note":"..."}.
@@ -73,7 +74,7 @@ func (s *server) resolveEscalation(w http.ResponseWriter, r *http.Request, p aut
 	if !decode(w, r, &req) {
 		return
 	}
-	e, err := s.st.ResolveEscalation(r.Context(), id, p.Name, req.Action, req.Note)
+	e, err := s.st.ResolveFor(r.Context(), id, p, req.Action, req.Note, req.Outcome)
 	if err != nil {
 		s.storeErr(w, err)
 		return

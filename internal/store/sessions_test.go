@@ -179,7 +179,7 @@ func TestLaneWorkflowPriority(t *testing.T) {
 	j := laneClaim(t, s, true)
 	finishTestJob(t, s, j, "first", "{}")
 	review := laneClaim(t, s, true)
-	if review.Kind != "review" || review.LaneID != "" {
+	if root.Project != "demo" || review.Project != root.Project || review.Kind != "review" || review.LaneID != "" {
 		t.Fatal(review)
 	}
 	laneClaim(t, s, false)
@@ -188,7 +188,7 @@ func TestLaneWorkflowPriority(t *testing.T) {
 	}
 	finishTestJob(t, s, review, "", reviewResult("changes_requested", "issue"))
 	fix := laneClaim(t, s, true)
-	if fix.Kind != "fix" || fix.LaneID != root.LaneID || fix.GenerationID == j.GenerationID || fix.Mode != "new" {
+	if fix.Project != root.Project || fix.Kind != "fix" || fix.LaneID != root.LaneID || fix.GenerationID == j.GenerationID || fix.Mode != "new" {
 		t.Fatal(fix)
 	}
 	if !strings.Contains(fix.SessionPreamble, "## Original task\n"+root.Prompt) || strings.Contains(fix.SessionPreamble, "reset") {

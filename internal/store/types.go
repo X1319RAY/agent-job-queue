@@ -113,6 +113,7 @@ var (
 
 // Job is one unit of work. JSON tags define the HTTP representation.
 type Job struct {
+	Project           string          `json:"project,omitempty"`
 	LaneID            string          `json:"lane_id,omitempty"`
 	GenerationID      string          `json:"generation_id,omitempty"`
 	LaneOp            string          `json:"lane_op,omitempty"`
@@ -159,6 +160,7 @@ type Job struct {
 
 // NewJob is the input for CreateJob.
 type NewJob struct {
+	Project           string          `json:"project,omitempty"`
 	Session           *SessionSpec    `json:"session,omitempty"`
 	IdempotencyKey    string          `json:"idempotency_key"`
 	Title             string          `json:"title,omitempty"`
@@ -206,6 +208,7 @@ type FailInput struct {
 }
 
 type ListFilter struct {
+	Project        string `json:"project,omitempty"`
 	ID             string
 	Owner          string
 	HideMCP        bool

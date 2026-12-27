@@ -163,7 +163,7 @@ func (s *Store) CreateJob(ctx context.Context, nj NewJob, actor string, requireA
 func (s *Store) CreateFor(ctx context.Context, nj NewJob, p auth.Principal, requireApproval bool) (job Job, created bool, err error) {
 	actor := p.Name
 	if p.MCP {
-		if nj.Session != nil || nj.Model != "" || nj.AgentSessionID != "" || nj.ReviewAgent != "" || nj.OutputSchema != nil || nj.Kind != KindProduce || nj.Mode != ModeNew {
+		if nj.Project != "" || nj.Session != nil || nj.Model != "" || nj.AgentSessionID != "" || nj.ReviewAgent != "" || nj.OutputSchema != nil || nj.Kind != KindProduce || nj.Mode != ModeNew {
 			return Job{}, false, validationErr("unsupported MCP proposal")
 		}
 		if len(nj.Ops) > 0 {
@@ -254,7 +254,7 @@ func (s *Store) CreateFor(ctx context.Context, nj NewJob, p auth.Principal, requ
 			}
 		}
 		job, created, e = insertJob(ctx, tx, s.now(), jobRow{
-			delegates: p.Delegates, hash: digest[:], mcp: p.MCP, lane: lane, key: nj.IdempotencyKey, title: nj.Title, kind: nj.Kind, agent: nj.Agent, reviewAgent: nj.ReviewAgent,
+			project: nj.Project, orchestrator: p.Orchestrator, delegates: p.Delegates, hash: digest[:], mcp: p.MCP, lane: lane, key: nj.IdempotencyKey, title: nj.Title, kind: nj.Kind, agent: nj.Agent, reviewAgent: nj.ReviewAgent,
 			tier: nj.Tier, model: nj.Model, mode: nj.Mode, permission: nj.Permission, workdir: nj.Workdir, prompt: nj.Prompt,
 			schema: nj.OutputSchema, artifacts: nj.ExpectedArtifacts, ops: nj.Ops, state: state,
 			maxAttempts: nj.MaxAttempts, session: nj.AgentSessionID, autoReview: autoReview,
@@ -285,6 +285,8 @@ func foreignSession(tx *sql.Tx, nj NewJob, lane, actor string) (bool, error) {
 }
 
 type jobRow struct {
+	project                                                                               string
+	orchestrator                                                                          bool
 	delegates                                                                             map[string]*auth.ApproveLimits
 	hash                                                                                  []byte
 	mcp                                                                                   bool
@@ -322,16 +324,29 @@ func insertJob(ctx context.Context, tx *sql.Tx, now int64, r jobRow) (Job, bool,
 	}
 	// The legacy globally unique column uses a BLOB UUID for new rows,
 	// disjoint from all existing TEXT keys. request_key holds the API key.
+	if r.lane != "" {
+		var name string
+		if err := tx.QueryRowContext(ctx, "SELECT project FROM session_lanes WHERE id=?", r.lane).Scan(&name); err != nil {
+			return Job{}, false, err
+		}
+		if r.project != "" && r.project != name {
+			return Job{}, false, validationErr("project differs from session")
+		}
+		r.project = name
+	}
+	if r.project != "" && !laneName.MatchString(r.project) {
+		return Job{}, false, validationErr("invalid project")
+	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO jobs (request_key,request_hash,mcp,id, idempotency_key, parent_id, root_id, kind, agent,
 		review_agent, mode, permission, workdir, prompt, output_schema, expected_artifacts, state,
 		max_attempts, target_worker, agent_session_id, auto_review, review_round, max_review_rounds,
-		created_by, created_at, updated_at, title, tier, model,lane_id,lane_op)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		created_by, created_at, updated_at, title, tier, model,lane_id,lane_op,project)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(created_by,request_key) DO NOTHING`,
 		r.key, r.hash, r.mcp, id.String(), []byte(id.String()), nullStr(r.parent), nullStr(r.root), r.kind, r.agent,
 		nullStr(r.reviewAgent), r.mode, r.permission, r.workdir, r.prompt, schema, string(arts), r.state,
 		r.maxAttempts, nullStr(r.target), nullStr(r.session), auto, r.reviewRound, r.maxReviewRounds,
-		r.createdBy, now, now, nullStr(r.title), nullStr(r.tier), nullStr(r.model), nullStr(r.lane), nullStr(r.op))
+		r.createdBy, now, now, nullStr(r.title), nullStr(r.tier), nullStr(r.model), nullStr(r.lane), nullStr(r.op), nullStr(r.project))
 	if err != nil {
 		return Job{}, false, err
 	}
@@ -339,6 +354,11 @@ func insertJob(ctx context.Context, tx *sql.Tx, now int64, r jobRow) (Job, bool,
 	if n == 0 {
 		j, err := scanJob(tx.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobs WHERE created_by=? AND request_key=?`, r.createdBy, r.key))
 		return j, false, err
+	}
+	if r.project != "" {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO project_state(project) VALUES(?) ON CONFLICT(project) DO UPDATE SET done=0,round=CASE WHEN ? THEN 0 ELSE round END`, r.project, !r.orchestrator && r.root == "" && r.op == ""); err != nil {
+			return Job{}, false, err
+		}
 	}
 	if ops != nil {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO job_ops (job_id, ops) VALUES (?, ?)`, id.String(), ops); err != nil {
@@ -425,6 +445,11 @@ func (s *Store) Approve(ctx context.Context, id string, actor auth.Principal, de
 			return fmt.Errorf("%w: job is %s", ErrInvalidState, j.State)
 		}
 		now := s.now()
+		if actor.Has(auth.ScopeTokensWrite) && j.Project != "" {
+			if _, err := tx.ExecContext(ctx, "UPDATE project_state SET round=0 WHERE project=?", j.Project); err != nil {
+				return err
+			}
+		}
 		if err := setState(ctx, tx, now, j, StateQueued, "approved", actor.Name, detail); err != nil {
 			return err
 		}

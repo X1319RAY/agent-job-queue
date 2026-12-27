@@ -40,6 +40,7 @@ server:
   # Q6. ajq をどこに置き、どう起動しますか?
   install_path: null      # 例: /home/me/.local/bin/ajq
   service_manager: null   # systemd-user | manual | launchd | task_scheduler
+  idle_escalation: false  # オーケストレーターにプロジェクトの終了を上申する場合は true
   service_user: null      # 例: me(普段使いのユーザー。ADR-0005)
   db_path: null           # 例: /home/me/.local/share/ajq/ajq.db
   tokens_file: null       # 例: /home/me/.config/ajq/tokens.json(中身は SHA-256 ハッシュだけ)

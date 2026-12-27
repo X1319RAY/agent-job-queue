@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/X1319RAY/agent-job-queue/internal/auth"
 )
 
 // Escalation states and the actions that resolve them.
@@ -30,6 +32,8 @@ const ReasonKillSwitch = "kill_switch"
 // holds enumerated values only (agent, error class, times), never free text
 // from a run, so the orchestrator can read it whoever proposed the job.
 type Escalation struct {
+	Project    string          `json:"project,omitempty"`
+	Outcome    string          `json:"outcome,omitempty"`
 	ID         int64           `json:"id"`
 	JobID      string          `json:"job_id"`
 	Reason     string          `json:"reason"`
@@ -51,7 +55,7 @@ type EscalationFilter struct {
 }
 
 const escalationColumns = `id, COALESCE(job_id,''), reason, detail, forwarded, state, created_at, resolved_at,
-	COALESCE(resolved_by,''), COALESCE(action,''), COALESCE(note,'')`
+	COALESCE(resolved_by,''), COALESCE(action,''), COALESCE(note,''),COALESCE(project,''),COALESCE(outcome,'')`
 
 func scanEscalation(r rowScanner) (Escalation, error) {
 	var (
@@ -61,7 +65,7 @@ func scanEscalation(r rowScanner) (Escalation, error) {
 		resolved sql.NullInt64
 	)
 	if err := r.Scan(&e.ID, &e.JobID, &e.Reason, &detail, &e.Forwarded, &e.State, &created, &resolved,
-		&e.ResolvedBy, &e.Action, &e.Note); err != nil {
+		&e.ResolvedBy, &e.Action, &e.Note, &e.Project, &e.Outcome); err != nil {
 		return Escalation{}, err
 	}
 	if detail.Valid {
@@ -142,6 +146,11 @@ func (s *Store) GetEscalation(ctx context.Context, id int64) (Escalation, error)
 // ResolveEscalation closes an open escalation, or forwards it to the user
 // (it stays open). note is at most 500 characters.
 func (s *Store) ResolveEscalation(ctx context.Context, id int64, actor, action, note string) (Escalation, error) {
+	return s.ResolveFor(ctx, id, auth.Principal{Name: actor}, action, note, "")
+}
+
+func (s *Store) ResolveFor(ctx context.Context, id int64, p auth.Principal, action, note, outcome string) (Escalation, error) {
+	actor := p.Name
 	if action != EscalationClose && action != EscalationForward {
 		return Escalation{}, validationErr("action must be %s or %s", EscalationClose, EscalationForward)
 	}
@@ -160,13 +169,38 @@ func (s *Store) ResolveEscalation(ctx context.Context, id int64, actor, action, 
 		if e.State != EscalationOpen {
 			return fmt.Errorf("%w: escalation is %s", ErrInvalidState, e.State)
 		}
+		if e.Reason == ReasonProjectIdle && action == EscalationClose {
+			switch outcome {
+			case "next":
+				var active bool
+				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM jobs WHERE project=? AND state IN ('awaiting_approval','queued','running'))`, e.Project).Scan(&active); err != nil {
+					return err
+				}
+				if !active {
+					return fmt.Errorf("%w: next requires an unfinished project job", ErrInvalidState)
+				}
+			case "done":
+			default:
+				return validationErr("project_idle close requires outcome next or done")
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE project_state SET done=?,round=round+? WHERE project=?`, outcome == "done", outcome == "next", e.Project); err != nil {
+				return err
+			}
+		} else if outcome != "" {
+			return validationErr("outcome only applies to project_idle close")
+		}
+		if action == EscalationClose && p.Has(auth.ScopeTokensWrite) {
+			if _, err := tx.ExecContext(ctx, `UPDATE project_state SET round=0 WHERE project=COALESCE(?,(SELECT project FROM jobs WHERE id=?))`, nullStr(e.Project), e.JobID); err != nil {
+				return err
+			}
+		}
 		now := s.now()
 		if action == EscalationForward {
 			_, err = tx.ExecContext(ctx, `UPDATE escalations SET forwarded = 1, action = ?, note = ?, resolved_by = ? WHERE id = ?`,
 				action, nullStr(note), actor, id)
 		} else {
-			_, err = tx.ExecContext(ctx, `UPDATE escalations SET state = 'resolved', resolved_at = ?, resolved_by = ?, action = ?, note = ? WHERE id = ?`,
-				now, actor, action, nullStr(note), id)
+			_, err = tx.ExecContext(ctx, `UPDATE escalations SET state = 'resolved', outcome=?, resolved_at = ?, resolved_by = ?, action = ?, note = ? WHERE id = ?`,
+				nullStr(outcome), now, actor, action, nullStr(note), id)
 		}
 		if err != nil {
 			return err

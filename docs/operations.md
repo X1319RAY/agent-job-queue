@@ -102,6 +102,10 @@ ajq server --db /var/lib/ajq/ajq.db --tokens /etc/ajq/tokens.json --listen 100.x
 - オーケストレーターは `ajq escalation list --state open --forwarded false` で上申を読み、新しいジョブを積んでから `ajq escalation resolve ID --action close`、ユーザーの判断が要るものは `--action forward` にします([ADR-0015](adr/0015-orchestrator-and-escalations.md))。
 - 役割を与えても、承認の権限は増えません。承認させるには、別に `jobs:approve` が要ります。push の印のあるジョブは、持ち主しか承認できません。
 
+### プロジェクトの終了を上申する
+
+`ajq server --idle-escalation` で有効にします(既定は無効)。オーケストレーターのトークンがあるときに 30 秒ごとに判定します。既存のレーンのジョブも移行時に対象になります。`--idle-after` は最後の終了からの待ち時間(既定 3m)、`--idle-max-rounds` は人の介入なしで next を続けられる回数(既定 5)です。上限後の次の上申は転送済みで作り、設定済みの Webhook に通知します。手動の forward でも通知します。解除するにはフラグを外して再起動し、残った上申を閉じます。[応答手順](adr/0021-project-idle-escalation.md)
+
 ### キルスイッチ
 
 ジョブが暴走したときに、キュー全体を止めます。オーケストレーターと持ち主(`tokens:write`)が入れられ、解除は持ち主だけです。

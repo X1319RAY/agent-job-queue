@@ -37,15 +37,15 @@ const usage = `ajq - a reliable job queue for CLI AI agents
 
 Usage:
   ajq mcp serve|client|publish --help
-  ajq server  [--db PATH] [--listen ADDR] [--tokens FILE] [--lease DURATION] [--notify-file FILE]
+  ajq server  [--db PATH] [--listen ADDR] [--tokens FILE] [--lease DURATION] [--notify-file FILE] [--idle-escalation] [--idle-after 3m] [--idle-max-rounds 5]
   ajq reap    [--db PATH]
   ajq worker  --config FILE
   ajq session list|get|events|rotate|unblock|close
-  ajq job     submit -f FILE [--project P --role R] [--require-approval] [--commit] [--push] [--network] [--target-worker W] | list [--state S] [--root ID] [--created-by NAME]
+  ajq job     submit -f FILE [--project P [--role R]] [--require-approval] [--commit] [--push] [--network] [--target-worker W] | list [--state S] [--root ID] [--created-by NAME] [--project P]
               | get ID | events ID | events --all [--after ID] [--type TYPES] [--limit N]
               | approve ID | cancel ID
   ajq killswitch status|on|off
-  ajq escalation list [--state S] [--forwarded B] [--after ID] | resolve ID --action close|forward [--note TEXT]
+  ajq escalation list [--state S] [--forwarded B] [--after ID] | resolve ID --action close|forward [--outcome next|done] [--note TEXT]
   ajq token   new [--out FILE] | hash   (hash reads the token from stdin)
   ajq token   migrate --in OLD --out NEW [--unlimited NAME]
   ajq version
@@ -59,9 +59,9 @@ Docs: https://github.com/X1319RAY/agent-job-queue
 
 const jobUsage = `Usage: ajq job <subcommand>
 
-  submit -f FILE [--project P --role R] [--require-approval] [--commit] [--push] [--network] [--target-worker W]
+  submit -f FILE [--project P [--role R]] [--require-approval] [--commit] [--push] [--network] [--target-worker W]
                                         register a job (FILE "-" reads stdin)
-  list [--state S] [--root ID] [--created-by NAME]
+  list [--state S] [--root ID] [--created-by NAME] [--project P]
                                         list jobs, newest first
   get ID                                show one job
   events ID                             show a job's event history
@@ -136,8 +136,14 @@ func cmdServer(args []string, logger *slog.Logger) error {
 	tokens := fs.String("tokens", envOr("AJQ_TOKENS_FILE", "tokens.json"), "tokens file (hashes only)")
 	lease := fs.Duration("lease", 2*time.Minute, "lease length granted by claim and heartbeat")
 	notifyFile := fs.String("notify-file", envOr("AJQ_NOTIFY_FILE", ""), "webhook setting file (0600; default notify.json next to the tokens file)")
+	idle := fs.Bool("idle-escalation", false, "raise project_idle escalations")
+	after := fs.Duration("idle-after", 3*time.Minute, "wait after the last project job finishes")
+	rounds := fs.Int("idle-max-rounds", 5, "forward after this many unattended next replies")
 	budget := budgetFlags(fs)
 	fs.Parse(args)
+	if *after < time.Millisecond || *rounds < 1 {
+		return fmt.Errorf("idle-after must be at least 1ms and idle-max-rounds at least 1")
+	}
 	if *notifyFile == "" {
 		*notifyFile = filepath.Join(filepath.Dir(*tokens), "notify.json")
 	}
@@ -160,6 +166,24 @@ func cmdServer(args []string, logger *slog.Logger) error {
 	defer stop()
 	n := &notify.Notifier{Store: st, Settings: settings, Client: &http.Client{Timeout: 10 * time.Second}, Log: logger, HasOrchestrator: ts.HasOrchestrator}
 	go n.Run(ctx, 30*time.Second)
+	if *idle {
+		go func() {
+			ticker := time.NewTicker(30 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					if ts.HasOrchestrator() {
+						if err := st.CheckIdle(ctx, *after, *rounds); err != nil && ctx.Err() == nil {
+							logger.Error("project idle check", "error", err)
+						}
+					}
+				}
+			}
+		}()
+	}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -276,7 +300,7 @@ func cmdJob(args []string) error {
 	switch args[0] {
 	case "submit":
 		fs := flag.NewFlagSet("submit", flag.ExitOnError)
-		project := fs.String("project", "", "session project")
+		project := fs.String("project", "", "job project (add --role main to use a session lane)")
 		role := fs.String("role", "", "session role (default main)")
 		file := fs.String("f", "", "job JSON file (- for stdin)")
 		approval := fs.Bool("require-approval", false, "create as awaiting_approval")
@@ -287,7 +311,7 @@ func cmdJob(args []string) error {
 		network := fs.Bool("network", false, "open the network for this job (ops: [\"network\"]); push already includes it")
 		target := fs.String("target-worker", "", "the worker that runs the job (a worker token name; see GET /workers). Required when several workers are registered")
 		fs.Usage = func() {
-			fmt.Fprintln(fs.Output(), "Usage: ajq job submit -f FILE [--project P --role R] [--require-approval] [--commit] [--push] [--network] [--target-worker NAME] [--tier TIER] [--model MODEL]")
+			fmt.Fprintln(fs.Output(), "Usage: ajq job submit -f FILE [--project P [--role R]] [--require-approval] [--commit] [--push] [--network] [--target-worker NAME] [--tier TIER] [--model MODEL]")
 			fs.PrintDefaults()
 			fmt.Fprintln(fs.Output(), "\nJob JSON fields:", docsURL+"docs/api.md (POST /jobs)")
 			fmt.Fprintln(fs.Output(), "Example job:    ", docsURL+"examples/job.example.json")
@@ -333,7 +357,9 @@ func cmdJob(args []string) error {
 		if *target != "" {
 			body["target_worker"] = *target
 		}
-		if *project != "" || *role != "" {
+		if *project != "" && *role == "" && body["session"] == nil {
+			body["project"] = *project
+		} else if *project != "" || *role != "" {
 			session, _ := body["session"].(map[string]any)
 			if session == nil {
 				session = map[string]any{}
@@ -351,9 +377,13 @@ func cmdJob(args []string) error {
 		fs := flag.NewFlagSet("list", flag.ExitOnError)
 		state := fs.String("state", "", "filter by state: "+jobStates)
 		root := fs.String("root", "", "filter by root job id")
+		project := fs.String("project", "", "filter by project")
 		createdBy := fs.String("created-by", "", "filter by creator token name")
 		fs.Parse(args[1:])
 		q := url.Values{}
+		if *project != "" {
+			q.Set("project", *project)
+		}
 		if *state != "" {
 			q.Set("state", *state)
 		}
