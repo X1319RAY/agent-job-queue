@@ -23,7 +23,10 @@ const (
 // ReasonReviewEscalated marks a workflow whose review loop gave up.
 const ReasonReviewEscalated = "review_escalated"
 
-// Escalation is a job that needs a decision the queue cannot make. Detail
+// ReasonKillSwitch marks a queue-wide emergency stop.
+const ReasonKillSwitch = "kill_switch"
+
+// Escalation is a condition that needs a decision the queue cannot make. Detail
 // holds enumerated values only (agent, error class, times), never free text
 // from a run, so the orchestrator can read it whoever proposed the job.
 type Escalation struct {
@@ -47,7 +50,7 @@ type EscalationFilter struct {
 	Limit     int   // default 100, at most 1000
 }
 
-const escalationColumns = `id, job_id, reason, detail, forwarded, state, created_at, resolved_at,
+const escalationColumns = `id, COALESCE(job_id,''), reason, detail, forwarded, state, created_at, resolved_at,
 	COALESCE(resolved_by,''), COALESCE(action,''), COALESCE(note,'')`
 
 func scanEscalation(r rowScanner) (Escalation, error) {

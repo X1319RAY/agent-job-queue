@@ -41,17 +41,26 @@ func killSwitchEngaged(ctx context.Context, q querier) (bool, error) {
 }
 
 // SetKillSwitch engages or releases the switch. Engaging cancels running
-// jobs; cancelling a workflow child escalates its workflow as usual.
+// jobs; cancelling a workflow child escalates its workflow as usual. Each
+// transition to engaged also raises a queue-wide escalation.
 func (s *Store) SetKillSwitch(ctx context.Context, engaged bool, actor string) (KillSwitch, error) {
 	var out KillSwitch
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		now := s.now()
+		wasEngaged, err := killSwitchEngaged(ctx, tx)
+		if err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO kill_switch (id, engaged, changed_by, changed_at) VALUES (1, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET engaged = excluded.engaged, changed_by = excluded.changed_by, changed_at = excluded.changed_at`,
 			engaged, actor, now); err != nil {
 			return err
 		}
-		if engaged {
+		if engaged && !wasEngaged {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO escalations (reason, detail, created_at)
+				VALUES (?, json_object('changed_by', ?), ?)`, ReasonKillSwitch, actor, now); err != nil {
+				return err
+			}
 			rows, err := tx.QueryContext(ctx, `SELECT `+jobColumns+` FROM jobs WHERE state = 'running'`)
 			if err != nil {
 				return err
@@ -86,7 +95,6 @@ func (s *Store) SetKillSwitch(ctx context.Context, engaged bool, actor string) (
 				}
 			}
 		}
-		var err error
 		out, err = readKillSwitch(ctx, tx)
 		return err
 	})

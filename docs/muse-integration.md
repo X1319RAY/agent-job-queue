@@ -201,7 +201,7 @@ review は最低 standard、fix は元の tier に戻ります。Muse に表の�
    - 作り直し・分割・担当の変更で済むなら、新しいジョブを積んでから `ajq escalation resolve <ID> --action close --note <短い理由>`。
    - ユーザーの判断が要るもの(範囲外の作業、push、`dirty_overlap`、`protected_path_modified`、`permission_denied`、同じ原因の繰り返し)は `--action forward`。Webhook を設定していれば、ユーザーに通知が届きます。
    - `budget_exceeded` はワークフローの予算(実行時間・claim の回数・同じ原因で失敗したジョブの数)を使い切ったもの。`detail.limit` が `same_cause` なら同じ原因の繰り返しとして forward、それ以外は分割して積み直すか forward します。
-   - ジョブが暴走していると判断したら、キルスイッチ(`POST /killswitch {"engaged":true}`)で全体を止め、上申を forward します。解除はユーザーだけができます([運用](operations.md#キルスイッチ))。
+   - ジョブが暴走していると判断したら、キルスイッチ(`POST /killswitch {"engaged":true}`)で全体を止めます。キュー全体の `kill_switch` 上申が作られ、Webhook が設定されていればユーザーに自動で通知されます。解除はユーザーだけができます([運用](operations.md#キルスイッチ))。
 4. 書き込みジョブの変更をワーカーにコミットさせたいときは、`ajq job submit --commit`(`ops: ["commit"]`)を使います。push はユーザーに頼まれたときだけ `--push` で積みます(承認は持ち主だけ)。
 
 役割を与えても、承認の権限は増えません。上申の詳細には自由文が入らないので、MCP 由来のジョブの上申も読めます(本文は従来どおり読めません)。

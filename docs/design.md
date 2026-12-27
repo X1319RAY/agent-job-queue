@@ -58,7 +58,7 @@ ajq worker ── adapter ── claude / codex / agy(子プロセス)
 
 ### escalations、job_ops、notify_sent
 
-- `escalations`:キューが自分では決められないこと(dead、使用量の上限、レビューの要判断)。移行 0010。詳細は列挙値だけ。オーケストレーターが閉じるかユーザーに渡す([ADR-0015](adr/0015-orchestrator-and-escalations.md))。
+- `escalations`:キューが自分では決められないこと(dead、使用量の上限、レビューの要判断)。移行 0010 と 0014。キュー全体の上申は `job_id` を持たない。詳細には理由に応じた構造化データを入れる。オーケストレーターが閉じるかユーザーに渡す([ADR-0015](adr/0015-orchestrator-and-escalations.md))。
 - `job_ops`:ジョブの構造化した印(`push`、`commit`、`network`。[ADR-0019](adr/0019-network-mark.md))。移行 0011。二度適用しても安全なように、`jobs` の列ではなく別の表にした([ADR-0016](adr/0016-push-jobs.md)、[ADR-0017](adr/0017-worker-commits.md))。
 - `notify_sent`:Webhook に送った通知(1 件 1 回)。移行 0012([ADR-0018](adr/0018-webhook-notifications.md))。
 - `kill_switch`:キュー全体の緊急停止(1 行、`id=1`)。移行 0013。下の「予算とキルスイッチ」。

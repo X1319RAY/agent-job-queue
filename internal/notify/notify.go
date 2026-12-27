@@ -160,6 +160,13 @@ func (s *Settings) Set(c Config) error {
 
 // Text renders a notice in one or two lines.
 func Text(n store.Notice, uiURL string) string {
+	if n.Reason == store.ReasonKillSwitch && n.JobID == "" {
+		line := "[ajq] キュー緊急停止 (kill_switch)"
+		if uiURL != "" {
+			line += "\n" + strings.TrimRight(uiURL, "/") + "/"
+		}
+		return line
+	}
 	short := n.JobID
 	if len(short) > 8 {
 		short = short[:8]

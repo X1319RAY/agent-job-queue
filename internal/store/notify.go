@@ -27,8 +27,8 @@ type Notice struct {
 }
 
 // PendingNotices lists notices not yet sent, oldest first. Open escalations
-// that were not forwarded are included only when allEscalations is true
-// (there is no orchestrator to handle them).
+// that were not forwarded are included when allEscalations is true (there is
+// no orchestrator). Emergency stops are included even after resolution.
 func (s *Store) PendingNotices(ctx context.Context, allEscalations bool) ([]Notice, error) {
 	out := []Notice{}
 	rows, err := s.db.QueryContext(ctx, `SELECT id, created_by, agent, permission,
@@ -53,10 +53,16 @@ func (s *Store) PendingNotices(ctx context.Context, allEscalations bool) ([]Noti
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows, err = s.db.QueryContext(ctx, `SELECT e.id, e.job_id, e.reason, e.forwarded, j.agent FROM escalations e JOIN jobs j ON j.id = e.job_id
-		WHERE e.state = 'open' AND (e.forwarded = 1 OR ?)
-		AND NOT EXISTS (SELECT 1 FROM notify_sent WHERE ref = (CASE WHEN e.forwarded = 1 THEN 'forward:' ELSE 'escalation:' END) || e.id)
-		ORDER BY e.id`, allEscalations)
+	// Kill switch notices keep the same ref if the escalation is later forwarded.
+	rows, err = s.db.QueryContext(ctx, `WITH pending AS (
+		SELECT e.id, COALESCE(e.job_id,''), e.reason,
+			e.forwarded = 1 AND e.job_id IS NOT NULL AS forwarded_notice, COALESCE(j.agent,'')
+		FROM escalations e LEFT JOIN jobs j ON j.id = e.job_id
+		WHERE e.job_id IS NULL OR (e.state = 'open' AND (e.forwarded = 1 OR ?))
+	)
+	SELECT * FROM pending
+	WHERE NOT EXISTS (SELECT 1 FROM notify_sent WHERE ref = (CASE WHEN forwarded_notice THEN 'forward:' ELSE 'escalation:' END) || pending.id)
+	ORDER BY id`, allEscalations)
 	if err != nil {
 		return nil, err
 	}

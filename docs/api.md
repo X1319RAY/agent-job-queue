@@ -315,6 +315,7 @@ Discord / Slack の Webhook 通知の設定([ADR-0018](adr/0018-webhook-notifica
 | エラーの種類(`nonzero_exit` など) | ジョブが dead になった | `agent`、`error_class`、`attempt` |
 | `lease_expired` | リース切れで dead になった | 同上 |
 | `rate_limited` | CLI が使用量の上限を返した | `agent`、`paused_until` |
+| `kill_switch` | キルスイッチを入れた(キュー全体、`job_id` は空文字列) | `changed_by` |
 | `review_escalated` | ワークフローが要判断になった(ルートジョブ) | なし |
 | `budget_exceeded` | ワークフローの予算を使い切り、キューがジョブを止めた(ルートジョブ。[設計](design.md#予算とキルスイッチ)) | `limit`(`runtime`・`claims`・`same_cause`)、`used`、`max`(実行時間は秒)、`agent`、`same_cause` では `error_class` |
 
@@ -330,7 +331,7 @@ Discord / Slack の Webhook 通知の設定([ADR-0018](adr/0018-webhook-notifica
 
 キュー全体の緊急停止([設計](design.md#予算とキルスイッチ))。応答はどちらも `{"engaged": true, "changed_by": "muse", "changed_at": "..."}`(一度も操作していなければ `{"engaged": false}`)。
 
-`POST` の本文は `{"engaged": true | false}`。入れる(`true`)のはオーケストレーターと持ち主(`tokens:write`)、解除する(`false`)のは持ち主だけ。それ以外は 403、`engaged` が無ければ 400。入れると実行中のジョブをすべて取り消し、解除するまで claim は 204 を返す。キュー中のジョブはそのまま残る。
+`POST` の本文は `{"engaged": true | false}`。入れる(`true`)のはオーケストレーターと持ち主(`tokens:write`)、解除する(`false`)のは持ち主だけ。それ以外は 403、`engaged` が無ければ 400。入れると実行中のジョブをすべて取り消し、解除するまで claim は 204 を返す。キュー中のジョブはそのまま残る。解除状態から投入するたびに、実行中のジョブがなくても `kill_switch` 上申を 1 件作り、設定済みの持ち主の Webhook に通知する。
 
 ## Job の表現
 
