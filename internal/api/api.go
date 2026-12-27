@@ -253,7 +253,26 @@ func (s *server) getJob(w http.ResponseWriter, r *http.Request, p auth.Principal
 		s.storeErr(w, err)
 		return
 	}
-	s.writeJob(w, r, p, 200, j)
+	if p.MCP {
+		s.writeJob(w, r, p, http.StatusOK, j)
+		return
+	}
+	usage, err := s.st.BudgetUsage(r.Context(), j.ID)
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	type budgetUsageResponse struct {
+		store.BudgetUsage
+		RuntimeMS int64 `json:"runtime_ms"`
+	}
+	writeJSON(w, http.StatusOK, struct {
+		store.Job
+		BudgetUsage budgetUsageResponse `json:"budget_usage"`
+	}{
+		Job:         j,
+		BudgetUsage: budgetUsageResponse{BudgetUsage: usage, RuntimeMS: usage.Runtime.Milliseconds()},
+	})
 }
 
 func (s *server) getEvents(w http.ResponseWriter, r *http.Request, p auth.Principal) {

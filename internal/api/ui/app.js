@@ -1343,6 +1343,13 @@ function drawDetail(id, j, ev) {
     [t("detail.duration"), duration(j)],
     [t("detail.next"), fmtTime(j.not_before)],
   ];
+  if (j.budget_usage) {
+    const { runtime_ms, claims, same_cause } = j.budget_usage;
+    const causes = Object.keys(same_cause).sort().map(cause => `${cause} × ${same_cause[cause]}`);
+    rows.push([t("detail.budget_usage"), el("div", {},
+      el("div", {}, t("detail.budget_totals", { runtime: fmtDur(runtime_ms), claims })),
+      el("div", {}, t("detail.budget_causes", { causes: causes.join(", ") || t("detail.budget_no_causes") })))]);
+  }
   const dl = el("dl");
   for (const [k, v] of rows) if (v) dl.append(el("dt", {}, k), el("dd", {}, v));
 

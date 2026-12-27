@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/X1319RAY/agent-job-queue/internal/auth"
 	"github.com/X1319RAY/agent-job-queue/internal/store"
@@ -36,6 +37,13 @@ func testServerAt(t *testing.T, path string) *httptest.Server {
 
 func policyServer(t *testing.T, path string, edit func(string) string) *httptest.Server {
 	t.Helper()
+	srv := httptest.NewServer(policyHandler(t, path, edit, nil))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func policyHandler(t *testing.T, path string, edit func(string) string, now func() time.Time) http.Handler {
+	t.Helper()
 	cfg := fmt.Sprintf(`{"version":1,"tokens":[
 		{"name":"external","profile":"mcp","max_pending":1,"sha256":"%s","scopes":["jobs:read","jobs:propose"]},
 		{"name":"delegate","sha256":"%s","scopes":["jobs:read","jobs:approve"],"approve_limits":{"requesters":["external"],"permissions":["read_only"],"require_reason":true,"destinations":{"external":[{"target_worker":"win-worker","workdir":"/work/x"}]},"tiers":["standard"],"agents":["claude"],"max_attempts":3}},
@@ -48,14 +56,12 @@ func policyServer(t *testing.T, path string, edit func(string) string) *httptest
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(path, store.Options{IsWorker: ts.IsWorker, Route: ts.Route})
+	st, err := store.Open(path, store.Options{IsWorker: ts.IsWorker, Route: ts.Route, Now: now})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	srv := httptest.NewServer(New(st, ts, nil))
-	t.Cleanup(srv.Close)
-	return srv
+	return New(st, ts, nil)
 }
 
 func call(t *testing.T, srv *httptest.Server, token, method, path string, body any) (int, map[string]any) {
@@ -634,6 +640,60 @@ func TestListIncludeReviews(t *testing.T) {
 	code, out = call(t, srv, tokReed, "GET", "/jobs?limit=1", nil)
 	if code != 200 || len(out["jobs"].([]any)) != 1 {
 		t.Fatalf("legacy listing: %d %v", code, out)
+	}
+}
+
+func TestGetJobBudgetUsage(t *testing.T) {
+	now := time.Now()
+	handler := policyHandler(t, filepath.Join(t.TempDir(), "jobs.db"), func(cfg string) string { return cfg }, func() time.Time { return now })
+	body := newJobBody("budget-usage")
+	body["auto_review"] = true
+	body["review_agent"] = "codex"
+	callOK := func(token, method, path string, body any, want int) map[string]any {
+		t.Helper()
+		payload, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(method, path, bytes.NewReader(payload))
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s %s: got %d, want %d: %s", method, path, rec.Code, want, rec.Body)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	root := callOK(tokReed, "POST", "/jobs", body, 201)
+	rootPath := "/jobs/" + root["id"].(string)
+	empty := callOK(tokReed, "GET", rootPath, nil, 200)
+	wantEmpty := map[string]any{"runtime_ms": float64(0), "claims": float64(0), "same_cause": map[string]any{}}
+	if !reflect.DeepEqual(empty["budget_usage"], wantEmpty) {
+		t.Fatalf("empty budget usage: %v, want %v", empty["budget_usage"], wantEmpty)
+	}
+
+	callOK(tokWorker, "POST", "/jobs/claim", map[string]any{"agents": []string{"claude"}}, 200)
+	now = now.Add(1250 * time.Millisecond)
+	callOK(tokWorker, "POST", rootPath+"/complete", map[string]any{"attempt": 1, "result": map[string]any{"text": "ok"}}, 200)
+	review := callOK(tokWorker, "POST", "/jobs/claim", map[string]any{"agents": []string{"codex"}}, 200)
+	reviewPath := "/jobs/" + review["id"].(string)
+	now = now.Add(250 * time.Millisecond)
+	callOK(tokWorker, "POST", reviewPath+"/fail", map[string]any{"attempt": 1, "error_class": "nonzero_exit", "error_message": "exit 2"}, 200)
+
+	for _, path := range []string{rootPath, reviewPath} {
+		out := callOK(tokReed, "GET", path, nil, 200)
+		usage, ok := out["budget_usage"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s: missing budget usage in %v", path, out)
+		}
+		if usage["runtime_ms"] != float64(1500) || usage["claims"] != float64(2) ||
+			!reflect.DeepEqual(usage["same_cause"], map[string]any{"nonzero_exit": float64(1)}) {
+			t.Fatalf("%s: unexpected budget usage %v", path, usage)
+		}
 	}
 }
 

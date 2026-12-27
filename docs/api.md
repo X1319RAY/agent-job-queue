@@ -117,7 +117,13 @@
 - `include_reviews=true` の場合は、レビュー以外の最新 `limit` 件を選び、その各ジョブを `parent_id` で参照するレビューを追加します。追加のレビューにも `created_by` を適用します。件数制限とその他の絞り込みは、追加のレビューには適用しません。省略時は従来どおり全種別を数えます。
 
 ### `GET /jobs/{id}`
-Job。
+Job。通常の応答にはルートと配下のジョブを合算した `budget_usage` が付きます。同じワークフローのどのジョブからも同じ範囲の使用量を参照できます。
+
+- `runtime_ms` は全試行の累計実行時間(ミリ秒)です。実行中の試行は取得時点までを含みます。
+- `claims` は予算に計上される claim 回数です。
+- `same_cause` はエラー分類ごとの失敗ジョブ数です。同じジョブの再試行は分類ごとに 1 件として数え、該当がなければ `{}` を返します。
+
+`rate_limited` と `session_busy` の再キューは `claims` と `same_cause` の集計から除外します。MCP プロファイルには既定の制限応答を返します。
 
 ### `GET /jobs/{id}/events`
 `{"events": [{"id","job_id","at","type","from_state","to_state","attempt","actor","detail"}]}`
