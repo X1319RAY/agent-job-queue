@@ -64,6 +64,10 @@ var PushTools = []string{"Bash(git push:*)", "Bash(git tag:*)", "Bash(gh release
 
 func isPush(j store.Job) bool { return slices.Contains(j.Ops, store.OpPush) }
 
+// NetworkTools reach the network. They are allowed only for a job whose marks
+// open the network (store.OpNetwork, or OpPush), and denied otherwise.
+var NetworkTools = []string{"WebFetch", "WebSearch"}
+
 func isEditTool(t string) bool {
 	name, _, _ := strings.Cut(t, "(")
 	for _, e := range editTools {
@@ -94,6 +98,15 @@ func (c *Claude) Build(r Run) (Command, error) {
 		}
 		tools = append(tools, t)
 	}
+	network := store.HasNetwork(r.Job.Ops)
+	tools = slices.DeleteFunc(tools, func(t string) bool { return !network && slices.Contains(NetworkTools, t) })
+	if network {
+		for _, t := range NetworkTools {
+			if !slices.Contains(tools, t) {
+				tools = append(tools, t)
+			}
+		}
+	}
 	if isPush(r.Job) && r.Job.Permission == store.PermWorkspaceWrite {
 		tools = append(tools, PushTools...)
 	}
@@ -114,9 +127,17 @@ func (c *Claude) Build(r Run) (Command, error) {
 	args = append(args, "--permission-mode", "acceptEdits",
 		"--allowedTools", strings.Join(tools, ","),
 		"--max-turns", strconv.Itoa(c.cfg.MaxTurns))
+	var denied []string
 	if r.Job.Permission == store.PermReadOnly {
-		args = append(args, "--disallowedTools", strings.Join(editTools, ","))
-	} else if r.ArtifactDir != "" {
+		denied = append(denied, editTools...)
+	}
+	if !network {
+		denied = append(denied, NetworkTools...)
+	}
+	if len(denied) > 0 {
+		args = append(args, "--disallowedTools", strings.Join(denied, ","))
+	}
+	if r.Job.Permission != store.PermReadOnly && r.ArtifactDir != "" {
 		args = append(args, "--add-dir", r.ArtifactDir)
 	}
 	// UNVERIFIED: switching models on a live resumed session may depend on the CLI/provider.

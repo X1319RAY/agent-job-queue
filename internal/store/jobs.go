@@ -103,8 +103,8 @@ func validateNewJob(nj *NewJob) error {
 	}
 	seen := map[string]bool{}
 	for _, op := range nj.Ops {
-		if (op != OpPush && op != OpCommit) || seen[op] {
-			return validationErr("ops may hold %q and %q, each once", OpPush, OpCommit)
+		if (op != OpPush && op != OpCommit && op != OpNetwork) || seen[op] {
+			return validationErr("ops may hold %q, %q and %q, each once", OpPush, OpCommit, OpNetwork)
 		}
 		seen[op] = true
 	}
@@ -114,6 +114,14 @@ func validateNewJob(nj *NewJob) error {
 	if seen[OpCommit] && seen[OpPush] {
 		// The worker commits after the run, so a push in the same run would miss it.
 		return validationErr("push and commit cannot be combined; submit them as separate jobs")
+	}
+	if seen[OpPush] && seen[OpNetwork] {
+		return validationErr("push already includes network; drop the network mark")
+	}
+	// Codex opens the network only in its workspace-write sandbox; Claude
+	// gets its web tools in either permission. agy has no switch for it.
+	if seen[OpNetwork] && !(nj.Agent == "claude" || nj.Agent == "codex" && nj.Permission == PermWorkspaceWrite) {
+		return validationErr("a network job needs agent claude, or codex with permission=workspace_write")
 	}
 	if seen[OpPush] && (nj.Permission != PermWorkspaceWrite || (nj.Agent != "claude" && nj.Agent != "codex")) {
 		return validationErr("a push job needs permission=workspace_write and agent claude or codex")

@@ -27,6 +27,7 @@
 | U16 | Claude Code が `acceptEdits` で自分の設定(`.claude/settings*.json`)の編集を別に確認・拒否するか。`--disallowedTools` の `Edit(path)` 形式でパスを拒否できるか | どちらにも頼らず、ワーカーが実行前後のハッシュで検知する(H-1)。拒否できると分かれば、検知に加えて拒否も足せる | `internal/worker/protect.go` |
 | U-PD | Claude の結果 JSON の `permission_denials` の各要素の形(`tool_name`、`tool_use_id`、`tool_input`)と、許可されないツールを呼んだときに `is_error=true` になるか | 要素の数と `tool_name` だけを使う。失敗した実行で空でなければ `permission_denied`(再試行しない)。成功した実行では `details.permission_denials` に残すだけ。実機の拒否で確かめる | `internal/adapter/claude.go` |
 | U20 | push の印のあるジョブで、Claude に足す許可(`Bash(git push:*)`、`Bash(git tag:*)`、`Bash(gh release:*)`)だけで push・タグ・リリースが通るか。Codex の `-c sandbox_workspace_write.network_access=true` で、サンドボックスの中から git push と gh の認証が通るか | 持ち主の承認を必須にし、そのジョブにだけ許可を足す。最初の実際の push のジョブで確かめる(ADR-0016) | `internal/adapter/claude.go`、`internal/adapter/codex.go` |
+| U21 | network の印(ADR-0019)の前提:Codex が、サンドボックス内のコマンドに、ワーカーが入れた環境変数(`GIT_CONFIG_*`、`GH_CONFIG_DIR`)を渡すか(`shell_environment_policy`)。Claude の `-p` で、`--disallowedTools` の `WebFetch`・`WebSearch` が確実に拒否されるか | 渡らなくても、印のない Codex のジョブはネットワークが閉じているので push できない。Claude の書き込みジョブに `Bash` を許可していない構成では、Web のツールのほかに外へ出る経路が無い | `internal/worker/worker.go`(`jobEnv`)、`internal/adapter/claude.go` |
 
 ## セッション管理の実機確認項目
 

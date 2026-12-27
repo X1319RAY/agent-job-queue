@@ -35,6 +35,22 @@ const OpPush = "push"
 // leaving alone files that were already changed when it started (ADR-0017).
 const OpCommit = "commit"
 
+// OpNetwork opens the network for the job's run (fetching dependencies,
+// reading web pages). Jobs without it, or without OpPush, which includes
+// it, run with the network closed where the CLI can enforce that. Neither
+// grants git or gh credentials: only OpPush does (ADR-0019).
+const OpNetwork = "network"
+
+// HasNetwork reports whether a job's marks open the network.
+func HasNetwork(ops []string) bool {
+	for _, op := range ops {
+		if op == OpNetwork || op == OpPush {
+			return true
+		}
+	}
+	return false
+}
+
 // Execution states of a single job. See docs/state-machine.md.
 const (
 	StateAwaitingApproval = "awaiting_approval"

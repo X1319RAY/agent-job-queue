@@ -139,6 +139,12 @@ func TestSubmitTargetWorkerFlag(t *testing.T) {
 	if ops, _ := got["ops"].([]any); len(ops) != 1 || ops[0] != "commit" {
 		t.Fatalf("--commit sent %v", got)
 	}
+	if err := cmdJob([]string{"submit", "-f", file, "--commit", "--network"}); err != nil {
+		t.Fatal(err)
+	}
+	if ops, _ := got["ops"].([]any); len(ops) != 2 || ops[0] != "commit" || ops[1] != "network" {
+		t.Fatalf("--commit --network sent %v", got)
+	}
 }
 
 // ajq token new -h says what the command does and what to do with its output.

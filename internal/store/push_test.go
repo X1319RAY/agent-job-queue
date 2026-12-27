@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/X1319RAY/agent-job-queue/internal/auth"
@@ -107,5 +108,40 @@ func TestOwnerApprovesOwnPushJob(t *testing.T) {
 	}
 	if _, err := s.Approve(ctx, waiting.ID, otherApproving, Approval{Basis: "manual"}); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("approving own unmarked job: err = %v, want forbidden", err)
+	}
+}
+
+func TestNetworkJobValidation(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	mk := func(key, agent, perm string, ops ...string) NewJob {
+		nj := produceJob(key)
+		nj.Agent, nj.Permission, nj.Ops = agent, perm, ops
+		return nj
+	}
+	for name, nj := range map[string]NewJob{
+		"agy":               mk("n-agy", "agy", PermWorkspaceWrite, OpNetwork),
+		"codex read_only":   mk("n-cro", "codex", PermReadOnly, OpNetwork),
+		"duplicate":         mk("n-dup", "claude", PermWorkspaceWrite, OpNetwork, OpNetwork),
+		"push with network": mk("n-push", "claude", PermWorkspaceWrite, OpPush, OpNetwork),
+	} {
+		if _, _, err := s.CreateFor(ctx, nj, reedOwner, false); !errors.Is(err, ErrValidation) {
+			t.Errorf("%s: err = %v, want validation", name, err)
+		}
+	}
+	creator := auth.Principal{Name: "muse", Scopes: map[string]bool{auth.ScopeCreate: true}}
+	for _, nj := range []NewJob{mk("n-ok1", "claude", PermReadOnly, OpNetwork), mk("n-ok2", "codex", PermWorkspaceWrite, OpNetwork, OpCommit)} {
+		j, _, err := s.CreateFor(ctx, nj, creator, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The network mark alone does not ask for approval (ADR-0019, option A).
+		if j.State != StateQueued || !slices.Contains(j.Ops, OpNetwork) {
+			t.Fatalf("network job = %s %v", j.State, j.Ops)
+		}
+	}
+	ext := auth.Principal{Name: "ext", MCP: true, MaxPending: 5, Scopes: map[string]bool{auth.ScopePropose: true}}
+	if _, _, err := s.CreateFor(ctx, mk("n-mcp", "claude", PermReadOnly, OpNetwork), ext, true); !errors.Is(err, ErrValidation) {
+		t.Fatalf("mcp network proposal: err = %v", err)
 	}
 }

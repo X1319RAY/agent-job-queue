@@ -94,7 +94,10 @@
 - `kind` は `produce` だけ受け付ける(`review` と `fix` はワークフローが作る)。
 - 他人の CLI セッションを続けるジョブは、`queued` ではなく `awaiting_approval` になる(承認されれば実行する)。対象は、`mode=resume` で所有者が自分でない、または所有者が記録されていないセッションと、他人が作ったレーンへのジョブ(`session` 指定、またはレーンのセッションIDを指す resume)。持ち主(tokens:write、または上限なしの jobs:approve)は例外で、そのまま `queued` になる。自分のセッションとレーン、ワークフローが作る fix は今までどおり承認なし。
   セッションの所有者は、そのセッションを始めた主体として記録し、変わらない。mode=new のジョブなら登録者(review はルートジョブの登録者)、レーンのジョブならレーンの作成者。resume で CLI が新しいIDを返したときは、再開したセッションの所有者を引き継ぐ。resume で使っただけでは所有者にならない。
-- `ops` は任意の構造化した印で、`"push"` と `"commit"` がある。両方は同時に付けられない。
+- `ops` は任意の構造化した印で、`"push"`、`"commit"`、`"network"` がある。push と commit、push と network は同時に付けられない(push は network を含む)。
+- `"network"`([ADR-0019](adr/0019-network-mark.md))。ネットワークを開くのは、network か push の印のあるジョブだけ。
+  - Codex は `workspace_write` のときだけ(`-c sandbox_workspace_write.network_access=true`)。Claude は `WebFetch`・`WebSearch` を許可する(印が無ければ拒否)。agy と MCP の提案では指定できない(400)。
+  - network の印だけでは承認待ちにならない。git と gh の認証は渡さない(push の印のジョブだけに渡す)。
 - `"commit"`([ADR-0017](adr/0017-worker-commits.md)):`permission=workspace_write` のジョブだけ。実行が成功したら、ワーカーがそのジョブで変わったファイル(作業ディレクトリの中)だけをコミットし、結果の `commit` に `sha` と `paths` を入れる。
   - 開始時にすでに変更があったファイル(ステージ済みを含む)は、エージェントが答えの最後の `AJQ-COMMIT:` 行で `include` に入れたものだけを一緒にコミットし、ほかは残す。残したファイルでも、ジョブが変えたハンクだけはコミットする。ジョブの変更と既存の変更が同じハンクで分けられないときだけ、コミットせずに `dirty_overlap` で失敗する(再試行しない。上申が作られる)。結果の `commit` は `{sha, paths, mode, included_existing, left_existing: [{path, reason}]}`([ADR-0017](adr/0017-worker-commits.md))。
   - 作業ディレクトリが git のリポジトリでなければ `commit_failed` で失敗する。

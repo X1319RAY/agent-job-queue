@@ -330,3 +330,37 @@ func TestWorkerHonoursCommitDecision(t *testing.T) {
 		t.Fatalf("result = %s", r)
 	}
 }
+
+// Jobs without the push mark get an environment in which git has no
+// credential helper and gh has no login, so the network mark alone does
+// not let them push.
+func TestCredentialsOnlyForPushJobs(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	dir := t.TempDir()
+	newRepo(t, dir)
+	git(t, dir, "config", "credential.https://example.invalid.helper", "!f() { echo username=u; echo password=secret; }; f")
+	fill := func(env []string) string {
+		cmd := exec.Command("git", "-C", dir, "credential", "fill")
+		cmd.Env = append(os.Environ(), env...)
+		cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=")
+		cmd.Stdin = strings.NewReader("protocol=https\nhost=example.invalid\n\n")
+		out, _ := cmd.CombinedOutput()
+		return string(out)
+	}
+	if out := fill(nil); !strings.Contains(out, "password=secret") {
+		t.Fatalf("setup: the helper does not answer: %q", out)
+	}
+	plain := jobEnv(store.Job{Ops: []string{store.OpNetwork}}, t.TempDir())
+	if out := fill(plain); strings.Contains(out, "password=secret") {
+		t.Fatalf("a network job still gets credentials: %q", out)
+	}
+	if !slices.ContainsFunc(plain, func(e string) bool { return strings.HasPrefix(e, "GH_CONFIG_DIR=") }) {
+		t.Fatalf("gh login not hidden: %q", plain)
+	}
+	push := jobEnv(store.Job{Ops: []string{store.OpPush}}, t.TempDir())
+	if out := fill(push); !strings.Contains(out, "password=secret") {
+		t.Fatalf("a push job lost its credentials: %q", out)
+	}
+}

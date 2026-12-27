@@ -337,7 +337,7 @@ func (w *Worker) execute(ctx context.Context, j store.Job, attemptDir, finalDir,
 			w.heartbeatLoop(hbCtx, j, sessionID, func() { cancel(errLeaseLost) })
 		}()
 	}
-	env := childEnv()
+	env := jobEnv(j, w.cfg.DataDir)
 	roots, err := w.allowedWorkdirs()
 	if err == nil {
 		err = checkWorkdir(j.Workdir, roots)
@@ -430,6 +430,24 @@ func childEnv() []string {
 		}
 	}
 	return env
+}
+
+// jobEnv is the CLI's environment for job j. Only a job marked push keeps
+// the git credential helper and the gh login; for every other job git has
+// no helper (an empty credential.helper resets the list from all config
+// files) and gh reads an empty config directory, so opening the network with
+// the network mark does not also let the job push (ADR-0019). A job can still
+// read credential files directly: this is a barrier, not a sandbox.
+func jobEnv(j store.Job, dataDir string) []string {
+	env := childEnv()
+	if slices.Contains(j.Ops, store.OpPush) {
+		return env
+	}
+	empty := filepath.Join(dataDir, "no-credentials")
+	_ = os.MkdirAll(empty, 0o700)
+	return append(env,
+		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=credential.helper", "GIT_CONFIG_VALUE_0=",
+		"GH_CONFIG_DIR="+empty, "GIT_TERMINAL_PROMPT=0")
 }
 
 // modelLists collects each enabled agent's model list. Adapters that cannot

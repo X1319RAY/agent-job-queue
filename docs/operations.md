@@ -91,6 +91,11 @@ ajq server --db /var/lib/ajq/ajq.db --tokens /etc/ajq/tokens.json --listen 100.x
   - 設定は画面の「トークン」→「通知」から、持ち主のトークンで行います。サーバーがこのファイルを 0600 で書くので、そのディレクトリにサーバーの書き込み権限が要ります。
   - URL は秘密です。ファイルをコミットしたり、画面・会話・ログに出したりしないでください([ADR-0018](adr/0018-webhook-notifications.md))。
 
+### Codex のネットワーク
+
+- Codex のネットワークは、network か push の印のあるジョブにだけ、ワーカーが開きます([ADR-0019](adr/0019-network-mark.md))。ワーカーの設定の codex の `extra_args` に `sandbox_workspace_write.network_access=true` を入れないでください。入れると、すべての Codex の書き込みジョブがネットワークに出られます。
+- `sandbox_workspace_write.writable_roots` に、リポジトリの `.git` を入れる必要はありません。commit の印のジョブは、ワーカーがコミットします。
+
 ### オーケストレーター
 
 - tokens.json で、オーケストレーターにする AI のトークンに `"role": "orchestrator"` を足し、サーバーを再起動します。`jobs:read` が要ります。mcp のトークンには付けられません。

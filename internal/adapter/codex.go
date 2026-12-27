@@ -79,7 +79,7 @@ func (c *Codex) Build(r Run) (Command, error) {
 			args = append(args, "--add-dir", r.ArtifactDir)
 		}
 	}
-	if isPush(r.Job) && r.Job.Permission == store.PermWorkspaceWrite {
+	if store.HasNetwork(r.Job.Ops) && r.Job.Permission == store.PermWorkspaceWrite {
 		args = append(args, "-c", codexNetwork)
 	}
 	if r.SchemaFile != "" {
