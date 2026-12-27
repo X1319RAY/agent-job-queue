@@ -112,7 +112,7 @@ func TestAgyReviewOutput(t *testing.T) {
 	stdout := []byte(`{"status":"SUCCESS","conversation_id":"conv","response":"","json_schema":` +
 		store.ReviewOutputSchema + `,"denied_actions":[{"action":"read_file","display_name":"ReadFile"}]}`)
 	got := a.Parse(r, 0, stdout, nil, nil)
-	if got.OK || got.ErrorClass != "agent_error" || got.SessionID != "conv" || !strings.Contains(got.Message, "read_file") {
+	if got.OK || got.ErrorClass != store.ErrClassPermissionDenied || got.SessionID != "conv" || !strings.Contains(got.Message, "read_file") {
 		t.Fatalf("missing tool denial: %+v", got)
 	}
 
@@ -121,5 +121,27 @@ func TestAgyReviewOutput(t *testing.T) {
 	got = a.Parse(r, 0, stdout, nil, nil)
 	if !got.OK || got.Text != answer {
 		t.Fatalf("review answer was lost: %+v", got)
+	}
+}
+
+func TestAgyToolDenialWithoutAnswer(t *testing.T) {
+	a := NewAgy(nil)
+	for _, tc := range []struct {
+		name   string
+		exit   int
+		stdout string
+		want   string
+	}{
+		{"error status", 0, `{"status":"ERROR","response":" ","denied_actions":[{"action":"read_file"}]}`, store.ErrClassPermissionDenied},
+		{"nonzero exit", 1, `{"status":"ERROR","denied_actions":[{"action":"read_file"}]}`, store.ErrClassPermissionDenied},
+		{"no denial", 0, `{"status":"ERROR","response":""}`, "agent_error"},
+		{"rate limit", 1, `{"status":"ERROR","error":"quota exceeded","denied_actions":[{"action":"read_file"}]}`, store.ErrClassRateLimited},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := a.Parse(Run{}, tc.exit, []byte(tc.stdout), nil, nil)
+			if got.OK || got.ErrorClass != tc.want {
+				t.Fatalf("got %+v, want %s", got, tc.want)
+			}
+		})
 	}
 }

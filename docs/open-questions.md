@@ -133,8 +133,12 @@ Antigravity CLI 1.6.4 のサーバーマシンでの一時ジョブで、ファ�
 
 自動レビューの失敗ログでは、ヘッドレス実行で `read_file` が拒否され、
 `SUCCESS` でも `response` が空だった。`json_schema` には入力スキーマが返っていた。
-agy アダプタは本文が空で `denied_actions` がある場合に `agent_error` を返す。
-レビュー対象のファイルを既存の権限設定で読める条件と、実機でのレビュー完走は未確認。
+agy アダプタは本文が空で `denied_actions` がある場合に `permission_denied` を返し、ジョブは再試行されない。
+CLI 自身が利用上限を報告した場合は `rate_limited` が優先される。
+読み取り許可を追加する前に、`--disable-slash-commands` を指定した一時ジョブで、
+`read_file(...)` の構文、作業ディレクトリ内の読み取り、作業ディレクトリ外への絶対パス・親ディレクトリ参照・
+シンボリックリンク経由の読み取りの拒否、`--mode plan` を省いた場合の編集拒否を確認する。
+実機でのレビュー完走は未確認。
 
 `command(*)` の拒否で `git ls-files`、`git status && git log`、`go test` が
 「Permission denied for unsandboxed(...). Matches user-configured deny rule.」で止まることを、過去の実機の会話記録で確認した。
