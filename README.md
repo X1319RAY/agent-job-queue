@@ -12,7 +12,7 @@
 | 終わった | complete / fail(`state=succeeded`、または再試行・`dead`) |
 | 合格した | 別ベンダーのレビューで approved(ルートジョブの `review_status=approved`) |
 
-> 状態: 最新のタグは v0.4.0。作者の環境(Linux のサーバー + Windows のワーカー)で、実際のジョブの依頼に使っています。
+> 状態: 最新のタグは v0.4.0(次のリリースは v0.5.0 で、変更は [CHANGELOG.md](CHANGELOG.md) にまとめています)。作者の環境(Linux のサーバー + Windows のワーカー)で、実際のジョブの依頼に使っています。
 > ただし、すべての前提を実機で確かめ終えたわけではありません。
 >
 > - **実機で確認済み**: produce → review → fix の一周、サインイン時のワーカーの自動起動、read_only の claude が編集系ツールを使えないこと
