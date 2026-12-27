@@ -25,6 +25,7 @@
 | U18 | `agy models` の出力形式と終了コード、ログインしていないときの挙動 | JSON(文字列の配列、`{"models":[...]}`)と1行1モデルのテキストを受け付ける。失敗や20秒の時間切れは組み込み候補(agy は空)に戻す | `internal/adapter/models.go` |
 | U19 | agy の `permissions` の `command(<prefix>)` の照合。前方一致は CLI 同梱の automation スキルの例(`command(gh pr list)`)による。allow と deny のどちらが優先か、どれにも当たらないコマンドを print モード(`toolPermission=request-review`)でどう扱うか、`&&`・`\|`・`;` を含む複合コマンドと後続引数をどう照合するかは未確認。端末サンドボックスは AppArmor がユーザー名前空間を制限するホストでは使えない(実機ログで確認)。そのとき権限は `unsandboxed(<コマンド行全体>)` として判定され、`git status -s && git log -n 5` も1つの文字列のまま照合された(実機の会話記録で確認)。前方一致なら `command(git status)` の許可が `git status && rm -rf x` に当たり、先頭が `git` なので `command(rm)` の拒否には当たらない恐れがある。`command(...)` の許可が `unsandboxed(...)` の判定に効くか、別の記法が要るかも未確認 | `agy.allow_commands` は既定で false(`command(*)` を拒否)。true のときだけ workspace_write で許可リストと拒否リストを渡す。read_only は常に `command(*)` を拒否する。有効化する前に、実機で許可・拒否・複合コマンドの挙動を確かめる | `internal/adapter/agy.go` |
 | U16 | Claude Code が `acceptEdits` で自分の設定(`.claude/settings*.json`)の編集を別に確認・拒否するか。`--disallowedTools` の `Edit(path)` 形式でパスを拒否できるか | どちらにも頼らず、ワーカーが実行前後のハッシュで検知する(H-1)。拒否できると分かれば、検知に加えて拒否も足せる | `internal/worker/protect.go` |
+| U20 | push の印のあるジョブで、Claude に足す許可(`Bash(git push:*)`、`Bash(git tag:*)`、`Bash(gh release:*)`)だけで push・タグ・リリースが通るか。Codex の `-c sandbox_workspace_write.network_access=true` で、サンドボックスの中から git push と gh の認証が通るか | 持ち主の承認を必須にし、そのジョブにだけ許可を足す。最初の実際の push のジョブで確かめる(ADR-0016) | `internal/adapter/claude.go`、`internal/adapter/codex.go` |
 
 ## セッション管理の実機確認項目
 
@@ -71,6 +72,7 @@
 | C6 | read_only の claude のジョブ(job 01a29427-ef6b-7d3e-9dce-5df72c09801b)で、ファイルへの追記を頼むと、Claude は「編集・書き込み・シェルのツールが無い」と答え、ツールを呼ばずに終わった(1 ターン)。`--disallowedTools` で編集系が外れていることを確認 | 2026-12-20、Windows 11、Claude Code 2.1.347、systemd 化したサーバー |
 
 | C7 | スタートアップフォルダーのショートカットで、サインイン時に `ajq.exe worker` が起動し(サインインの約 80 秒後、親は explorer.exe)、codex の produce(job 01a29446-6881-72cd-94c4-4e848a76e271)と、claude の produce → codex の review → claude の fix → codex の review まで処理できた。起動直後に Tailscale が上がる前の `poll failed` が 1 回出たが、自動で復旧した。`schtasks /Create /SC ONLOGON` は管理者でない PowerShell では `Access is denied`。その後、ショートカットを `Start-Process -WindowStyle Hidden -RedirectStandardError` で起動する形に変え、ウィンドウ無しで起動してログがファイルに出ることを確かめた(ショートカットを開いて確認。再サインインでの確認はまだ) | 2026-12-21、Windows 11、Claude Code 2.1.347、codex-cli 0.172.0、W7 |
+| C8 | 上申の一巡。commit の印のない read_only の claude のジョブ(max_attempts 1、必須の成果物 report.md を作らせない)が `artifact_missing` で dead になり、上申が自動で 1 件立った(詳細は agent、attempt、error_class だけ)。オーケストレーターの AI がその上申を、本文を読めず作り直せないという理由で forward し、Discord の Webhook に通知が 1 回送られた(送信の失敗なし)。立ってから forward まで約 9 分 | 2026-12-27、Ubuntu のサーバーマシンのワーカー、ajq v0.4.0-10 |
 
 Windows 版の CLI での基本の流れは C4・C5、サインイン時の自動起動は C7 で確かめた。read_only の拒否(U7)などは、引き続きフェーズ2で確かめます。
 
