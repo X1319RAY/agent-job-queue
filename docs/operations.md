@@ -84,7 +84,7 @@ ajq server --db /var/lib/ajq/ajq.db --tokens /etc/ajq/tokens.json --listen 100.x
 - ワークフロー(ルートジョブと、その review・fix)ごとの予算は、既定で有効です。超えるとキューがジョブを止めて `dead`(`budget_exceeded`)にし、上申を作ります([設計](design.md#予算とキルスイッチ))。
   - `--budget-runtime`(既定 60 分):全試行の実行時間の合計。
   - `--budget-claims`(既定 6):claim の回数。`rate_limited`・`session_busy` は数えません。
-  - `--budget-same-cause`(既定 2):同じ `error_class` の失敗の回数。
+  - `--budget-same-cause`(既定 2):同じ `error_class` で失敗したワークフローのジョブの数(同じジョブの再試行は 1 つ)。
   - 0 でその上限を外します。長い作業を流すときは、systemd の上書き設定で `ExecStart` にフラグを足します。
 - DB は WAL モードです。バックアップは `sqlite3 ajq.db ".backup backup.db"` で取ります(`-wal` ファイルを含めた整合が取れます)。
 - `--notify-file`(環境変数 `AJQ_NOTIFY_FILE`)は、Discord / Slack の Webhook 通知の設定ファイルです。既定は tokens ファイルと同じディレクトリの `notify.json` です。無ければ通知は止まっています。

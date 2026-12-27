@@ -52,31 +52,57 @@ func detailOf(t *testing.T, e Escalation) map[string]any {
 	return d
 }
 
-func TestBudgetSameCauseTwiceStopsAndEscalates(t *testing.T) {
+func TestBudgetSameCauseCountsOtherJobsOfTheWorkflow(t *testing.T) {
 	s, clk := newBudgetStore(t, q8Budget)
 	ctx := context.Background()
 	nj := produceJob("same")
 	nj.MaxAttempts = 5
 	j := mustCreate(t, s, nj)
-	c := mustClaim(t, s, "w")
+	// The root fails once, is retried and completes.
+	c := mustClaim(t, s, "w", "claude")
 	got, err := s.Fail(ctx, j.ID, Lease{Owner: "w", Attempt: c.Attempt}, FailInput{ErrorClass: "nonzero_exit"})
 	if err != nil || got.State != StateQueued {
 		t.Fatalf("first failure: state %s, %v; want queued", got.State, err)
 	}
 	clk.Advance(2 * time.Second)
-	c = mustClaim(t, s, "w")
-	got, err = s.Fail(ctx, j.ID, Lease{Owner: "w", Attempt: c.Attempt}, FailInput{ErrorClass: "nonzero_exit"})
+	c = mustClaim(t, s, "w", "claude")
+	if _, err := s.Complete(ctx, j.ID, Lease{Owner: "w", Attempt: c.Attempt}, CompleteInput{Result: json.RawMessage(`{"text":"done"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	// The same cause in another job of the workflow stops it.
+	rv := mustClaim(t, s, "w", "codex")
+	got, err = s.Fail(ctx, rv.ID, Lease{Owner: "w", Attempt: rv.Attempt}, FailInput{ErrorClass: "nonzero_exit"})
 	if err != nil || got.State != StateDead {
-		t.Fatalf("second failure of the same cause: state %s, %v; want dead", got.State, err)
+		t.Fatalf("same cause in another job: state %s, %v; want dead", got.State, err)
 	}
 	d := detailOf(t, budgetEscalation(t, s, j.ID))
 	if d["limit"] != BudgetSameCause || d["error_class"] != "nonzero_exit" || d["used"] != 2.0 || d["max"] != 2.0 {
 		t.Fatalf("detail = %v", d)
 	}
-	// The budget escalation replaces the ordinary one for the error class.
+}
+
+// Retries of one job are limited by max_attempts, not by the same-cause budget.
+func TestBudgetSameCauseDoesNotCountRetriesOfOneJob(t *testing.T) {
+	s, clk := newBudgetStore(t, q8Budget)
+	ctx := context.Background()
+	j := mustCreate(t, s, produceJob("retries")) // max_attempts 3
+	for i, want := range []string{StateQueued, StateQueued, StateDead} {
+		c := mustClaim(t, s, "w")
+		got, err := s.Fail(ctx, j.ID, Lease{Owner: "w", Attempt: c.Attempt}, FailInput{ErrorClass: "timeout"})
+		if err != nil || got.State != want {
+			t.Fatalf("failure %d: state %s, %v; want %s", i+1, got.State, err, want)
+		}
+		clk.Advance(2 * time.Second)
+	}
+	got, _ := s.Get(ctx, j.ID)
+	if got.ErrorClass != "timeout" {
+		t.Fatalf("error_class = %q, want timeout (dead by max_attempts, not budget)", got.ErrorClass)
+	}
 	es, _ := s.ListEscalations(ctx, EscalationFilter{State: EscalationOpen})
-	if len(es) != 1 {
-		t.Fatalf("escalations = %+v, want only the budget one", es)
+	for _, e := range es {
+		if e.Reason == ReasonBudgetExceeded {
+			t.Fatalf("unexpected budget escalation: %+v", e)
+		}
 	}
 }
 

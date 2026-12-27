@@ -18,8 +18,9 @@ type Budget struct {
 	// worker. Attempts that ended in rate_limited or session_busy are free
 	// requeues and do not count.
 	MaxClaims int
-	// MaxSameCause is how many failures with the same error class the
-	// workflow may have. rate_limited and session_busy do not count.
+	// MaxSameCause is how many jobs of the workflow may have failed with the
+	// same error class. Retries of one job count once (max_attempts limits
+	// those). rate_limited and session_busy do not count.
 	MaxSameCause int
 }
 
@@ -86,7 +87,8 @@ func budgetUsage(ctx context.Context, q querier, now int64, root string) (Budget
 		return u, err
 	}
 	u.Runtime = time.Duration(runtime) * time.Millisecond
-	rows, err := q.QueryContext(ctx, `SELECT json_extract(e.detail, '$.error_class'), COUNT(*)
+	// Jobs, not failures: retries of one job are limited by its max_attempts.
+	rows, err := q.QueryContext(ctx, `SELECT json_extract(e.detail, '$.error_class'), COUNT(DISTINCT e.job_id)
 		FROM job_events e JOIN jobs j ON j.id = e.job_id
 		WHERE e.type = 'failed' AND (j.id = ? OR j.root_id = ?)
 		AND json_extract(e.detail, '$.error_class') NOT IN `+freeClassesSQL+`

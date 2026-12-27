@@ -852,7 +852,17 @@ func (s *Store) Fail(ctx context.Context, id string, l Lease, in FailInput) (Job
 			if err != nil {
 				return err
 			}
-			if n := u.SameCause[in.ErrorClass] + 1; n >= max {
+			// u counts jobs; this job's earlier failures of the class are in it already.
+			n := u.SameCause[in.ErrorClass]
+			var earlier int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM job_events WHERE job_id = ? AND type = 'failed'
+				AND json_extract(detail, '$.error_class') = ?`, id, in.ErrorClass).Scan(&earlier); err != nil {
+				return err
+			}
+			if earlier == 0 {
+				n++
+			}
+			if n >= max {
 				sameCause = &overBudget{limit: BudgetSameCause, used: int64(n), max: int64(max), errorClass: in.ErrorClass}
 				to, notBefore = StateDead, nil
 			}

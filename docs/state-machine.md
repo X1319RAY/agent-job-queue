@@ -32,7 +32,7 @@ awaiting_approval ──────► queued ◄──────────
 | `running` → `queued` | fail | `attempt < max_attempts`。`not_before = now + 30s × 2^(attempt-1)`(上限 10 分) |
 | `running` → `queued` | fail(`rate_limited`) | 試行を消費しない(`max_attempts+1`)。担当を一時停止し、明けるまで待つ。同じジョブで `MaxRateLimitRequeues`(5)回を超えたら `rate_limit_exhausted` に置き換え、通常の失敗として扱う |
 | `running` → `queued` | fail(`session_busy`) | 試行を消費しない。30 秒待つ |
-| `running` → `dead` | fail | `attempt ≥ max_attempts`、または `error_class` が `protected_path_modified`・`dirty_overlap`・`permission_denied`(再試行しない)、またはワークフローの同じ原因の失敗が予算に達した(上申 `budget_exceeded`) |
+| `running` → `dead` | fail | `attempt ≥ max_attempts`、または `error_class` が `protected_path_modified`・`dirty_overlap`・`permission_denied`(再試行しない)、またはワークフローで同じ原因で失敗した別のジョブの数(同じジョブの再試行は 1 つ)が予算に達した(上申 `budget_exceeded`) |
 | `running` → `dead` | heartbeat | ワークフローの実行時間の予算を使い切った(`budget_exceeded`。heartbeat は 409) |
 | `running` → `cancelled` | `POST /killswitch {"engaged":true}` | 実行中のジョブをすべて取り消す |
 | `running` → `queued` / `dead` | リース期限切れ(claim 時、または `ajq reap`) | `attempt` と `max_attempts` の比較による |
