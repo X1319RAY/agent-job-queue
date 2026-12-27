@@ -83,7 +83,7 @@ CLI セッションIDごとの所有者(始めた主体)。移行 0008 で追加
 
 ## 予算とキルスイッチ
 
-[ADR-0019](adr/0019-workflow-budget-and-kill-switch.md)。実装は `internal/store/budget.go`、`internal/store/killswitch.go`。
+[ADR-0020](adr/0020-workflow-budget-and-kill-switch.md)。実装は `internal/store/budget.go`、`internal/store/killswitch.go`。
 
 **ワークフローの予算**:1 つのワークフロー(ルートジョブと、その review・fix)が使える量に上限を置く。超えたらキューがジョブを止めて `dead`(`error_class=budget_exceeded`、再試行しない)にし、ルートに上申 `budget_exceeded` を作る。ルートの `review_status` は escalated になる。上限はサーバーの起動フラグで決める(0 でその上限なし)。
 
