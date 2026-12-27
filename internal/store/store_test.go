@@ -412,6 +412,47 @@ func TestRateLimitPausesAgentWithoutConsumingAttempt(t *testing.T) {
 	mustClaim(t, s, "w")
 }
 
+func TestAgentLimitReasonAfterPauseAndSuccess(t *testing.T) {
+	s, clk, _ := newTestStore(t)
+	ctx := context.Background()
+	mustCreate(t, s, produceJob("limited"))
+	claimed := mustClaim(t, s, "w")
+	const reason = "usage limit reached"
+	_, err := s.Fail(ctx, claimed.ID, Lease{Owner: "w", Attempt: claimed.Attempt}, FailInput{
+		ErrorClass: ErrClassRateLimited, ErrorMessage: reason, RetryAfter: 30 * time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	status := func() AgentStatus {
+		t.Helper()
+		agents, err := s.Agents(ctx)
+		if err != nil || len(agents) != 1 {
+			t.Fatalf("Agents() = %+v, %v; want one agent", agents, err)
+		}
+		return agents[0]
+	}
+	paused := status()
+	if paused.PausedUntil == nil || paused.Reason != reason || paused.ConsecutiveLimits != 1 {
+		t.Fatalf("active pause = %+v", paused)
+	}
+	clk.Advance(paused.PausedUntil.Sub(clk.Now()))
+	if got := status(); got.PausedUntil != nil || got.Reason != "" || got.ConsecutiveLimits != 1 {
+		t.Errorf("at pause expiry = %+v; want no deadline or reason and one consecutive limit", got)
+	}
+
+	retry := mustClaim(t, s, "w")
+	_, err = s.Complete(ctx, retry.ID, Lease{Owner: "w", Attempt: retry.Attempt}, CompleteInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := status(); got.Reason != "" || got.PausedUntil != nil ||
+		got.ConsecutiveLimits != 0 || !got.UpdatedAt.Equal(paused.UpdatedAt) {
+		t.Errorf("after success = %+v; want no pause or reason, zero consecutive limits and updated_at %v", got, paused.UpdatedAt)
+	}
+}
+
 // A job that changed protected paths (CLI settings, git hooks) is never
 // retried: running it again in the same, already-changed directory would load
 // what it wrote.

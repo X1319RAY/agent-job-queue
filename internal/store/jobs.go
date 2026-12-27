@@ -784,7 +784,7 @@ func (s *Store) Complete(ctx context.Context, id string, l Lease, in CompleteInp
 		if err := recordOwner(tx, now, j, in.AgentSessionID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE agent_status SET consecutive_limits = 0, updated_at = ? WHERE agent = ?`, now, j.Agent); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE agent_status SET consecutive_limits = 0, reason = NULL WHERE agent = ?`, j.Agent); err != nil {
 			return err
 		}
 		done, err := getJob(ctx, tx, id)

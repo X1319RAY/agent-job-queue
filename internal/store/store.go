@@ -393,8 +393,9 @@ func (s *Store) Agents(ctx context.Context) ([]AgentStatus, error) {
 		}
 		if paused.Valid && paused.Int64 > now {
 			a.PausedUntil = msPtr(paused)
+			a.Reason = reason.String
 		}
-		a.Reason, a.UpdatedAt = reason.String, msTime(updated)
+		a.UpdatedAt = msTime(updated)
 		out = append(out, a)
 	}
 	return out, rows.Err()

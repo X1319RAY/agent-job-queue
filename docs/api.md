@@ -303,6 +303,7 @@ Discord / Slack の Webhook 通知の設定([ADR-0018](adr/0018-webhook-notifica
 ワーカーがモデル一覧を報告したエージェントと、利用上限の記録があるエージェントを、名前順に重複なく返します。
 利用上限の記録がないエージェントは稼働可として扱い、`paused_until` と `reason` を省略します。
 この場合、`consecutive_limits` は 0、`updated_at` はそのエージェントの最新のモデル一覧報告時刻です。
+利用上限による停止の期限が過ぎると、`paused_until` と `reason` を省略します。ジョブが成功すると `reason` を消去し、`consecutive_limits` を 0 に戻します。利用上限の記録がある場合、`updated_at` は最後に利用上限による停止を記録した時刻です。
 
 停止理由には MCP ジョブの出力が含まれる可能性があり、由来を区別できないため、muse には全エージェントの `reason` を省略します。
 `{"agents": [{"agent","paused_until","reason","consecutive_limits","updated_at"}]}`

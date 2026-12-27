@@ -983,7 +983,7 @@ function renderAgents(agents) {
   for (const a of agents) {
     const paused = a.paused_until && new Date(a.paused_until).getTime() > now;
     // "稼働可" is hidden on phones (.agent-text); a pause stays visible.
-    box.append(el("span", { class: "agent " + (paused ? "paused" : "ok"), title: a.reason || "" },
+    box.append(el("span", { class: "agent " + (paused ? "paused" : "ok"), title: (paused && a.reason) || "" },
       agentName(a.agent), paused ? t("agent.paused", { time: fmtTime(a.paused_until) }) : el("span", { class: "agent-text" }, t("agent.available"))));
   }
   updateFades();
