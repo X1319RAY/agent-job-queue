@@ -295,7 +295,19 @@ func (w *Worker) execute(ctx context.Context, j store.Job, attemptDir, finalDir,
 		defer release()
 	}
 
-	run := adapter.Run{Job: j, Prompt: buildPrompt(j, artDir), SessionID: sessionID, ArtifactDir: artDir,
+	var snap gitSnapshot
+	commit := j.Permission == store.PermWorkspaceWrite && slices.Contains(j.Ops, store.OpCommit)
+	if commit {
+		var err error
+		if snap, err = jobSnapshot(ctx, j.Workdir, filepath.Join(filepath.Dir(attemptDir), "git-snapshot.json")); err != nil {
+			return nil, &failure{class: "commit_failed", msg: errNotRepo.Error() + ": " + err.Error()}, false
+		}
+	}
+	prompt := buildPrompt(j, artDir)
+	if commit {
+		prompt += existingChangesNote(snap)
+	}
+	run := adapter.Run{Job: j, Prompt: prompt, SessionID: sessionID, ArtifactDir: artDir,
 		OutputFile: filepath.Join(logDir, "last_message.txt")}
 	if len(j.OutputSchema) > 0 {
 		run.SchemaFile = filepath.Join(logDir, "output_schema.json")
@@ -344,14 +356,6 @@ func (w *Worker) execute(ctx context.Context, j store.Job, attemptDir, finalDir,
 		}
 		before = snapshotProtected(scan)
 	}
-	var snap gitSnapshot
-	commit := j.Permission == store.PermWorkspaceWrite && slices.Contains(j.Ops, store.OpCommit)
-	if commit {
-		if snap, err = jobSnapshot(ctx, j.Workdir, filepath.Join(filepath.Dir(attemptDir), "git-snapshot.json")); err != nil {
-			stopHB()
-			return nil, &failure{class: "commit_failed", msg: errNotRepo.Error() + ": " + err.Error()}, false
-		}
-	}
 	pr := runProcess(timeoutCtx, cmd, env, logDir, onStart)
 	stopHB()
 	hbWG.Wait()
@@ -375,7 +379,14 @@ func (w *Worker) execute(ctx context.Context, j store.Job, attemptDir, finalDir,
 	}
 	result, f, leaseLost := w.evaluate(ctx, timeoutCtx, j, ad, run, pr, sessionID, artDir, finalDir, logDir)
 	if commit && f == nil && !leaseLost && result != nil {
-		c, err := commitJob(ctx, snap, j.Workdir, j.Title, j.ID)
+		var decision commitDecision
+		if text, ok := result["text"].(string); ok {
+			var found bool
+			if text, decision, found = parseCommitDecision(text); found {
+				result["text"] = text
+			}
+		}
+		c, err := commitJob(ctx, snap, j.Workdir, j.Title, j.ID, decision)
 		var overlap *dirtyOverlap
 		switch {
 		case errors.As(err, &overlap):
@@ -585,7 +596,7 @@ func buildPrompt(j store.Job, artDir string) string {
 	}
 	// Notes from the worker about the job's structured marks (never from the prompt).
 	if slices.Contains(j.Ops, store.OpCommit) {
-		b.WriteString("\n\n[ajq commit] The worker commits the files this job changes after a successful run. Do not commit yourself. Files that already had uncommitted changes when the job started belong to someone else: do not edit them.")
+		b.WriteString("\n\n[ajq commit] The worker commits this job's changes after a successful run. Do not commit yourself.")
 	}
 	if slices.Contains(j.Ops, store.OpPush) {
 		b.WriteString("\n\n[ajq push] This job carries the push mark, which only the queue owner can approve; the worker grants push, tag and release for this run only. Do only the push, tag or release the job asks for.")
@@ -602,6 +613,34 @@ Do not add this line otherwise. It does not stop or change this job.`)
 	}
 	return b.String()
 }
+
+// existingChangesNote tells a commit job which files already had
+// uncommitted changes and how to say what to do with them.
+func existingChangesNote(snap gitSnapshot) string {
+	if len(snap.dirty) == 0 {
+		return ""
+	}
+	paths := make([]string, 0, len(snap.dirty))
+	for p := range snap.dirty {
+		paths = append(paths, p)
+	}
+	slices.Sort(paths)
+	if len(paths) > 50 {
+		paths = append(paths[:50], fmt.Sprintf("... (%d more)", len(paths)-50))
+	}
+	return `
+
+[ajq commit: existing changes]
+These files already had uncommitted changes when this job started (paths relative to the repository root):
+- ` + strings.Join(paths, "\n- ") + `
+They may be the user's work or an earlier job's leftovers. You may work on top of them. Decide for each:
+include it in this job's commit if it belongs to this work, or leave it uncommitted. In a file you leave,
+the worker commits only your own changes, if they can be separated from the existing ones.
+End your answer with one line:
+AJQ-COMMIT: {"include": ["<path>", ...], "leave": [{"path": "<path>", "reason": "<why it stays uncommitted>"}]}
+If you leave any file uncommitted, also write in your report which files and why.`
+}
+
 func asksForSignal(j store.Job) bool {
 	return j.LaneID != "" && j.LaneOp == "" && len(j.OutputSchema) == 0
 }

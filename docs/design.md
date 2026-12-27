@@ -166,7 +166,7 @@ review と fix のジョブは、ルートの `title`(一覧に出る1行の説�
 | `session_busy` | 同じセッションが使用中。30秒後に再試行 | しない |
 | `session_not_found` | resume が非ゼロ終了し、履歴なしのパターンに一致。レーンでは実行先が一致し連続2回なら履歴消失 | する |
 | `lease_expired` | 回収処理が設定する | する |
-| `dirty_overlap` | commit の印のあるジョブが、開始時にすでに変更があったファイルを変えた。コミットせずに `dead` にする | する(再試行しない) |
+| `dirty_overlap` | commit の印のあるジョブの変更が、開始時にすでにあった変更と同じハンクにあり、分けられない。コミットせずに `dead` にする | する(再試行しない) |
 | `commit_failed` | commit の印のあるジョブで、作業ディレクトリが git のリポジトリでない、または git の操作に失敗した | する |
 | `nothing_to_commit` | commit の印のあるジョブが成功したのに、コミットするファイルが無かった。上申が作られる | する(再試行しない) |
 | `protected_path_modified` | `workspace_write` のジョブが、後でサンドボックスの外で実行されるファイル(CLI の設定・フック、git のフックなど)を変えた(block。ワーカーは claim を止める)、またはエージェントの規則(`AGENTS.md`、`CLAUDE.md`)を変えた(fail。ワーカーは claim を続ける)。再試行せずに `dead` にする([運用](operations.md#保護するファイルh-1)) | する(再試行しない) |

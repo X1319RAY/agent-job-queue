@@ -68,7 +68,7 @@ func TestCommitOnlyJobChanges(t *testing.T) {
 	}
 	write(t, filepath.Join(dir, "new dir", "out.md"), "job output")
 	write(t, filepath.Join(dir, "keep.txt"), "job edit")
-	c, err := commitJob(ctx, snap, dir, "Write the report", "job-1")
+	c, err := commitJob(ctx, snap, dir, "Write the report", "job-1", commitDecision{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestCommitStopsWhenJobTouchesADirtyFile(t *testing.T) {
 	write(t, filepath.Join(dir, "README.md"), "job overwrote it")
 	write(t, filepath.Join(dir, "out.md"), "job output")
 	head := git(t, dir, "rev-parse", "HEAD")
-	_, err = commitJob(ctx, snap, dir, "", "job-2")
+	_, err = commitJob(ctx, snap, dir, "", "job-2", commitDecision{})
 	var overlap *dirtyOverlap
 	if !errors.As(err, &overlap) || !slices.Equal(overlap.paths, []string{"README.md"}) {
 		t.Fatalf("err = %v, want an overlap on README.md", err)
@@ -123,12 +123,12 @@ func TestCommitNothingAndSubdirWorkdir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c, err := commitJob(ctx, snap, work, "", "j"); err != nil || len(c.Paths) != 0 || c.SHA != "" {
+	if c, err := commitJob(ctx, snap, work, "", "j", commitDecision{}); err != nil || len(c.Paths) != 0 || c.SHA != "" {
 		t.Fatalf("no changes: %+v, %v", c, err)
 	}
 	write(t, filepath.Join(work, "a.txt"), "job")
 	write(t, filepath.Join(repo, "outside.txt"), "not the job's directory")
-	c, err := commitJob(ctx, snap, work, "", "j")
+	c, err := commitJob(ctx, snap, work, "", "j", commitDecision{})
 	if err != nil || !slices.Equal(c.Paths, []string{"sub/a.txt"}) {
 		t.Fatalf("subdir commit = %+v, %v", c, err)
 	}
@@ -217,5 +217,116 @@ func TestCommitJobWithNothingToCommitFails(t *testing.T) {
 	}
 	if n := git(t, e.workdir, "rev-list", "--count", "HEAD"); n != "1" {
 		t.Fatalf("commits = %s, want only the base", n)
+	}
+}
+
+const tenLines = "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n"
+
+// In a file that already had uncommitted changes, only the job's own hunks
+// are committed; the earlier change stays in the working tree.
+func TestCommitSplitsJobHunkFromExistingHunk(t *testing.T) {
+	dir := t.TempDir()
+	newRepo(t, dir)
+	ctx := context.Background()
+	write(t, filepath.Join(dir, "doc.txt"), tenLines)
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "doc")
+	write(t, filepath.Join(dir, "doc.txt"), strings.Replace(tenLines, "l1\n", "USER\n", 1))
+	snap, err := snapshotGit(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "doc.txt"), strings.Replace(strings.Replace(tenLines, "l1\n", "USER\n", 1), "l9\n", "JOB\n", 1))
+	c, err := commitJob(ctx, snap, dir, "Edit l9", "job-s", commitDecision{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Mode != commitJobOnly || !slices.Equal(c.Paths, []string{"doc.txt"}) {
+		t.Fatalf("commit = %+v", c)
+	}
+	committed := git(t, dir, "show", "HEAD:doc.txt")
+	if !strings.Contains(committed, "JOB") || strings.Contains(committed, "USER") {
+		t.Fatalf("committed doc.txt = %q", committed)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "doc.txt")); !strings.Contains(string(b), "USER") || !strings.Contains(string(b), "JOB") {
+		t.Fatalf("working tree lost a change: %q", b)
+	}
+	if d := git(t, dir, "diff", "HEAD", "--", "doc.txt"); !strings.Contains(d, "+USER") || strings.Contains(d, "JOB") {
+		t.Fatalf("left over diff = %q", d)
+	}
+	if len(c.LeftExisting) != 1 || c.LeftExisting[0].Path != "doc.txt" || c.LeftExisting[0].Reason != reasonNotStated {
+		t.Fatalf("left = %+v", c.LeftExisting)
+	}
+}
+
+// The agent may include existing changes that belong to this work (an
+// earlier job's leftovers); they go into the same commit.
+func TestCommitIncludesExistingWhenDecided(t *testing.T) {
+	dir := t.TempDir()
+	newRepo(t, dir)
+	ctx := context.Background()
+	write(t, filepath.Join(dir, "keep.txt"), "earlier job's leftover")
+	write(t, filepath.Join(dir, "README.md"), "user's edit")
+	snap, err := snapshotGit(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "out.md"), "job output")
+	d := commitDecision{Include: []string{"keep.txt"}, Leave: []leaveNote{{Path: "README.md", Reason: "the user's unrelated draft"}}}
+	c, err := commitJob(ctx, snap, dir, "Finish it", "job-i", d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Mode != commitWithExisting || !slices.Equal(c.Paths, []string{"keep.txt", "out.md"}) || !slices.Equal(c.IncludedExisting, []string{"keep.txt"}) {
+		t.Fatalf("commit = %+v", c)
+	}
+	if len(c.LeftExisting) != 1 || c.LeftExisting[0].Reason != "the user's unrelated draft" {
+		t.Fatalf("left = %+v", c.LeftExisting)
+	}
+	msg := git(t, dir, "log", "-1", "--format=%B")
+	for _, want := range []string{"Ajq-Commit-Mode: with_existing", "Existing changes included: keep.txt", "Existing changes left: README.md", "Ajq-Job: job-i"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("message lacks %q: %q", want, msg)
+		}
+	}
+	if st := git(t, dir, "status", "--porcelain"); !strings.Contains(st, "README.md") || strings.Contains(st, "keep.txt") {
+		t.Fatalf("status = %q", st)
+	}
+}
+
+// The agent's decision is a last line of its answer; the worker removes it
+// from the text it stores.
+func TestParseCommitDecision(t *testing.T) {
+	text, d, ok := parseCommitDecision("done\n" + `AJQ-COMMIT: {"include":["a.txt"],"leave":[{"path":"b.txt","reason":"user's"}]}` + "\n")
+	if !ok || text != "done" || !slices.Equal(d.Include, []string{"a.txt"}) || len(d.Leave) != 1 || d.Leave[0].Reason != "user's" {
+		t.Fatalf("parsed = %q %+v %v", text, d, ok)
+	}
+	if text, _, ok := parseCommitDecision("no line here"); ok || text != "no line here" {
+		t.Fatalf("plain text: %q %v", text, ok)
+	}
+	if _, _, ok := parseCommitDecision("x\nAJQ-COMMIT: {not json"); ok {
+		t.Fatal("bad JSON accepted")
+	}
+}
+
+// End to end: the worker reads the decision from the agent's answer.
+func TestWorkerHonoursCommitDecision(t *testing.T) {
+	e := setup(t)
+	newRepo(t, e.workdir)
+	write(t, filepath.Join(e.workdir, "keep.txt"), "earlier job's leftover")
+	t.Setenv("FAKE_CLAUDE", "ok")
+	t.Setenv("FAKE_WORKDIR_WRITES", "notes/out.md")
+	t.Setenv("FAKE_RESULT_TEXT", "done\n"+`AJQ-COMMIT: {"include":["keep.txt"]}`)
+	j := e.create(t, func(n *store.NewJob) { n.Ops = []string{store.OpCommit} })
+	e.runOnce(t)
+	got := e.get(t, j.ID)
+	if got.State != store.StateSucceeded {
+		t.Fatalf("state=%s class=%s msg=%s", got.State, got.ErrorClass, got.ErrorMessage)
+	}
+	if files := strings.Fields(git(t, e.workdir, "show", "--name-only", "--format=", "HEAD")); !slices.Equal(files, []string{"keep.txt", "notes/out.md"}) {
+		t.Fatalf("committed %v", files)
+	}
+	if r := string(got.Result); !strings.Contains(r, `"mode":"with_existing"`) || strings.Contains(r, "AJQ-COMMIT") {
+		t.Fatalf("result = %s", r)
 	}
 }

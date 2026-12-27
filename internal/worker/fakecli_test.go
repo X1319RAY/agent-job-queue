@@ -26,7 +26,7 @@ type fakeAdapter struct{ adapter.Adapter }
 
 func (a fakeAdapter) Build(r adapter.Run) (adapter.Command, error) {
 	cmd, err := a.Adapter.Build(r)
-	for _, k := range []string{"AJQ_FAKE_CLI", "FAKE_CHECK_ENV", "FAKE_ARGS_FILE", "FAKE_PID_FILE", "FAKE_ARTIFACTS", "FAKE_CLAUDE", "FAKE_CODEX", "FAKE_WORKDIR_WRITES"} {
+	for _, k := range []string{"AJQ_FAKE_CLI", "FAKE_CHECK_ENV", "FAKE_ARGS_FILE", "FAKE_PID_FILE", "FAKE_ARTIFACTS", "FAKE_CLAUDE", "FAKE_CODEX", "FAKE_WORKDIR_WRITES", "FAKE_RESULT_TEXT"} {
 		cmd.Env = append(cmd.Env, k+"="+os.Getenv(k))
 	}
 	cmd.Env = append(cmd.Env, "FAKE_DIR="+r.ArtifactDir)
@@ -140,7 +140,11 @@ func fakeClaude(args []string) int {
 		return 0
 	case "ok":
 		writeArtifacts()
-		emit(false, "done")
+		text := "done"
+		if t := os.Getenv("FAKE_RESULT_TEXT"); t != "" {
+			text = t
+		}
+		emit(false, text)
 		return 0
 	case "is_error":
 		emit(true, "API Error: 529 overloaded")
