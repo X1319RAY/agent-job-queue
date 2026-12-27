@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -167,3 +168,37 @@ func inWorkdir(root, workdir, rel string) bool {
 }
 
 var errNotRepo = errors.New("not a git repository")
+
+// savedSnapshot is the file form of gitSnapshot.
+type savedSnapshot struct {
+	Root  string            `json:"root"`
+	Dirty map[string]string `json:"dirty"`
+}
+
+// jobSnapshot returns the starting state of the job's first attempt on this
+// worker. The first attempt records it in path; a retry reads it back, so the
+// files an earlier attempt left behind count as the job's own work rather
+// than as someone else's uncommitted changes.
+func jobSnapshot(ctx context.Context, workdir, path string) (gitSnapshot, error) {
+	if b, err := os.ReadFile(path); err == nil {
+		var saved savedSnapshot
+		if err := json.Unmarshal(b, &saved); err == nil && saved.Root != "" {
+			if saved.Dirty == nil {
+				saved.Dirty = map[string]string{}
+			}
+			return gitSnapshot{root: saved.Root, dirty: saved.Dirty}, nil
+		}
+	}
+	snap, err := snapshotGit(ctx, workdir)
+	if err != nil {
+		return snap, err
+	}
+	b, err := json.Marshal(savedSnapshot{Root: snap.root, Dirty: snap.dirty})
+	if err != nil {
+		return snap, err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return snap, err
+	}
+	return snap, os.WriteFile(path, b, 0o600)
+}

@@ -347,7 +347,7 @@ func (w *Worker) execute(ctx context.Context, j store.Job, attemptDir, finalDir,
 	var snap gitSnapshot
 	commit := j.Permission == store.PermWorkspaceWrite && slices.Contains(j.Ops, store.OpCommit)
 	if commit {
-		if snap, err = snapshotGit(ctx, j.Workdir); err != nil {
+		if snap, err = jobSnapshot(ctx, j.Workdir, filepath.Join(filepath.Dir(attemptDir), "git-snapshot.json")); err != nil {
 			stopHB()
 			return nil, &failure{class: "commit_failed", msg: errNotRepo.Error() + ": " + err.Error()}, false
 		}
@@ -383,6 +383,9 @@ func (w *Worker) execute(ctx context.Context, j store.Job, attemptDir, finalDir,
 			result = nil
 		case err != nil:
 			f = &failure{class: "commit_failed", msg: err.Error(), result: result, session: sessionID}
+			result = nil
+		case len(c.Paths) == 0:
+			f = &failure{class: store.ErrClassNothingToCommit, msg: "the job finished without changing any file to commit", result: result, session: sessionID}
 			result = nil
 		default:
 			result["commit"] = c

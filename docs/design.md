@@ -168,6 +168,7 @@ review と fix のジョブは、ルートの `title`(一覧に出る1行の説�
 | `lease_expired` | 回収処理が設定する | する |
 | `dirty_overlap` | commit の印のあるジョブが、開始時にすでに変更があったファイルを変えた。コミットせずに `dead` にする | する(再試行しない) |
 | `commit_failed` | commit の印のあるジョブで、作業ディレクトリが git のリポジトリでない、または git の操作に失敗した | する |
+| `nothing_to_commit` | commit の印のあるジョブが成功したのに、コミットするファイルが無かった。上申が作られる | する(再試行しない) |
 | `protected_path_modified` | `workspace_write` のジョブが、後でサンドボックスの外で実行されるファイル(CLI の設定・フック、git のフックなど)を変えた(block。ワーカーは claim を止める)、またはエージェントの規則(`AGENTS.md`、`CLAUDE.md`)を変えた(fail。ワーカーは claim を続ける)。再試行せずに `dead` にする([運用](operations.md#保護するファイルh-1)) | する(再試行しない) |
 | `permission_denied` | 失敗した Claude の実行で、CLI がツールを拒否した(結果の `permission_denials` が空でない)。同じ依頼と権限では再び拒否されるので `dead` にする。使用量の上限が同時に出ていれば `rate_limited` を優先する。成功した実行の拒否は結果の `details.permission_denials` に残すだけ | する(再試行しない) |
 | `budget_exceeded` | ワークフローの予算を使い切った(上の「予算とキルスイッチ」)。サーバーが設定する | する(再試行しない) |

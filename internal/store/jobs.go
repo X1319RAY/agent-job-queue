@@ -836,7 +836,7 @@ func (s *Store) Fail(ctx context.Context, id string, l Lease, in FailInput) (Job
 		case ErrClassSessionBusy:
 			maxAttempts, to, notBefore = j.MaxAttempts+1, StateQueued, now+(30*time.Second).Milliseconds()
 		default:
-			if j.Attempt >= j.MaxAttempts || in.ErrorClass == ErrClassProtectedPathModified || in.ErrorClass == ErrClassDirtyOverlap ||
+			if j.Attempt >= j.MaxAttempts || in.ErrorClass == ErrClassProtectedPathModified || in.ErrorClass == ErrClassDirtyOverlap || in.ErrorClass == ErrClassNothingToCommit ||
 				in.ErrorClass == ErrClassPermissionDenied ||
 				(j.LaneOp == "handoff" && in.ErrorClass == ErrClassSessionNotFound) {
 				to = StateDead

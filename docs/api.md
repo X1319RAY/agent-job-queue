@@ -98,6 +98,7 @@
 - `"commit"`([ADR-0017](adr/0017-worker-commits.md)):`permission=workspace_write` のジョブだけ。実行が成功したら、ワーカーがそのジョブで変わったファイル(作業ディレクトリの中)だけをコミットし、結果の `commit` に `sha` と `paths` を入れる。
   - 開始時にすでに変更があったファイル(ステージ済みを含む)は、コミットしない。ジョブがそのファイルを変えたら、コミットせずに `dirty_overlap` で失敗する(再試行しない。上申が作られる)。
   - 作業ディレクトリが git のリポジトリでなければ `commit_failed` で失敗する。
+  - 成功してもコミットするファイルが無ければ `nothing_to_commit` で失敗する(再試行しない)。再試行では、最初の試行の開始時の状態を使うので、前の試行が残した変更もコミットされる。
 - `"push"`([ADR-0016](adr/0016-push-jobs.md))。push の印のあるジョブは:
   - `permission=workspace_write` と `agent` が `claude` か `codex` でなければ 400。MCP の提案では指定できない。
   - 登録者によらず必ず `awaiting_approval` になり、`auto_review=false` になる。承認できるのは持ち主(`tokens:write`)だけ。それ以外の承認は 403。持ち主が自分で積んだ push のジョブは、持ち主自身が承認できる(自分のジョブを承認できない規則の、唯一の例外)。

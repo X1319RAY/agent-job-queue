@@ -177,3 +177,45 @@ func TestPromptNotesForMarks(t *testing.T) {
 		t.Fatalf("notes missing: %q / %q", c, p)
 	}
 }
+
+// A retried commit job keeps the starting state of its first attempt: what
+// attempt 1 left behind is the job's own work, not someone else's, so the
+// retry commits it.
+func TestRetriedCommitJobKeepsFirstSnapshot(t *testing.T) {
+	e := setup(t)
+	newRepo(t, e.workdir)
+	t.Setenv("FAKE_CLAUDE", "write_then_exit1")
+	t.Setenv("FAKE_WORKDIR_WRITES", "notes/out.md")
+	j := e.create(t, func(n *store.NewJob) { n.Ops = []string{store.OpCommit}; n.MaxAttempts = 2 })
+	e.runOnce(t)
+	if got := e.get(t, j.ID); got.State != store.StateQueued {
+		t.Fatalf("after attempt 1: state=%s class=%s", got.State, got.ErrorClass)
+	}
+	t.Setenv("FAKE_CLAUDE", "ok") // attempt 2 rewrites the same file with the same content
+	e.runOnce(t)
+	got := e.get(t, j.ID)
+	if got.State != store.StateSucceeded {
+		t.Fatalf("attempt 2: state=%s class=%s msg=%s", got.State, got.ErrorClass, got.ErrorMessage)
+	}
+	if files := git(t, e.workdir, "show", "--name-only", "--format=", "HEAD"); files != "notes/out.md" {
+		t.Fatalf("committed %q", files)
+	}
+}
+
+// A commit job that changed nothing is not a success: it fails without retry
+// so that an escalation is raised.
+func TestCommitJobWithNothingToCommitFails(t *testing.T) {
+	e := setup(t)
+	newRepo(t, e.workdir)
+	t.Setenv("FAKE_CLAUDE", "ok")
+	t.Setenv("FAKE_WORKDIR_WRITES", "")
+	j := e.create(t, func(n *store.NewJob) { n.Ops = []string{store.OpCommit}; n.MaxAttempts = 3 })
+	e.runOnce(t)
+	got := e.get(t, j.ID)
+	if got.State != store.StateDead || got.ErrorClass != store.ErrClassNothingToCommit {
+		t.Fatalf("state=%s class=%s msg=%s", got.State, got.ErrorClass, got.ErrorMessage)
+	}
+	if n := git(t, e.workdir, "rev-list", "--count", "HEAD"); n != "1" {
+		t.Fatalf("commits = %s, want only the base", n)
+	}
+}
