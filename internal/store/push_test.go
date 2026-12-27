@@ -76,3 +76,36 @@ func TestMCPCannotMarkPush(t *testing.T) {
 		t.Fatalf("mcp push proposal: err = %v", err)
 	}
 }
+
+// The owner may approve a push job they queued themselves: only the owner
+// approves a push, so the rule against approving one's own job would leave
+// such a job stuck forever. The exception covers push jobs only.
+func TestOwnerApprovesOwnPushJob(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	owner := auth.Principal{Name: "reed", Scopes: map[string]bool{auth.ScopeCreate: true, auth.ScopeApprove: true, auth.ScopeTokensWrite: true}}
+	j, _, err := s.CreateFor(ctx, pushJob("own"), owner, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j.State != StateAwaitingApproval {
+		t.Fatalf("owner's push job state = %s, want awaiting_approval", j.State)
+	}
+	if got, err := s.Approve(ctx, j.ID, owner, Approval{Basis: "manual"}); err != nil || got.State != StateQueued {
+		t.Fatalf("owner approving own push job = %v, %v", got.State, err)
+	}
+
+	// Without the push mark, approving one's own job is still forbidden.
+	other := auth.Principal{Name: "muse", Scopes: map[string]bool{auth.ScopeCreate: true}}
+	otherApproving := auth.Principal{Name: "muse", Scopes: map[string]bool{auth.ScopeApprove: true, auth.ScopeTokensWrite: true}}
+	resume := produceJob("own-plain")
+	resume.Mode = "resume"
+	resume.AgentSessionID = "someone-elses-session"
+	waiting, _, err := s.CreateFor(ctx, resume, other, false)
+	if err != nil || waiting.State != StateAwaitingApproval {
+		t.Fatalf("setup: %v %v", waiting.State, err)
+	}
+	if _, err := s.Approve(ctx, waiting.ID, otherApproving, Approval{Basis: "manual"}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("approving own unmarked job: err = %v, want forbidden", err)
+	}
+}

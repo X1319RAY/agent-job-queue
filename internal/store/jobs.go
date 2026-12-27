@@ -371,11 +371,14 @@ func (s *Store) Approve(ctx context.Context, id string, actor auth.Principal, de
 		if err != nil {
 			return err
 		}
-		if j.CreatedBy == actor.Name {
+		// Only the owner approves a push, whatever other approval rights a token has.
+		push := slices.Contains(j.Ops, OpPush)
+		if push && !actor.Has(auth.ScopeTokensWrite) {
 			return ErrForbidden
 		}
-		// Only the owner approves a push, whatever other approval rights a token has.
-		if slices.Contains(j.Ops, OpPush) && !actor.Has(auth.ScopeTokensWrite) {
+		// Nobody approves their own job, except the owner's own push job: only
+		// the owner may approve a push, so it would otherwise never run.
+		if j.CreatedBy == actor.Name && !push {
 			return ErrForbidden
 		}
 		if limits := actor.ApproveLimits; limits != nil {
