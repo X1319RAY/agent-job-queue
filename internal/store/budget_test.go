@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -167,6 +168,63 @@ func TestBudgetClaimLimitCountsTheWholeWorkflow(t *testing.T) {
 	root, _ := s.Get(ctx, j.ID)
 	if root.ReviewStatus != ReviewEscalated {
 		t.Fatalf("root review_status = %s, want escalated", root.ReviewStatus)
+	}
+}
+
+func TestBudgetClaimsAllowAdditionalReviewRounds(t *testing.T) {
+	for _, tc := range []struct {
+		rounds       int
+		retryProduce bool
+		exhaust      bool
+	}{
+		{rounds: 3, retryProduce: true},
+		{rounds: 4},
+		{rounds: 10},
+		{rounds: 3, retryProduce: true, exhaust: true},
+	} {
+		t.Run(fmt.Sprintf("rounds=%d/retry=%t/exhaust=%t", tc.rounds, tc.retryProduce, tc.exhaust), func(t *testing.T) {
+			s, clk := newBudgetStore(t, q8Budget)
+			ctx := context.Background()
+			nj := produceJob("long-review")
+			nj.MaxReviewRounds = tc.rounds
+			root := mustCreate(t, s, nj)
+			failNext := func(agent, class string) {
+				t.Helper()
+				j := mustClaim(t, s, "w", agent)
+				got, err := s.Fail(ctx, j.ID, Lease{Owner: "w", Attempt: j.Attempt}, FailInput{ErrorClass: class})
+				if err != nil || got.State != StateQueued {
+					t.Fatalf("failure: state %s, %v; want queued", got.State, err)
+				}
+				clk.Advance(2 * time.Second)
+			}
+			if tc.retryProduce {
+				failNext("claude", "nonzero_exit")
+			}
+			completeNext(t, s, "w", []string{"claude"}, `{}`, "sess-A")
+			for round := 1; round < tc.rounds; round++ {
+				completeNext(t, s, "w", []string{"codex"}, reviewResult("changes_requested", fmt.Sprint(round)), "")
+				completeNext(t, s, "w", []string{"claude"}, `{}`, "sess-A")
+			}
+			want := ReviewApproved
+			if tc.exhaust {
+				failNext("codex", "timeout")
+				failNext("codex", "timeout")
+				if j, err := s.Claim(ctx, "w", []string{"codex"}); err != nil || j != nil {
+					t.Fatalf("claim over budget = %+v, %v; want none", j, err)
+				}
+				d := detailOf(t, budgetEscalation(t, s, root.ID))
+				if d["limit"] != BudgetClaims || d["used"] != 8.0 || d["max"] != 8.0 {
+					t.Fatalf("detail = %v", d)
+				}
+				want = ReviewEscalated
+			} else {
+				completeNext(t, s, "w", []string{"codex"}, reviewResult("approved"), "")
+			}
+			got, err := s.Get(ctx, root.ID)
+			if err != nil || got.ReviewStatus != want {
+				t.Fatalf("review_status = %q, %v; want %q", got.ReviewStatus, err, want)
+			}
+		})
 	}
 }
 

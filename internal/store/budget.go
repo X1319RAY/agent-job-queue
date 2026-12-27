@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -14,9 +15,9 @@ type Budget struct {
 	// MaxRuntime is the total running time of all attempts. Time spent
 	// waiting for approval, in the queue or in backoff does not count.
 	MaxRuntime time.Duration
-	// MaxClaims is how many times the workflow's jobs may be handed to a
-	// worker. Attempts that ended in rate_limited or session_busy are free
-	// requeues and do not count.
+	// MaxClaims is the base limit on claims for a workflow. Each configured
+	// review round beyond the default adds two claims, one for the fix and one
+	// for the next review. rate_limited and session_busy are free requeues.
 	MaxClaims int
 	// MaxSameCause is how many jobs of the workflow may have failed with the
 	// same error class. Retries of one job count once (max_attempts limits
@@ -148,6 +149,19 @@ func (s *Store) budgetSpent(ctx context.Context, tx *sql.Tx, now int64, id strin
 	j, err := getJob(ctx, tx, id)
 	if err != nil {
 		return false, err
+	}
+	if checkClaims && b.MaxClaims > 0 {
+		root := j
+		if j.RootID != "" {
+			root, err = getJob(ctx, tx, j.RootID)
+			if err != nil {
+				return false, err
+			}
+		}
+		if root.AutoReview && root.MaxReviewRounds > defaultReviewRounds {
+			extraClaims := 2 * (root.MaxReviewRounds - defaultReviewRounds)
+			b.MaxClaims = min(b.MaxClaims, math.MaxInt-extraClaims) + extraClaims
+		}
 	}
 	u, err := budgetUsage(ctx, tx, now, rootOf(j))
 	if err != nil {

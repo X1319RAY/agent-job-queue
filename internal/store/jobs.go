@@ -133,7 +133,7 @@ func validateNewJob(nj *NewJob) error {
 		return validationErr("max_attempts must be between 1 and 20")
 	}
 	if nj.MaxReviewRounds == 0 {
-		nj.MaxReviewRounds = 2
+		nj.MaxReviewRounds = defaultReviewRounds
 	}
 	if nj.MaxReviewRounds < 1 || nj.MaxReviewRounds > 10 {
 		return validationErr("max_review_rounds must be between 1 and 10")

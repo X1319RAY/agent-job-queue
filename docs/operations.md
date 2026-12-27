@@ -83,7 +83,7 @@ ajq server --db /var/lib/ajq/ajq.db --tokens /etc/ajq/tokens.json --listen 100.x
 - `--lease` の既定は 2 分です。ワーカーの `heartbeat_seconds` は、その 1/4 程度(30 秒)にします。
 - ワークフロー(ルートジョブと、その review・fix)ごとの予算は、既定で有効です。超えるとキューがジョブを止めて `dead`(`budget_exceeded`)にし、上申を作ります([設計](design.md#予算とキルスイッチ))。
   - `--budget-runtime`(既定 60 分):全試行の実行時間の合計。
-  - `--budget-claims`(既定 6):claim の回数。`rate_limited`・`session_busy` は数えません。
+  - `--budget-claims`(既定 6) は claim 回数の基準値です。自動レビューの設定が 2 回を超える場合は、追加の 1 回につき 2 claim を上限に足します。`rate_limited`・`session_busy` は数えません。
   - `--budget-same-cause`(既定 2):同じ `error_class` で失敗したワークフローのジョブの数(同じジョブの再試行は 1 つ)。
   - 0 でその上限を外します。長い作業を流すときは、systemd の上書き設定で `ExecStart` にフラグを足します。
 - DB は WAL モードです。バックアップは `sqlite3 ajq.db ".backup backup.db"` で取ります(`-wal` ファイルを含めた整合が取れます)。

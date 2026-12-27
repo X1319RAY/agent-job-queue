@@ -9,6 +9,8 @@ import (
 	"strings"
 )
 
+const defaultReviewRounds = 2
+
 // ReviewOutputSchema is the fixed output schema for review jobs. It follows the
 // strict structured-output rules (every property required, no extra properties)
 // so it can be passed to `codex exec --output-schema` as-is.
