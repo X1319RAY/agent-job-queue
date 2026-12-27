@@ -107,9 +107,9 @@ ajq server --db /var/lib/ajq/ajq.db --tokens /etc/ajq/tokens.json --listen 100.x
 ジョブが暴走したときに、キュー全体を止めます。オーケストレーターと持ち主(`tokens:write`)が入れられ、解除は持ち主だけです。
 
 ```bash
-curl -sS -H "Authorization: Bearer $(cat <トークンファイル>)" -X POST -d '{"engaged":true}' http://<サーバー>:8080/killswitch   # 止める
-curl -sS -H "Authorization: Bearer $(cat <トークンファイル>)" http://<サーバー>:8080/killswitch                            # 状態
-curl -sS -H "Authorization: Bearer $(cat <持ち主のトークンファイル>)" -X POST -d '{"engaged":false}' http://<サーバー>:8080/killswitch  # 解除
+ajq killswitch status  # 状態を確認
+ajq killswitch on      # 止める
+ajq killswitch off     # 解除
 ```
 
 - 入れると、実行中のジョブはすべて `cancelled` になり、ワーカーは次の heartbeat で CLI を止めます。以後の claim は何も返しません。

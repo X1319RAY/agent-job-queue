@@ -339,6 +339,11 @@ func TestCredentialsOnlyForPushJobs(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
+	// Keep inherited Git configuration from overriding the dummy helper.
+	t.Setenv("GIT_CONFIG_COUNT", "0")
+	t.Setenv("GIT_CONFIG_PARAMETERS", "")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	dir := t.TempDir()
 	newRepo(t, dir)
 	git(t, dir, "config", "credential.https://example.invalid.helper", "!f() { echo username=u; echo password=secret; }; f")

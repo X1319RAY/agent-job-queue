@@ -44,6 +44,7 @@ Usage:
   ajq job     submit -f FILE [--project P --role R] [--require-approval] [--commit] [--push] [--network] [--target-worker W] | list [--state S] [--root ID] [--created-by NAME]
               | get ID | events ID | events --all [--after ID] [--type TYPES] [--limit N]
               | approve ID | cancel ID
+  ajq killswitch status|on|off
   ajq escalation list [--state S] [--forwarded B] [--after ID] | resolve ID --action close|forward [--note TEXT]
   ajq token   new [--out FILE] | hash   (hash reads the token from stdin)
   ajq token   migrate --in OLD --out NEW [--unlimited NAME]
@@ -97,6 +98,8 @@ func main() {
 		err = cmdSession(os.Args[2:])
 	case "job":
 		err = cmdJob(os.Args[2:])
+	case "killswitch":
+		err = cmdKillSwitch(os.Args[2:])
 	case "escalation":
 		err = cmdEscalation(os.Args[2:])
 	case "token":
