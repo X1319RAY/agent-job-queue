@@ -201,7 +201,7 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 func (w *Worker) claim(ctx context.Context, perms []string) (*store.Job, error) {
 	w.FlushOutbox(ctx)
 	if m := w.quarantined(); m != "" {
-		return nil, fmt.Errorf("in quarantine: a job changed protected files; inspect them, then delete %s", m)
+		return nil, fmt.Errorf("in quarantine: inspect the affected working tree, then delete %s", m)
 	}
 	roots, err := w.allowedWorkdirs()
 	if err != nil {
@@ -366,19 +366,45 @@ func (w *Worker) execute(ctx context.Context, j store.Job, attemptDir, finalDir,
 		changes = diffProtected(before, snapshotProtected(scan))
 	}
 	var pf *failure
-	if blocked := atLevel(changes, levelBlock); len(blocked) > 0 {
+	blocked := atLevel(changes, levelBlock)
+	if len(blocked) > 0 {
 		pf = w.holdClaims(j, changes, blocked, sessionID)
 	} else if failed := atLevel(changes, levelFail); len(failed) > 0 {
 		pf = w.failInstructions(j, changes, failed, sessionID)
 	}
-	if pf != nil {
-		if errors.Is(context.Cause(timeoutCtx), errLeaseLost) {
-			return nil, nil, true
-		}
+	leaseLost := errors.Is(context.Cause(runCtx), errLeaseLost)
+	if pf != nil && !leaseLost {
 		return nil, pf, false
 	}
-	result, f, leaseLost := w.evaluate(ctx, timeoutCtx, j, ad, run, pr, sessionID, artDir, finalDir, logDir)
+	var result map[string]any
+	var f *failure
+	if !leaseLost {
+		result, f, leaseLost = w.evaluate(ctx, timeoutCtx, j, ad, run, pr, sessionID, artDir, finalDir, logDir)
+	}
 	if commit && f == nil && !leaseLost && result != nil {
+		// The CLI can exit before the heartbeat sees a cancellation.
+		err := w.cfg.Client.Heartbeat(ctx, j.ID, j.Attempt, false, sessionID)
+		switch {
+		case errors.Is(err, client.ErrConflict):
+			leaseLost = true
+		case err != nil:
+			f = &failure{class: "commit_failed", msg: "check lease before commit: " + err.Error(), result: result, session: sessionID}
+			result = nil
+		}
+	}
+	if leaseLost {
+		if commit && len(blocked) == 0 {
+			marker, err := w.writeQuarantine(j, "interrupted_commit", nil)
+			if err != nil {
+				w.log.Error("could not record interrupted commit", "job", j.ID, "workdir", j.Workdir, "marker", marker, "err", err)
+			} else {
+				w.log.Warn("commit interrupted; inspect the working tree before clearing quarantine",
+					"job", j.ID, "workdir", j.Workdir, "marker", marker)
+			}
+		}
+		return nil, nil, true
+	}
+	if commit && f == nil && result != nil {
 		var decision commitDecision
 		if text, ok := result["text"].(string); ok {
 			var found bool

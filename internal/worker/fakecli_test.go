@@ -166,6 +166,7 @@ func fakeClaude(args []string) int {
 		fmt.Fprintln(os.Stderr, "Claude AI usage limit reached")
 		return 1
 	case "sleep":
+		writeArtifacts()
 		return sleepWithGrandchild()
 	case "review_approved":
 		emit(false, "```json\n{\"verdict\":\"approved\",\"severity\":\"none\",\"issues\":[]}\n```")

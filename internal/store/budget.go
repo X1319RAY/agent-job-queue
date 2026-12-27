@@ -14,6 +14,7 @@ import (
 type Budget struct {
 	// MaxRuntime is the total running time of all attempts. Time spent
 	// waiting for approval, in the queue or in backoff does not count.
+	// It limits admission at claim time. Admitted attempts keep their leases.
 	MaxRuntime time.Duration
 	// MaxClaims is the base limit on claims for a workflow. Each configured
 	// review round beyond the default adds two claims, one for the fix and one
@@ -127,30 +128,29 @@ func (o overBudget) detail(agent string) map[string]any {
 	return d
 }
 
-// runOutOf reports a measure that leaves no room for another claim (or, while
-// a job runs, for more running time).
-func (b Budget) runOutOf(u BudgetUsage, checkClaims bool) (overBudget, bool) {
+// runOutOf reports a measure that leaves no room for another claim.
+func (b Budget) runOutOf(u BudgetUsage) (overBudget, bool) {
 	if b.MaxRuntime > 0 && u.Runtime >= b.MaxRuntime {
 		return overBudget{limit: BudgetRuntime, used: int64(u.Runtime / time.Second), max: int64(b.MaxRuntime / time.Second)}, true
 	}
-	if checkClaims && b.MaxClaims > 0 && u.Claims >= b.MaxClaims {
+	if b.MaxClaims > 0 && u.Claims >= b.MaxClaims {
 		return overBudget{limit: BudgetClaims, used: int64(u.Claims), max: int64(b.MaxClaims)}, true
 	}
 	return overBudget{}, false
 }
 
 // budgetSpent stops job id (dead, escalated) if its workflow has no budget
-// left, and reports whether it did. checkClaims is true before a claim.
-func (s *Store) budgetSpent(ctx context.Context, tx *sql.Tx, now int64, id string, checkClaims bool) (bool, error) {
+// left at claim time, and reports whether it did.
+func (s *Store) budgetSpent(ctx context.Context, tx *sql.Tx, now int64, id string) (bool, error) {
 	b := s.opts.Budget
-	if b.MaxRuntime <= 0 && (!checkClaims || b.MaxClaims <= 0) {
+	if b.MaxRuntime <= 0 && b.MaxClaims <= 0 {
 		return false, nil
 	}
 	j, err := getJob(ctx, tx, id)
 	if err != nil {
 		return false, err
 	}
-	if checkClaims && b.MaxClaims > 0 {
+	if b.MaxClaims > 0 {
 		root := j
 		if j.RootID != "" {
 			root, err = getJob(ctx, tx, j.RootID)
@@ -167,7 +167,7 @@ func (s *Store) budgetSpent(ctx context.Context, tx *sql.Tx, now int64, id strin
 	if err != nil {
 		return false, err
 	}
-	o, over := b.runOutOf(u, checkClaims)
+	o, over := b.runOutOf(u)
 	if !over {
 		return false, nil
 	}

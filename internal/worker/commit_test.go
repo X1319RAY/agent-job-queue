@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/X1319RAY/agent-job-queue/internal/store"
 )
@@ -362,5 +363,75 @@ func TestCredentialsOnlyForPushJobs(t *testing.T) {
 	push := jobEnv(store.Job{Ops: []string{store.OpPush}}, t.TempDir())
 	if out := fill(push); !strings.Contains(out, "password=secret") {
 		t.Fatalf("a push job lost its credentials: %q", out)
+	}
+}
+
+func TestKillSwitchHoldsClaimsAfterInterruptingCommit(t *testing.T) {
+	e := setupWorker(t, true)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	newRepo(t, e.workdir)
+	staged := filepath.Join(e.workdir, "staged.txt")
+	write(t, staged, "user's staged edit")
+	git(t, e.workdir, "add", "staged.txt")
+	head := git(t, e.workdir, "rev-parse", "HEAD")
+	t.Setenv("FAKE_CLAUDE", "sleep")
+	t.Setenv("FAKE_WORKDIR_WRITES", "keep.txt")
+	j := e.create(t, func(n *store.NewJob) { n.Ops = []string{store.OpCommit} })
+	next := e.create(t, func(n *store.NewJob) {
+		n.IdempotencyKey = "next"
+		n.Ops = []string{store.OpCommit}
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.w.RunOnce(ctx)
+		done <- err
+	}()
+	for {
+		b, _ := os.ReadFile(filepath.Join(e.workdir, "keep.txt"))
+		if string(b) != "base" && len(b) > 0 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("fake CLI did not edit the working tree")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if _, err := e.st.SetKillSwitch(ctx, true, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := e.get(t, j.ID); got.State != store.StateCancelled {
+		t.Fatalf("state = %s, want cancelled", got.State)
+	}
+	if _, err := e.st.SetKillSwitch(ctx, false, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	marker := e.w.quarantined()
+	if marker == "" {
+		t.Fatal("missing interrupted commit marker")
+	}
+	if ran, err := e.w.RunOnce(ctx); ran || err == nil {
+		t.Fatalf("RunOnce while quarantined = %v, %v", ran, err)
+	}
+	if got := e.get(t, next.ID); got.State != store.StateQueued {
+		t.Fatalf("next state = %s, want queued", got.State)
+	}
+	if git(t, e.workdir, "rev-parse", "HEAD") != head ||
+		git(t, e.workdir, "show", ":staged.txt") != "user's staged edit" ||
+		git(t, e.workdir, "diff", "--name-only") != "keep.txt" {
+		t.Fatal("interruption changed HEAD, the staged edit, or the partial work")
+	}
+	write(t, filepath.Join(e.workdir, "keep.txt"), "base")
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_CLAUDE", "ok")
+	e.runOnce(t)
+	if got := e.get(t, next.ID); got.State != store.StateSucceeded {
+		t.Fatalf("next state after recovery = %s/%s", got.State, got.ErrorClass)
 	}
 }

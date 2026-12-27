@@ -89,7 +89,7 @@ CLI セッションIDごとの所有者(始めた主体)。移行 0008 で追加
 
 | 上限 | フラグ(既定) | 数え方 | 判定する時点 |
 | --- | --- | --- | --- |
-| 実行時間 | `--budget-runtime`(60 分) | 全試行の `claimed` から、その試行の終わり(`completed`、`failed`、`lease_expired`、`cancelled`、`budget_exceeded`)までの合計。承認待ち・キュー・バックオフの時間は数えない | claim の前と heartbeat。heartbeat で超えたら 409 を返し、ワーカーは CLI を止める |
+| 実行時間 | `--budget-runtime`(60 分) | 全試行の `claimed` から、その試行の終わり(`completed`、`failed`、`lease_expired`、`cancelled`、`budget_exceeded`)までの合計。承認待ち・キュー・バックオフの時間は数えない | claim の前。上限に達していれば次の試行を渡さない。実行中に上限に達した試行は、そのジョブのタイムアウトまで続けられる |
 | claim の回数 | `--budget-claims`(6) | ワークフローのジョブが claim された回数。`rate_limited`・`session_busy` で終わった試行は数えない | claim の前。超えたジョブは渡さずに止め、次のジョブを探す |
 | 同じ原因 | `--budget-same-cause`(2) | 同じ `error_class` で失敗したジョブの数(同じジョブの再試行は 1 つと数え、`max_attempts` に任せる)。`rate_limited`・`session_busy` は数えない | fail のとき。再試行に戻すはずの失敗が上限に達したら、`dead` にする |
 
@@ -97,7 +97,7 @@ CLI セッションIDごとの所有者(始めた主体)。移行 0008 で追加
 
 上申の `detail` は `limit`(`runtime`、`claims`、`same_cause`)、`used`、`max`(実行時間は秒)、`agent`、同じ原因では `error_class`。同じ原因で止めたときは、エラーの種類の上申の代わりにこの上申を作る。
 
-**キルスイッチ**:オーケストレーターか持ち主(`tokens:write`)が入れると、実行中のジョブをすべて取り消し(ワーカーは次の heartbeat の 409 で CLI を止める)、以後の claim は何も返さない。キュー中のジョブはキューに残り、解除すると再び実行される。止めるのは常に安全なのでオーケストレーターにも許し、解除は持ち主だけにする。
+**キルスイッチ**:オーケストレーターか持ち主(`tokens:write`)が入れると、実行中のジョブをすべて取り消し(ワーカーは次の heartbeat の 409 で CLI を止める)、以後の claim は何も返さない。キュー中のジョブはキューに残り、解除すると再び実行される。オーケストレーターにも停止を許し、解除は持ち主だけにする。commit ジョブでワーカーがリース喪失を検知した場合、途中の変更を作業ツリーに残し、ワーカーは確認が済むまで新規 claim を保留する([運用](operations.md#キルスイッチ))。
 
 ## レビュー・修正ループ
 

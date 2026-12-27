@@ -173,7 +173,7 @@ func cmdServer(args []string, logger *slog.Logger) error {
 // budgetFlags registers the per-workflow budget (Q8) and returns a function
 // that reads it after parsing. 0 removes a limit.
 func budgetFlags(fs *flag.FlagSet) func() store.Budget {
-	runtime := fs.Duration("budget-runtime", 60*time.Minute, "total running time of one workflow's attempts before it is stopped and escalated (0: no limit)")
+	runtime := fs.Duration("budget-runtime", 60*time.Minute, "total running time of one workflow's attempts before further claims are stopped and escalated (0: no limit)")
 	claims := fs.Int("budget-claims", 6, "base claim limit per workflow; each auto-review round beyond two adds two claims; rate_limited and session_busy are free (0: no limit)")
 	sameCause := fs.Int("budget-same-cause", 2, "failures with the same error class in one workflow before it is stopped and escalated (0: no limit)")
 	return func() store.Budget {

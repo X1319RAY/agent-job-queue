@@ -37,7 +37,19 @@ type env struct {
 	claim    atomic.Value // last claim request body (string)
 }
 
+type handlerTransport struct{ http.Handler }
+
+func (h handlerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	return rec.Result(), nil
+}
+
 func setup(t *testing.T) *env {
+	return setupWorker(t, false)
+}
+
+func setupWorker(t *testing.T, inProcess bool) *env {
 	t.Helper()
 	e := &env{}
 	root := t.TempDir()
@@ -53,7 +65,7 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	h := api.New(e.st, ts, nil)
-	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/jobs/claim") {
 			b, _ := io.ReadAll(r.Body)
 			e.claim.Store(string(b))
@@ -64,8 +76,16 @@ func setup(t *testing.T) *env {
 			return
 		}
 		h.ServeHTTP(rw, r)
-	}))
-	t.Cleanup(srv.Close)
+	})
+	var c *client.Client
+	if inProcess {
+		c = client.New("http://ajq.test", testWorkerToken)
+		c.HTTP.Transport = handlerTransport{handler}
+	} else {
+		srv := httptest.NewServer(handler)
+		t.Cleanup(srv.Close)
+		c = client.New(srv.URL, testWorkerToken)
+	}
 
 	e.workdir = filepath.Join(root, "work")
 	e.artDir = filepath.Join(root, "artifacts")
@@ -76,7 +96,7 @@ func setup(t *testing.T) *env {
 	t.Setenv("FAKE_ARGS_FILE", e.argsFile)
 
 	e.w, err = New(Config{
-		Client: client.New(srv.URL, testWorkerToken),
+		Client: c,
 		Adapters: map[string]adapter.Adapter{
 			"claude": fakeAdapter{adapter.NewClaude(adapter.ClaudeConfig{Command: fakeCommand("claude")})},
 			"codex":  fakeAdapter{adapter.NewCodex(adapter.CodexConfig{Command: fakeCommand("codex")})},

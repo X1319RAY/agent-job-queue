@@ -226,17 +226,22 @@ func (w *Worker) failInstructions(j store.Job, changes, failed []protectedChange
 
 func (w *Worker) quarantineDir() string { return filepath.Join(w.cfg.DataDir, "quarantine") }
 
-// holdClaims writes a quarantine marker that stops this worker from claiming
-// jobs and returns the failure to report.
-func (w *Worker) holdClaims(j store.Job, changes, blocked []protectedChange, session string) *failure {
+// writeQuarantine records why this worker must stop claiming.
+func (w *Worker) writeQuarantine(j store.Job, reason string, changes []protectedChange) (string, error) {
 	sum := sha256.Sum256([]byte(j.ID))
 	marker := filepath.Join(w.quarantineDir(), hex.EncodeToString(sum[:8])+".json")
 	body, _ := json.MarshalIndent(map[string]any{"job_id": j.ID, "attempt": j.Attempt, "workdir": j.Workdir,
-		"changes": blocked, "created_at": time.Now().UTC().Format(time.RFC3339)}, "", "  ")
-	err := os.MkdirAll(w.quarantineDir(), 0o700)
-	if err == nil {
-		err = os.WriteFile(marker, body, 0o600)
+		"reason": reason, "changes": changes, "created_at": time.Now().UTC().Format(time.RFC3339)}, "", "  ")
+	if err := os.MkdirAll(w.quarantineDir(), 0o700); err != nil {
+		return marker, err
 	}
+	return marker, os.WriteFile(marker, body, 0o600)
+}
+
+// holdClaims writes a quarantine marker that stops this worker from claiming
+// jobs and returns the failure to report.
+func (w *Worker) holdClaims(j store.Job, changes, blocked []protectedChange, session string) *failure {
+	marker, err := w.writeQuarantine(j, store.ErrClassProtectedPathModified, blocked)
 	paths := make([]string, len(blocked))
 	for i, c := range blocked {
 		paths[i] = c.Change + " " + c.Path

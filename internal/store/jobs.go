@@ -566,7 +566,7 @@ func (s *Store) ClaimFor(ctx context.Context, worker string, f ClaimFilter) (*Jo
 				return err
 			}
 			// A job whose workflow has used up its budget is stopped instead of run.
-			over, err := s.budgetSpent(ctx, tx, now, id, true)
+			over, err := s.budgetSpent(ctx, tx, now, id)
 			if err != nil {
 				return err
 			}
@@ -684,7 +684,6 @@ func (s *Store) Heartbeat(ctx context.Context, id string, l Lease, in HeartbeatI
 		return Job{}, err
 	}
 	var out Job
-	stopped := false
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		j, err := getJob(ctx, tx, id)
 		if err != nil {
@@ -692,11 +691,6 @@ func (s *Store) Heartbeat(ctx context.Context, id string, l Lease, in HeartbeatI
 		}
 		now := s.now()
 		if err := checkLease(j, l, now); err != nil {
-			return err
-		}
-		// Out of running time: stop the job here. The worker sees the lost
-		// lease and stops the CLI.
-		if stopped, err = s.budgetSpent(ctx, tx, now, id, false); err != nil || stopped {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET lease_until = ?, updated_at = ?,
@@ -721,9 +715,6 @@ func (s *Store) Heartbeat(ctx context.Context, id string, l Lease, in HeartbeatI
 		out, err = getJob(ctx, tx, id)
 		return err
 	})
-	if err == nil && stopped {
-		return Job{}, fmt.Errorf("%w: job %s ran out of its workflow budget", ErrLeaseMismatch, id)
-	}
 	return out, err
 }
 

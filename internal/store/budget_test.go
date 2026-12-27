@@ -228,32 +228,6 @@ func TestBudgetClaimsAllowAdditionalReviewRounds(t *testing.T) {
 	}
 }
 
-func TestBudgetRuntimeStopsARunningJobAtHeartbeat(t *testing.T) {
-	s, clk := newBudgetStore(t, q8Budget)
-	ctx := context.Background()
-	j := mustCreate(t, s, produceJob("long"))
-	c := mustClaim(t, s, "w")
-	l := Lease{Owner: "w", Attempt: c.Attempt}
-	for i := 0; i < 59; i++ {
-		clk.Advance(time.Minute)
-		if _, err := s.Heartbeat(ctx, j.ID, l, HeartbeatInput{}); err != nil {
-			t.Fatalf("heartbeat at %d min: %v", i+1, err)
-		}
-	}
-	clk.Advance(time.Minute)
-	if _, err := s.Heartbeat(ctx, j.ID, l, HeartbeatInput{}); !errors.Is(err, ErrLeaseMismatch) {
-		t.Fatalf("heartbeat at 60 min = %v, want ErrLeaseMismatch so the worker stops the run", err)
-	}
-	got, _ := s.Get(ctx, j.ID)
-	if got.State != StateDead || got.ErrorClass != ErrClassBudgetExceeded {
-		t.Fatalf("job = %s/%s, want dead/%s", got.State, got.ErrorClass, ErrClassBudgetExceeded)
-	}
-	d := detailOf(t, budgetEscalation(t, s, j.ID))
-	if d["limit"] != BudgetRuntime || d["max"] != 3600.0 {
-		t.Fatalf("detail = %v", d)
-	}
-}
-
 func TestBudgetRuntimeAddsUpAttemptsAndSkipsWaiting(t *testing.T) {
 	s, clk := newBudgetStore(t, Budget{MaxRuntime: 30 * time.Minute})
 	ctx := context.Background()
@@ -279,11 +253,23 @@ func TestBudgetRuntimeAddsUpAttemptsAndSkipsWaiting(t *testing.T) {
 	clk.Advance(3 * time.Hour) // waiting in the queue does not count
 	c = mustClaim(t, s, "w")
 	l := Lease{Owner: "w", Attempt: c.Attempt}
-	if err := beat(l, 9); err != nil {
-		t.Fatalf("29 minutes used: %v", err)
+	if err := beat(l, 11); err != nil {
+		t.Fatalf("an admitted attempt must keep its lease after crossing the runtime limit: %v", err)
 	}
-	if err := beat(l, 1); !errors.Is(err, ErrLeaseMismatch) {
-		t.Fatalf("30 minutes used = %v, want ErrLeaseMismatch", err)
+	if _, err := s.Fail(ctx, j.ID, l, FailInput{ErrorClass: "nonzero_exit"}); err != nil {
+		t.Fatal(err)
+	}
+	clk.Advance(time.Second)
+	if next, err := s.Claim(ctx, "w", []string{"claude"}); err != nil || next != nil {
+		t.Fatalf("claim after exhausting runtime = %+v, %v; want no job", next, err)
+	}
+	got, err := s.Get(ctx, j.ID)
+	if err != nil || got.State != StateDead || got.ErrorClass != ErrClassBudgetExceeded {
+		t.Fatalf("job = %+v, %v; want dead/budget_exceeded", got, err)
+	}
+	d := detailOf(t, budgetEscalation(t, s, j.ID))
+	if d["limit"] != BudgetRuntime || d["used"] != 1860.0 || d["max"] != 1800.0 {
+		t.Fatalf("detail = %v", d)
 	}
 }
 

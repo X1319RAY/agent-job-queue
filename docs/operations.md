@@ -82,7 +82,7 @@ ajq server --db /var/lib/ajq/ajq.db --tokens /etc/ajq/tokens.json --listen 100.x
 - `--listen` の既定は `127.0.0.1:8080` です。Tailscale のIP(`tailscale ip -4`)を指定して、**tailnet の内側だけで**待ち受けます。`0.0.0.0` は使いません。
 - `--lease` の既定は 2 分です。ワーカーの `heartbeat_seconds` は、その 1/4 程度(30 秒)にします。
 - ワークフロー(ルートジョブと、その review・fix)ごとの予算は、既定で有効です。超えるとキューがジョブを止めて `dead`(`budget_exceeded`)にし、上申を作ります([設計](design.md#予算とキルスイッチ))。
-  - `--budget-runtime`(既定 60 分):全試行の実行時間の合計。
+  - `--budget-runtime`(既定 60 分):全試行の実行時間の合計。claim の前に判定します。実行中の試行はジョブごとのタイムアウトまで続行できるため、合計が上限を超えることがあります。
   - `--budget-claims`(既定 6) は claim 回数の基準値です。自動レビューの設定が 2 回を超える場合は、追加の 1 回につき 2 claim を上限に足します。`rate_limited`・`session_busy` は数えません。
   - `--budget-same-cause`(既定 2):同じ `error_class` で失敗したワークフローのジョブの数(同じジョブの再試行は 1 つ)。
   - 0 でその上限を外します。長い作業を流すときは、systemd の上書き設定で `ExecStart` にフラグを足します。
@@ -115,6 +115,8 @@ curl -sS -H "Authorization: Bearer $(cat <持ち主のトークンファイル>)
 - 入れると、実行中のジョブはすべて `cancelled` になり、ワーカーは次の heartbeat で CLI を止めます。以後の claim は何も返しません。
 - キュー中・承認待ちのジョブはそのまま残り、解除すると実行が再開します。不要なものは解除の前に取り消します。
 - 状態は DB に残るので、サーバーを再起動しても入ったままです。
+- commit の印のあるジョブでワーカーがリース喪失を検知したら、作業ツリーとインデックスの変更を残し、`<data_dir>/quarantine/` に確認用の印を書きます。印があるワーカーは、キルスイッチを解除しても新しいジョブを claim しません。
+- `reason` が `interrupted_commit` の印には、ジョブ ID、試行番号、作業ディレクトリが入ります。作業ディレクトリで `git status`、`git diff`、`git diff --cached` を確認し、元からの変更と途中の変更を整理してから印を削除します。同じ作業ツリーを別のワーカーも使う場合は、そのワーカーで作業を再開する前にも確認します。
 
 ### systemd
 
