@@ -119,3 +119,10 @@ func TestNotifierSendsEachNoticeOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestProjectIdleText(t *testing.T) {
+	line := Text(store.Notice{Reason: store.ReasonProjectIdle, Project: "example-project", Ref: "forward:17"}, "https://example.invalid")
+	if !strings.Contains(line, "example-project") || !strings.Contains(line, "forward:17") || strings.Contains(line, "#job=") {
+		t.Fatal(line)
+	}
+}

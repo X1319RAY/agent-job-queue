@@ -60,7 +60,7 @@
 
 任意の `project` は `^[a-z0-9][a-z0-9._-]{0,63}$`。レーンではレーン名の project を継承し、不一致は 400。review / fix はルートから継承する。MCP の提案には指定できない。`GET /jobs?project=NAME` と `ajq job list --project NAME` で絞れる。
 
-`ajq job submit -f FILE --project NAME` は通常ジョブに project を付ける。従来の既定レーンを使う場合は `--role main` を加える。JSON に session があれば従来どおりその project を指定する。
+`ajq job submit -f FILE --project NAME` はセッションのレーンを指定する。role の既定は main。レーンを使わずに分類するには、ジョブ JSON のトップレベルに `"project":"NAME"` を書き、session と --project を省く。
 ```json
 {
   "idempotency_key": "必須。最大200文字",

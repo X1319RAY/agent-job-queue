@@ -2,6 +2,7 @@ package adapter
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -24,14 +25,28 @@ func TestAgyPermissions(t *testing.T) {
 	for tier, effort := range map[string]string{"light": "low", "standard": "medium", "deep": "high"} {
 		for _, write := range []bool{false, true} {
 			j := store.Job{Mode: store.ModeResume, AgentSessionID: "id", Tier: tier, Permission: store.PermReadOnly, ResolvedModel: "helium"}
-			mode := "plan"
+			j.Workdir = filepath.Join(t.TempDir(), "review workspace")
 			if write {
 				j.Permission = store.PermWorkspaceWrite
-				mode = "accept-edits"
 			}
 			c, err := NewAgy(nil).Build(Run{Job: j, ArtifactDir: "art", Prompt: "--mode auto"})
 			args := strings.Join(c.Args, " ")
-			for _, want := range []string{"--sandbox", "--mode " + mode, "--conversation id", "--effort " + effort, "--model helium", "command(*)", "mcp(*)"} {
+			if err != nil {
+				t.Fatal(err)
+			}
+			flags := c.Args[:len(c.Args)-2] // Exclude the prompt, which contains --mode.
+			mode := slices.Index(flags, "--mode")
+			if write && (mode < 0 || flags[mode+1] != "accept-edits") || !write && mode >= 0 {
+				t.Fatalf("unexpected mode flags: %v", flags)
+			}
+			allow, _ := agyPermissions(t, flags)
+			if !write {
+				want := "read_file(" + filepath.ToSlash(j.Workdir) + "/**)"
+				if !slices.Equal(allow, []string{want}) {
+					t.Fatalf("allow = %v, want [%s]", allow, want)
+				}
+			}
+			for _, want := range []string{"--sandbox", "--conversation id", "--effort " + effort, "--model helium", "command(*)", "mcp(*)"} {
 				if err != nil || !strings.Contains(args, want) || slices.Contains(c.Args, "art") != write || strings.Contains(args, "write_file(*)") == write {
 					t.Fatal(c, err)
 				}
@@ -143,5 +158,18 @@ func TestAgyToolDenialWithoutAnswer(t *testing.T) {
 				t.Fatalf("got %+v, want %s", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestAgyUnsafeReadRulePath(t *testing.T) {
+	for _, workdir := range []string{"", "relative", filepath.Join(t.TempDir(), "work[1]")} {
+		c, err := NewAgy(nil).Build(Run{Job: store.Job{Workdir: workdir, Permission: store.PermReadOnly}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		allow, _ := agyPermissions(t, c.Args)
+		if len(allow) != 0 {
+			t.Fatalf("workdir %q: unexpected allow %v", workdir, allow)
+		}
 	}
 }

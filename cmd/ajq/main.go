@@ -300,7 +300,7 @@ func cmdJob(args []string) error {
 	switch args[0] {
 	case "submit":
 		fs := flag.NewFlagSet("submit", flag.ExitOnError)
-		project := fs.String("project", "", "job project (add --role main to use a session lane)")
+		project := fs.String("project", "", "session project (default role main)")
 		role := fs.String("role", "", "session role (default main)")
 		file := fs.String("f", "", "job JSON file (- for stdin)")
 		approval := fs.Bool("require-approval", false, "create as awaiting_approval")
@@ -357,9 +357,7 @@ func cmdJob(args []string) error {
 		if *target != "" {
 			body["target_worker"] = *target
 		}
-		if *project != "" && *role == "" && body["session"] == nil {
-			body["project"] = *project
-		} else if *project != "" || *role != "" {
+		if *project != "" || *role != "" {
 			session, _ := body["session"].(map[string]any)
 			if session == nil {
 				session = map[string]any{}

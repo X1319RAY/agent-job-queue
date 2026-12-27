@@ -1,6 +1,10 @@
 package store
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestAgyLane(t *testing.T) {
 	s, _, _ := newTestStore(t)
@@ -15,8 +19,11 @@ func TestAgyLane(t *testing.T) {
 }
 
 func TestAgyMigrationWithLane(t *testing.T) {
-	s, _, _ := newTestStore(t)
+	s, clk, _ := newTestStore(t)
 	j := mustCreate(t, s, laneJob("before"))
+	if _, err := s.Cancel(t.Context(), j.ID, j.CreatedBy); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.db.Exec(`DROP INDEX jobs_project_state;
  DROP TABLE project_state;
  ALTER TABLE jobs DROP COLUMN project;
@@ -31,6 +38,22 @@ func TestAgyMigrationWithLane(t *testing.T) {
 	if err != nil || got.LaneID != j.LaneID || got.Project != "demo" {
 		t.Fatal(got, err)
 	}
+	check := func(want int) {
+		clk.Advance(3 * time.Minute)
+		if err := s.CheckIdle(t.Context(), 3*time.Minute, 5); err != nil {
+			t.Fatal(err)
+		}
+		es, err := s.ListEscalations(t.Context(), EscalationFilter{})
+		if err != nil || len(es) != want || want == 1 && !strings.Contains(string(es[0].Detail), `"cancelled":1`) {
+			t.Fatal(es, err)
+		}
+	}
+	check(0)
+	next := mustCreate(t, s, laneJob("after"))
+	if _, err := s.Cancel(t.Context(), next.ID, next.CreatedBy); err != nil {
+		t.Fatal(err)
+	}
+	check(1)
 	var enabled int
 	if err := s.db.QueryRow("PRAGMA foreign_keys").Scan(&enabled); err != nil || enabled != 1 {
 		t.Fatal(enabled, err)

@@ -85,7 +85,7 @@ ajq server --db /var/lib/ajq/ajq.db --tokens /etc/ajq/tokens.json --listen 100.x
   - `--budget-runtime`(既定 60 分):全試行の実行時間の合計。claim の前に判定します。実行中の試行はジョブごとのタイムアウトまで続行できるため、合計が上限を超えることがあります。
   - `--budget-claims`(既定 6) は claim 回数の基準値です。自動レビューの設定が 2 回を超える場合は、追加の 1 回につき 2 claim を上限に足します。`rate_limited`・`session_busy` は数えません。
   - `--budget-same-cause`(既定 2):同じ `error_class` で失敗したワークフローのジョブの数(同じジョブの再試行は 1 つ)。
-  - 0 でその上限を外します。長い作業を流すときは、systemd の上書き設定で `ExecStart` にフラグを足します。
+  - 0 でその上限を外します。長い作業を流すときは、systemd の上書き設定で `ExecStart=` を空にしてから、元のコマンドにフラグを加えた完全な `ExecStart` を書きます([ADR-0020](adr/0020-workflow-budget-and-kill-switch.md))。空のリセットが無いと `ExecStart` が 2 つになり、起動に失敗します。
 - DB は WAL モードです。バックアップは `sqlite3 ajq.db ".backup backup.db"` で取ります(`-wal` ファイルを含めた整合が取れます)。
 - `--notify-file`(環境変数 `AJQ_NOTIFY_FILE`)は、Discord / Slack の Webhook 通知の設定ファイルです。既定は tokens ファイルと同じディレクトリの `notify.json` です。無ければ通知は止まっています。
   - 設定は画面の「トークン」→「通知」から、持ち主のトークンで行います。サーバーがこのファイルを 0600 で書くので、そのディレクトリにサーバーの書き込み権限が要ります。
@@ -104,7 +104,7 @@ ajq server --db /var/lib/ajq/ajq.db --tokens /etc/ajq/tokens.json --listen 100.x
 
 ### プロジェクトの終了を上申する
 
-`ajq server --idle-escalation` で有効にします(既定は無効)。オーケストレーターのトークンがあるときに 30 秒ごとに判定します。既存のレーンのジョブも移行時に対象になります。`--idle-after` は最後の終了からの待ち時間(既定 3m)、`--idle-max-rounds` は人の介入なしで next を続けられる回数(既定 5)です。上限後の次の上申は転送済みで作り、設定済みの Webhook に通知します。手動の forward でも通知します。解除するにはフラグを外して再起動し、残った上申を閉じます。[応答手順](adr/0021-project-idle-escalation.md)
+`ajq server --idle-escalation` で有効にします(既定は無効)。オーケストレーターのトークンがあるときに 30 秒ごとに判定します。移行 0016 より前に終了したジョブだけのプロジェクトには、初回の上申を作りません。移行時に実行中のジョブや、移行後に機能を無効にしている間に終了したジョブは対象です。すでに上申がある場合は前回の終了イベントを基準にします。`--idle-after` は最後の終了からの待ち時間(既定 3m)、`--idle-max-rounds` は人の介入なしで next を続けられる回数(既定 5)です。上限後の次の上申は転送済みで作り、設定済みの Webhook に通知します。手動の forward でも通知します。解除するにはフラグを外して再起動し、残った上申を閉じます。[応答手順](adr/0021-project-idle-escalation.md)
 
 ### キルスイッチ
 

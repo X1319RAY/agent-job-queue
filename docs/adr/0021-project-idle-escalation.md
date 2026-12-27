@@ -16,7 +16,7 @@
   - レーンのジョブは、レーンの `project` を引き継ぐ。review と fix は、ルートの値を引き継ぐ。
   - `project` の無いジョブは、この ADR の対象にしない。
   - MCP 由来のジョブには付けられない(今のまま)。
-- CLI: `ajq job submit --project NAME`。API: `POST /jobs` の `project`、`GET /jobs?project=NAME`。
+- CLI の `ajq job submit --project NAME` は従来どおりレーン指定。レーンを使わない場合はジョブ JSON のトップレベルに `project` を書く。API: `POST /jobs` の `project`、`GET /jobs?project=NAME`。
 
 ### 上申を作る条件
 
@@ -62,7 +62,7 @@
 
 ## 帰結
 
-- 移行が 1 つ要る: `jobs.project`、`escalations.project`、プロジェクトの状態(完了、`round`)を置く表。前回の範囲は上申の `last_event` に終了イベントの最大 ID を記録して区切る。
+- 移行 0016 で終了イベントの基準 ID を記録し、初回の上申には移行後の終了だけを数える。移行 0015 で追加するものは `jobs.project`、`escalations.project`、プロジェクトの状態(完了、`round`)を置く表。前回の範囲は上申の `last_event` に終了イベントの最大 ID を記録して区切る。
 - オーケストレーターは、上申の確認だけを周期で回せばよい。`project` を付けた作業については、`job list` のポーリングが要らなくなる。
 - AGENTS.md の「オーケストレーター」の節に `project_idle` の片付け方を足す(保護されたファイルなので、ユーザーが変える)。api.md、state-machine.md(上申の理由)、muse-integration.md §5、operations.md(フラグ)を直す。
 - 通知: `project_idle` は、forward されたときと、上限で `forwarded=true` になったときだけ届く。

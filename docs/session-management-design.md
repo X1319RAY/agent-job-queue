@@ -235,7 +235,7 @@ ajq session events <lane>
 ajq session rotate <lane> --reason TEXT [--digest]
 ajq session unblock <lane> --action retry|rotate --reason TEXT
 ajq session close <lane>
-ajq job submit -f job.json [--project P --role R]   # ファイルの session を上書きする
+ajq job submit -f job.json [--project P [--role R]]   # session の指定項目を上書きする。role の既定は main
 ```
 
 ---

@@ -3,6 +3,7 @@ package adapter
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/X1319RAY/agent-job-queue/internal/store"
@@ -59,19 +60,22 @@ func (a *Agy) Build(r Run) (Command, error) {
 	if err := store.ValidateAgentSessionID(r.sessionID()); err != nil {
 		return Command{}, err
 	}
-	mode := "plan"
 	// UNVERIFIED: confirm effective tool restrictions on the logged-in server host.
 	allow := []string{}
 	deny := []string{"mcp(*)", "execute_url(*)", "download_url(*)"}
 	switch {
 	case r.Job.Permission != store.PermWorkspaceWrite:
+		// UNVERIFIED: agy must match this recursive glob against resolved paths
+		// and reject traversal and symlink targets outside the working directory.
+		dir := filepath.ToSlash(filepath.Clean(r.Job.Workdir))
+		if filepath.IsAbs(r.Job.Workdir) && !strings.ContainsAny(dir, "*?[]{}()!\\") {
+			allow = append(allow, "read_file("+filepath.ToSlash(filepath.Join(r.Job.Workdir, "**"))+")")
+		}
 		deny = append(deny, "command(*)", "write_file(*)")
 	case a.AllowCommands:
-		mode = "accept-edits"
 		allow = agyCommandRules(agyAllowCommands)
 		deny = append(deny, agyCommandRules(agyDenyCommands)...)
 	default:
-		mode = "accept-edits"
 		deny = append(deny, "command(*)")
 	}
 	settings, _ := json.Marshal(map[string]any{"permissions": map[string][]string{"allow": allow, "deny": deny}})
@@ -83,7 +87,10 @@ func (a *Agy) Build(r Run) (Command, error) {
 		effort = "high"
 	}
 	args := append([]string{}, a.command...)
-	args = append(args, "--no-server", "--disable-slash-commands", "--sandbox", "--mode", mode, "--settings", string(settings), "--effort", effort, "--output-format", "json")
+	args = append(args, "--no-server", "--disable-slash-commands", "--sandbox", "--settings", string(settings), "--effort", effort, "--output-format", "json")
+	if r.Job.Permission == store.PermWorkspaceWrite {
+		args = append(args, "--mode", "accept-edits")
+	}
 	if r.Job.Mode == store.ModeResume {
 		if r.sessionID() == "" {
 			return Command{}, fmt.Errorf("agy: resume requires a conversation id")

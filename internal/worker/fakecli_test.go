@@ -63,7 +63,7 @@ func TestFakeCLI(t *testing.T) {
 			fmt.Println("Available models:\n  gemini-helium-pro  (default)\n  gemini-helium-flash")
 			os.Exit(0)
 		}
-		if os.Getenv("GEMINI_FORCE_FILE_STORAGE") != "true" || flagValue(args, "--mode") != "plan" {
+		if os.Getenv("GEMINI_FORCE_FILE_STORAGE") != "true" || flagValue(args, "--mode") != "" {
 			os.Exit(1)
 		}
 		fmt.Println(`{"status":"success","conversation_id":"conv","response":"ok"}`)

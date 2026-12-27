@@ -60,7 +60,15 @@
   ```
 
 - 三つとも 0 にすれば、この ADR の前と同じ動きに戻る(ジョブごとの `max_attempts` とタイムアウトだけが効く)。
-- systemd では、上書き設定(`systemctl --user edit <サービス>`)で `ExecStart` にフラグを足し、`daemon-reload` のあと再起動する([運用](../operations.md))。長い作業を一度だけ流したいときは、その間だけ `--budget-runtime` を 0 にする。
+- systemd では、`systemctl --user edit ajq-server` で上書き設定を作り、`ExecStart=` を空にして既存の定義をリセットしてから、元の起動コマンドに予算フラグを加えた完全な `ExecStart` を書く([運用](../operations.md))。空のリセットが無いと `ExecStart` が 2 つになり、サービスの起動に失敗する。元のコマンドは `deploy/systemd/ajq-server.service` の `ExecStart` で、既定では `%h/.local/bin/ajq server`。
+
+  ```ini
+  [Service]
+  ExecStart=
+  ExecStart=%h/.local/bin/ajq server --budget-runtime=0 --budget-claims=0 --budget-same-cause=0
+  ```
+
+  保存したあと、`systemctl --user daemon-reload` と `systemctl --user restart ajq-server` を実行する。長い作業を一度だけ流したいときは、その間だけ `--budget-runtime=0` にする。元に戻すには、上書き設定の `ExecStart` の 2 行を消して、同じく再起動する。
 - 予算で止まった `dead` のジョブは、フラグを変えても生き返らない。ジョブを作り直す。変更が効くのは、再起動後の claim と fail からになる。
 - DB の移行は要らない(予算は既存のイベントから数えるので、状態の列を持たない)。
 

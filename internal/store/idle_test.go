@@ -138,3 +138,69 @@ func TestIdleBlockersAndReplies(t *testing.T) {
 		t.Fatal(ns, err)
 	}
 }
+
+func TestIdleRoundReset(t *testing.T) {
+	for _, op := range []string{"owner-close", "owner-approve", "other-create"} {
+		t.Run(op, func(t *testing.T) {
+			s, c, _ := newTestStore(t)
+			ctx := t.Context()
+			orch := auth.Principal{Name: "orch", Orchestrator: true}
+			owner := auth.Principal{Name: "owner", Scopes: map[string]bool{auth.ScopeTokensWrite: true}}
+			create := func(key string, p auth.Principal, pending bool) Job {
+				n := produceJob(key)
+				n.Project = "demo"
+				j, _, err := s.CreateFor(ctx, n, p, pending)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return j
+			}
+			finish := func(j Job) Escalation {
+				if _, err := s.Cancel(ctx, j.ID, "orch"); err != nil {
+					t.Fatal(err)
+				}
+				c.Advance(3 * time.Minute)
+				if err := s.CheckIdle(ctx, 3*time.Minute, 1); err != nil {
+					t.Fatal(err)
+				}
+				es, err := s.ListEscalations(ctx, EscalationFilter{State: "open"})
+				if err != nil || len(es) != 1 {
+					t.Fatal(es, err)
+				}
+				return es[0]
+			}
+			e := finish(create("first", orch, false))
+			second := create("second", orch, op == "owner-approve")
+			if _, err := s.ResolveFor(ctx, e.ID, orch, "close", "", "next"); err != nil {
+				t.Fatal(err)
+			}
+			var round int
+			if err := s.db.QueryRow("SELECT round FROM project_state WHERE project='demo'").Scan(&round); err != nil || round != 1 {
+				t.Fatal(round, err)
+			}
+			switch op {
+			case "owner-close":
+				e = finish(second)
+				if !e.Forwarded {
+					t.Fatal(e)
+				}
+				second = create("third", orch, false)
+				if _, err := s.ResolveFor(ctx, e.ID, owner, "close", "", "next"); err != nil {
+					t.Fatal(err)
+				}
+			case "owner-approve":
+				if _, err := s.Approve(ctx, second.ID, owner, Approval{Basis: "manual"}); err != nil {
+					t.Fatal(err)
+				}
+			case "other-create":
+				other := create("third", auth.Principal{Name: "other"}, false)
+				if _, err := s.Cancel(ctx, other.ID, "other"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if e = finish(second); e.Forwarded || !strings.Contains(string(e.Detail), `"round":0`) {
+				t.Fatal(string(e.Detail))
+			}
+		})
+	}
+}

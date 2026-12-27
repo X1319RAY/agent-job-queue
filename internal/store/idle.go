@@ -22,7 +22,7 @@ func (s *Store) CheckIdle(ctx context.Context, after time.Duration, maxRounds in
  SUM(j.state='succeeded') AS succeeded,SUM(j.state='dead') AS dead,SUM(j.state='cancelled') AS cancelled
  FROM project_state p JOIN jobs j ON j.project=p.project JOIN job_events v ON v.job_id=j.id
  WHERE p.done=0 AND v.to_state IN ('succeeded','dead','cancelled') AND v.from_state<>v.to_state
- AND v.id>COALESCE((SELECT MAX(last_event) FROM escalations WHERE project=p.project),0)
+ AND v.id>COALESCE((SELECT MAX(last_event) FROM escalations WHERE project=p.project),p.baseline_event)
  AND NOT EXISTS (SELECT 1 FROM jobs a WHERE a.project=p.project AND a.state IN ('awaiting_approval','queued','running'))
  AND NOT EXISTS (SELECT 1 FROM escalations e WHERE e.project=p.project AND e.state='open')
  AND NOT EXISTS (SELECT 1 FROM jobs b JOIN escalations e ON e.job_id=b.id WHERE b.project=p.project AND e.state='open')
