@@ -9,7 +9,7 @@ const PAGE_SIZE = 10;
 const MAX_LIST_LIMIT = 1000;
 const view = { expanded: new Set(), pages: 1, state: "", root: "", search: "", selected: "", timer: null, busy: false, me: null,
   lanes: [], laneTab: false, laneID: "", jobs: [], byId: new Map(), agents: [], workers: [], tokens: [], worker: "*", pending: 0,
-  killSwitch: null, changingKillSwitch: false };
+  killSwitch: null, changingKillSwitch: false, killSwitchRevision: 0 };
 const TERMINAL = new Set(["succeeded", "dead", "cancelled"]);
 const KNOWN_AGENTS = ["agy", "claude", "codex"]; // Antigravity, Claude, Codex: the order every list uses
 const STATE = {
@@ -812,32 +812,44 @@ function renderKillSwitch() {
   const status = $("killswitch-state");
   status.textContent = t(state);
   status.className = engaged === true ? "error" : "";
+  const { changed_by: by, changed_at: at } = view.killSwitch || {};
+  const details = $("killswitch-details");
+  details.hidden = !by || !at;
+  details.textContent = details.hidden ? "" : t("killswitch.details", { by, at: fmtFull(at) });
   const stop = $("killswitch-stop");
   const release = $("killswitch-release");
   stop.hidden = engaged !== false || !canStopQueue();
   release.hidden = engaged !== true || !can("tokens:write");
-  stop.disabled = release.disabled = view.busy || view.changingKillSwitch;
+  stop.disabled = release.disabled = view.changingKillSwitch;
+  const permission = $("killswitch-permission");
+  const required = engaged === false && stop.hidden ? "killswitch.stop_permission"
+    : engaged === true && release.hidden ? "killswitch.release_permission" : "";
+  permission.hidden = !required;
+  permission.textContent = required ? t(required) : "";
 }
 
 async function refreshKillSwitch(me) {
+  const revision = view.killSwitchRevision;
   let state = null;
   try {
     state = await api("/killswitch", "GET");
   } catch (err) {
     if (err instanceof Unauthorized && view.me === me) throw err;
   }
-  if (view.me === me) {
+  // A read started before a stop or release can return after the write.
+  if (view.me === me && view.killSwitchRevision === revision) {
     view.killSwitch = state;
     renderKillSwitch();
   }
 }
 
 async function changeKillSwitch(engaged) {
-  if (view.busy || view.changingKillSwitch || view.killSwitch?.engaged !== !engaged) return;
+  if (view.changingKillSwitch || view.killSwitch?.engaged !== !engaged) return;
   if (!(engaged ? canStopQueue() : can("tokens:write"))) return;
   if (!confirm(t(engaged ? "killswitch.confirm_stop" : "killswitch.confirm_release"))) return;
   const me = view.me;
   view.changingKillSwitch = true;
+  view.killSwitchRevision++;
   renderKillSwitch();
   try {
     const state = await api("/killswitch", "POST", { engaged });
@@ -914,7 +926,6 @@ function loadMore() {
 async function refresh() {
   if (view.busy || view.changingKillSwitch) return;
   view.busy = true;
-  renderKillSwitch();
   const q = jobListQuery();
   let killSwitch;
   try {
@@ -956,7 +967,6 @@ async function refresh() {
   } finally {
     await killSwitch?.catch(() => {});
     view.busy = false;
-    renderKillSwitch();
   }
   if (jobListQuery() !== q) return refresh();
   scheduleTimer();
