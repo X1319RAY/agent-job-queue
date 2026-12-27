@@ -614,3 +614,30 @@ test("review tree folds by root and keeps orphan rows visible", () => {
   vm.runInContext('view.expanded.add("p")', c);
   assert.deepEqual(ids(c.ordered(jobs)), ["p", "a", "f", "b"]);
 });
+
+test("agent without limit history is shown as available alongside a paused agent", () => {
+  const badges = [];
+  const box = {
+    replaceChildren() { badges.length = 0; },
+    append(badge) { badges.push(badge); },
+  };
+  const document = { addEventListener() {}, getElementById: () => box };
+  const context = vm.createContext({
+    document,
+    localStorage: { getItem: () => "ja" },
+    navigator: { language: "ja" },
+  });
+  vm.runInContext(read("i18n.js").toString(), context);
+  vm.runInContext(read("app.js").toString(), context);
+  context.el = (tag, attrs, ...children) => ({ tag, attrs, children });
+  context.renderAgents([
+    { agent: "claude", consecutive_limits: 0 },
+    { agent: "codex", paused_until: new Date(Date.now() + 3600000).toISOString(), reason: "rate limit" },
+  ]);
+  assert.equal(badges.length, 2);
+  assert.equal(badges[0].attrs.class, "agent ok");
+  assert.equal(badges[0].children[0], "Claude");
+  assert.equal(badges[0].children[1].children[0].trim(), "稼働可");
+  assert.equal(badges[1].attrs.class, "agent paused");
+  assert.equal(badges[1].attrs.title, "rate limit");
+});

@@ -1,7 +1,11 @@
 package api
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -75,5 +79,36 @@ func TestWorkerTiers(t *testing.T) {
 	_, body = call(t, srv, tokReed, "GET", "/workers", nil)
 	if w := firstWorker(t, body); fmt.Sprint(w["tiers"]) != "map[]" {
 		t.Fatalf("cleared tiers = %v", w["tiers"])
+	}
+}
+
+func TestAgentsReturnReportedAgentWithoutLimitHistory(t *testing.T) {
+	handler := policyHandler(t, filepath.Join(t.TempDir(), "jobs.db"), func(cfg string) string { return cfg }, nil)
+	report := httptest.NewRequest("PUT", "/workers/self/models",
+		strings.NewReader(`{"agents":{"claude":{"source":"static"}}}`))
+	report.Header.Set("Authorization", "Bearer "+tokWorker)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, report)
+	if w.Code != 204 {
+		t.Fatalf("report = %d %s", w.Code, w.Body)
+	}
+
+	req := httptest.NewRequest("GET", "/agents", nil)
+	req.Header.Set("Authorization", "Bearer "+tokReed)
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	code := w.Code
+	var body map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	agents, _ := body["agents"].([]any)
+	if code != 200 || len(agents) != 1 {
+		t.Fatalf("agents = %d %v", code, body)
+	}
+	a := agents[0].(map[string]any)
+	if a["agent"] != "claude" || a["paused_until"] != nil || a["reason"] != nil ||
+		a["consecutive_limits"] != float64(0) || a["updated_at"] == nil {
+		t.Fatalf("available agent = %v", a)
 	}
 }

@@ -107,3 +107,47 @@ func TestWorkerModelLists(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentsIncludeWorkerReports(t *testing.T) {
+	ctx := context.Background()
+	s, clk, _ := newTestStore(t)
+
+	job := produceJob("limited")
+	job.Agent = "codex"
+	j := mustCreate(t, s, job)
+	c := mustClaim(t, s, "dw", "codex")
+	if _, err := s.Fail(ctx, j.ID, Lease{Owner: "dw", Attempt: c.Attempt}, FailInput{
+		ErrorClass: ErrClassRateLimited, ErrorMessage: "rate limit", RetryAfter: 30 * time.Minute,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pausedAt := clk.Now()
+	if err := s.SetWorkerModels(ctx, "dw", map[string]AgentModels{
+		"claude": {Source: "static"}, "codex": {Source: "static"}, "agy": {Source: "builtin"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetWorkerModels(ctx, "dw", map[string]AgentModels{"claude": {Source: "static"}}); err != nil {
+		t.Fatal(err)
+	}
+	clk.Advance(time.Minute)
+	if err := s.SetWorkerModels(ctx, "lap", map[string]AgentModels{
+		"claude": {Source: "static"}, "codex": {Source: "static"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.Agents(ctx)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("agents = %+v, err = %v", got, err)
+	}
+	if a := got[0]; a.Agent != "claude" || a.PausedUntil != nil || a.Reason != "" ||
+		a.ConsecutiveLimits != 0 || !a.UpdatedAt.Equal(clk.Now()) {
+		t.Errorf("available agent = %+v", a)
+	}
+	if a := got[1]; a.Agent != "codex" || a.PausedUntil == nil ||
+		!a.PausedUntil.Equal(pausedAt.Add(30*time.Minute)) || a.Reason != "rate limit" ||
+		a.ConsecutiveLimits != 1 || !a.UpdatedAt.Equal(pausedAt) {
+		t.Errorf("paused agent = %+v", a)
+	}
+}

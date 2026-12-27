@@ -368,7 +368,13 @@ func (s *Store) queryEvents(ctx context.Context, query string, args ...any) ([]E
 
 func (s *Store) Agents(ctx context.Context) ([]AgentStatus, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT agent, paused_until, reason, consecutive_limits, updated_at
-		FROM agent_status ORDER BY agent`)
+		FROM agent_status
+		UNION ALL
+		SELECT wm.agent, NULL, NULL, 0, MAX(wm.reported_at)
+		FROM worker_models wm
+		WHERE NOT EXISTS (SELECT 1 FROM agent_status a WHERE a.agent = wm.agent)
+		GROUP BY wm.agent
+		ORDER BY agent`)
 	if err != nil {
 		return nil, err
 	}

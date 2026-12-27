@@ -300,6 +300,10 @@ Discord / Slack の Webhook 通知の設定([ADR-0018](adr/0018-webhook-notifica
 - `POST /notify/test`:テストの通知を送る。成功は 204、止まっていれば 409、送り先が失敗を返せば 502(URL はメッセージに入らない)。
 
 ### `GET /agents`
+ワーカーがモデル一覧を報告したエージェントと、利用上限の記録があるエージェントを、名前順に重複なく返します。
+利用上限の記録がないエージェントは稼働可として扱い、`paused_until` と `reason` を省略します。
+この場合、`consecutive_limits` は 0、`updated_at` はそのエージェントの最新のモデル一覧報告時刻です。
+
 停止理由には MCP ジョブの出力が含まれる可能性があり、由来を区別できないため、muse には全エージェントの `reason` を省略します。
 `{"agents": [{"agent","paused_until","reason","consecutive_limits","updated_at"}]}`
 
