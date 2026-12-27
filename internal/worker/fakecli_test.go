@@ -145,6 +145,12 @@ func fakeClaude(args []string) int {
 	case "is_error":
 		emit(true, "API Error: 529 overloaded")
 		return 0
+	case "permission_denied":
+		b, _ := json.Marshal(map[string]any{"type": "result", "subtype": "success", "is_error": true,
+			"result": "I was not allowed to run git push", "session_id": session,
+			"permission_denials": []any{map[string]any{"tool_name": "Bash", "tool_use_id": "t1", "tool_input": map[string]any{"command": "git push"}}}})
+		fmt.Println(string(b))
+		return 0
 	case "exit1":
 		fmt.Fprintln(os.Stderr, "boom")
 		return 1

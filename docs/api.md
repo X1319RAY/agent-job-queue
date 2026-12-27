@@ -6,14 +6,14 @@
 
 | スコープ | 許可される操作 | 想定する担当 |
 | --- | --- | --- |
-| `jobs:read` | `GET /sessions` と詳細・履歴、`GET /escalations` と `POST /escalations/{id}/resolve`(オーケストレーターと持ち主だけ)、`GET /jobs`、`GET /jobs/{id}`、`GET /jobs/{id}/events`、`GET /events`、`GET /agents`、`GET /models`、`GET /workers`、`GET /tokens`、`GET /whoami` | 人間、Muse |
+| `jobs:read` | `GET /sessions` と詳細・履歴、`GET /escalations` と `POST /escalations/{id}/resolve`(オーケストレーターと持ち主だけ)、`GET /killswitch`、`POST /killswitch`(入れるのはオーケストレーターと持ち主、解除は持ち主だけ)、`GET /jobs`、`GET /jobs/{id}`、`GET /jobs/{id}/events`、`GET /events`、`GET /agents`、`GET /models`、`GET /workers`、`GET /tokens`、`GET /whoami` | 人間、Muse |
 | `jobs:create` | セッションの変更、`POST /jobs`(`queued`。`require_approval` で承認待ちにもできる) | 人間、自分の AI(Muse など) |
 | `jobs:propose` | `POST /jobs`(常に `awaiting_approval`)。セッションの変更はできない | 承認を挟みたい依頼主 |
 | `jobs:approve` | `POST /jobs/{id}/approve` | 人間、上限付きの代理承認者 |
 | `jobs:cancel` | `POST /jobs/{id}/cancel` | 人間 |
 | `models:write` | `PUT /models`、`PUT /workers/{name}/tiers` | 対応表を管理する人間 |
 | `worker` | claim、heartbeat、complete、fail、`PUT /workers/self/models` | ワーカー |
-| `tokens:write` | `POST /tokens`、`PUT /tokens/{name}/display-name`、`GET`・`PUT /notify`、`POST /notify/test`、push の印のあるジョブの承認 | 持ち主(reed)だけ。AI には付けない |
+| `tokens:write` | `POST /tokens`、`PUT /tokens/{name}/display-name`、`GET`・`PUT /notify`、`POST /notify/test`、push の印のあるジョブの承認、キルスイッチの解除 | 持ち主(reed)だけ。AI には付けない |
 
 トークンファイルのトップレベルには `"version":1` が必須。版なし・未対応版・null・重複キー・同じ sha256 の別名登録は拒否する。[旧設定の移行手順](operations.md#トークン設定の移行)を参照。
 `jobs:approve` には `approve_limits` または `"approve_unlimited":true` の片方だけが必須。無制限でも自己承認は禁止。
@@ -312,13 +312,21 @@ Discord / Slack の Webhook 通知の設定([ADR-0018](adr/0018-webhook-notifica
 | `lease_expired` | リース切れで dead になった | 同上 |
 | `rate_limited` | CLI が使用量の上限を返した | `agent`、`paused_until` |
 | `review_escalated` | ワークフローが要判断になった(ルートジョブ) | なし |
+| `budget_exceeded` | ワークフローの予算を使い切り、キューがジョブを止めた(ルートジョブ。[設計](design.md#予算とキルスイッチ)) | `limit`(`runtime`・`claims`・`same_cause`)、`used`、`max`(実行時間は秒)、`agent`、`same_cause` では `error_class` |
 
 `detail` に自由文は入らない。同じジョブ・同じ理由で開いている上申があれば、新しくは作らない。
+エラーの種類には `permission_denied`(CLI がツールを拒否した。再試行しない)と `budget_exceeded` も入る。
 
 ### `POST /escalations/{id}/resolve`(オーケストレーターと持ち主)
 
 `{"action": "close" | "forward", "note": "500 字以内(任意)"}`。`close` は片付け(`state=resolved`)、`forward` はユーザーに渡す(開いたまま `forwarded=true`)。
 解決済みは 409、無い ID は 404。CLI: `ajq escalation list` と `ajq escalation resolve ID --action close|forward [--note TEXT]`。
+
+### `GET /killswitch`(jobs:read)、`POST /killswitch`
+
+キュー全体の緊急停止([設計](design.md#予算とキルスイッチ))。応答はどちらも `{"engaged": true, "changed_by": "muse", "changed_at": "..."}`(一度も操作していなければ `{"engaged": false}`)。
+
+`POST` の本文は `{"engaged": true | false}`。入れる(`true`)のはオーケストレーターと持ち主(`tokens:write`)、解除する(`false`)のは持ち主だけ。それ以外は 403、`engaged` が無ければ 400。入れると実行中のジョブをすべて取り消し、解除するまで claim は 204 を返す。キュー中のジョブはそのまま残る。
 
 ## Job の表現
 

@@ -72,6 +72,10 @@ const (
 	// ErrClassDirtyOverlap means a job marked commit changed a file that
 	// already had someone else's uncommitted changes. It is never retried.
 	ErrClassDirtyOverlap = "dirty_overlap"
+	// ErrClassPermissionDenied means the CLI refused tools the job needed
+	// (Claude's permission_denials). The same prompt with the same
+	// permissions is refused again, so it is never retried.
+	ErrClassPermissionDenied = "permission_denied"
 )
 
 // MaxRateLimitRequeues is how many rate_limited failures of one job requeue it

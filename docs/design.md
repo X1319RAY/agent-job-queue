@@ -49,7 +49,7 @@ ajq worker ── adapter ── claude / codex / agy(子プロセス)
 ### job_events
 
 状態の変化をすべて記録する追記専用の表。UPDATE と DELETE はトリガーで拒否する。
-主な `type`: `created`, `approved`, `claimed`, `started`, `completed`, `failed`, `lease_expired`, `cancelled`, `review_status`。
+主な `type`: `created`, `approved`, `claimed`, `started`, `completed`, `failed`, `lease_expired`, `cancelled`, `budget_exceeded`, `review_status`。
 
 ### agent_status
 
@@ -61,6 +61,7 @@ ajq worker ── adapter ── claude / codex / agy(子プロセス)
 - `escalations`:キューが自分では決められないこと(dead、使用量の上限、レビューの要判断)。移行 0010。詳細は列挙値だけ。オーケストレーターが閉じるかユーザーに渡す([ADR-0015](adr/0015-orchestrator-and-escalations.md))。
 - `job_ops`:ジョブの構造化した印(`push`、`commit`)。移行 0011。二度適用しても安全なように、`jobs` の列ではなく別の表にした([ADR-0016](adr/0016-push-jobs.md)、[ADR-0017](adr/0017-worker-commits.md))。
 - `notify_sent`:Webhook に送った通知(1 件 1 回)。移行 0012([ADR-0018](adr/0018-webhook-notifications.md))。
+- `kill_switch`:キュー全体の緊急停止(1 行、`id=1`)。移行 0013。下の「予算とキルスイッチ」。
 
 ### session_owners
 
@@ -79,6 +80,22 @@ CLI セッションIDごとの所有者(始めた主体)。移行 0008 で追加
   - ワークフローの子ジョブ: 冪等キーを `<root>:review:<n>`、`<root>:fix:<n>` に固定する。
 - **試行回数を消費しない失敗**: `rate_limited` と `session_busy` は、`attempt` を戻す代わりに `max_attempts` を1増やす(`attempt` をフェンシングに使うため、減らさない)。`rate_limited` で試行を消費せずに再試行できるのは、1ジョブにつき `MaxRateLimitRequeues`(5)回まで。それを超えた分は `rate_limit_exhausted` として通常の失敗になり、担当も止めない。`rate_limited` かどうかは CLI 自身のエラー(stderr、codex のエラーイベント、agy の `error`)だけで判定し、モデルの応答(claude の `result`、agy の `response`)は見ない。
 - **リース期限切れ**も1回の試行として数える。上限に達していれば `dead`。
+
+## 予算とキルスイッチ
+
+[ADR-0019](adr/0019-workflow-budget-and-kill-switch.md)。実装は `internal/store/budget.go`、`internal/store/killswitch.go`。
+
+**ワークフローの予算**:1 つのワークフロー(ルートジョブと、その review・fix)が使える量に上限を置く。超えたらキューがジョブを止めて `dead`(`error_class=budget_exceeded`、再試行しない)にし、ルートに上申 `budget_exceeded` を作る。ルートの `review_status` は escalated になる。上限はサーバーの起動フラグで決める(0 でその上限なし)。
+
+| 上限 | フラグ(既定) | 数え方 | 判定する時点 |
+| --- | --- | --- | --- |
+| 実行時間 | `--budget-runtime`(60 分) | 全試行の `claimed` から、その試行の終わり(`completed`、`failed`、`lease_expired`、`cancelled`、`budget_exceeded`)までの合計。承認待ち・キュー・バックオフの時間は数えない | claim の前と heartbeat。heartbeat で超えたら 409 を返し、ワーカーは CLI を止める |
+| claim の回数 | `--budget-claims`(6) | ワークフローのジョブが claim された回数。`rate_limited`・`session_busy` で終わった試行は数えない | claim の前。超えたジョブは渡さずに止め、次のジョブを探す |
+| 同じ原因 | `--budget-same-cause`(2) | 同じ `error_class` の失敗の回数。`rate_limited`・`session_busy` は数えない | fail のとき。再試行に戻すはずの失敗が上限に達したら、`dead` にする |
+
+上申の `detail` は `limit`(`runtime`、`claims`、`same_cause`)、`used`、`max`(実行時間は秒)、`agent`、同じ原因では `error_class`。同じ原因で止めたときは、エラーの種類の上申の代わりにこの上申を作る。
+
+**キルスイッチ**:オーケストレーターか持ち主(`tokens:write`)が入れると、実行中のジョブをすべて取り消し(ワーカーは次の heartbeat の 409 で CLI を止める)、以後の claim は何も返さない。キュー中のジョブはキューに残り、解除すると再び実行される。止めるのは常に安全なのでオーケストレーターにも許し、解除は持ち主だけにする。
 
 ## レビュー・修正ループ
 
@@ -151,7 +168,9 @@ review と fix のジョブは、ルートの `title`(一覧に出る1行の説�
 | `lease_expired` | 回収処理が設定する | する |
 | `dirty_overlap` | commit の印のあるジョブが、開始時にすでに変更があったファイルを変えた。コミットせずに `dead` にする | する(再試行しない) |
 | `commit_failed` | commit の印のあるジョブで、作業ディレクトリが git のリポジトリでない、または git の操作に失敗した | する |
-| `protected_path_modified` | `workspace_write` のジョブが、後でサンドボックスの外で実行されるファイル(CLI の設定・フック、git のフックなど)を変えた。再試行せずに `dead` にし、ワーカーは claim を止める([運用](operations.md#保護するファイルh-1)) | する(再試行しない) |
+| `protected_path_modified` | `workspace_write` のジョブが、後でサンドボックスの外で実行されるファイル(CLI の設定・フック、git のフックなど)を変えた(block。ワーカーは claim を止める)、またはエージェントの規則(`AGENTS.md`、`CLAUDE.md`)を変えた(fail。ワーカーは claim を続ける)。再試行せずに `dead` にする([運用](operations.md#保護するファイルh-1)) | する(再試行しない) |
+| `permission_denied` | 失敗した Claude の実行で、CLI がツールを拒否した(結果の `permission_denials` が空でない)。同じ依頼と権限では再び拒否されるので `dead` にする。使用量の上限が同時に出ていれば `rate_limited` を優先する。成功した実行の拒否は結果の `details.permission_denials` に残すだけ | する(再試行しない) |
+| `budget_exceeded` | ワークフローの予算を使い切った(上の「予算とキルスイッチ」)。サーバーが設定する | する(再試行しない) |
 
 ## 会話層を後から足すとき
 

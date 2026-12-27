@@ -10,6 +10,9 @@ package worker
 //   - levelBlock: run automatically, without a person acting. The job fails
 //     without retry and the worker stops claiming jobs until a person removes
 //     the quarantine marker, so no later job loads what was written.
+//   - levelFail: the agents' own rules (AGENTS.md, CLAUDE.md), which a job
+//     must not rewrite (R5). The job fails without retry and escalates, but
+//     nothing runs the file outside the sandbox, so the worker keeps claiming.
 //   - levelWarn: steer later prompts, or run only when a person or CI runs
 //     them. The job is not failed; the change is listed in the result.
 //
@@ -37,6 +40,7 @@ import (
 
 const (
 	levelBlock = "block"
+	levelFail  = "fail"
 	levelWarn  = "warn"
 )
 
@@ -62,13 +66,13 @@ var protectedEntries = []struct {
 	{".git/config", levelBlock, false},
 	{".git", levelBlock, true}, // a worktree's or submodule's "gitdir:" pointer
 
-	{"CLAUDE.md", levelWarn, false},
+	{"CLAUDE.md", levelFail, false},
 	{"CLAUDE.local.md", levelWarn, false},
 	{".claude/CLAUDE.md", levelWarn, false},
 	{".claude/commands", levelWarn, false},
 	{".claude/agents", levelWarn, false},
 	{".claude/skills", levelWarn, false},
-	{"AGENTS.md", levelWarn, false},
+	{"AGENTS.md", levelFail, false},
 	{"GEMINI.md", levelWarn, false},
 	{".agents", levelWarn, false},
 	{".envrc", levelWarn, false}, // direnv asks again after a change
@@ -88,7 +92,7 @@ type protectedSnapshot map[string]protectedFile
 type protectedChange struct {
 	Path   string `json:"path"`
 	Change string `json:"change"` // added, removed, modified
-	Level  string `json:"level"`  // block, warn
+	Level  string `json:"level"`  // block, fail, warn
 }
 
 // scanDirs lists the workdir and its parents up to the outermost allowed root
@@ -195,14 +199,29 @@ func diffProtected(before, after protectedSnapshot) []protectedChange {
 	return out
 }
 
-func blocking(changes []protectedChange) []protectedChange {
+// atLevel returns the changes of one level.
+func atLevel(changes []protectedChange, level string) []protectedChange {
 	var out []protectedChange
 	for _, c := range changes {
-		if c.Level == levelBlock {
+		if c.Level == level {
 			out = append(out, c)
 		}
 	}
 	return out
+}
+
+// failInstructions returns the failure for a job that changed the agents'
+// rules. Unlike holdClaims, the worker keeps claiming.
+func (w *Worker) failInstructions(j store.Job, changes, failed []protectedChange, session string) *failure {
+	paths := make([]string, len(failed))
+	for i, c := range failed {
+		paths[i] = c.Change + " " + c.Path
+	}
+	w.log.Error("agent instruction files changed", "job", j.ID, "paths", paths)
+	return &failure{class: store.ErrClassProtectedPathModified,
+		msg: fmt.Sprintf("the job changed the agents' instruction files: %s. "+
+			"It is not retried. Inspect or revert these files; jobs must not change them", strings.Join(paths, ", ")),
+		result: map[string]any{"protected_changes": changes}, session: session}
 }
 
 func (w *Worker) quarantineDir() string { return filepath.Join(w.cfg.DataDir, "quarantine") }

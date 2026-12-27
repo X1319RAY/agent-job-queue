@@ -141,6 +141,9 @@ type claudeResult struct {
 	NumTurns     int                        `json:"num_turns"`
 	DurationMS   int64                      `json:"duration_ms"`
 	TotalCostUSD *float64                   `json:"total_cost_usd"`
+	// UNVERIFIED (U-PD): the shape of each entry (tool_name, tool_use_id,
+	// tool_input). Only the count and tool_name are relied on.
+	PermissionDenials []any `json:"permission_denials"`
 }
 
 // parseClaudeJSON reads the final result object. It accepts either one JSON
@@ -178,6 +181,9 @@ func (c *Claude) Parse(r Run, exitCode int, stdout, stderr, _ []byte) Result {
 	if res.TotalCostUSD != nil {
 		out.Details["total_cost_usd"] = *res.TotalCostUSD
 	}
+	if len(res.PermissionDenials) > 0 {
+		out.Details["permission_denials"] = res.PermissionDenials
+	}
 	// Only the CLI's own stderr is checked: res.Result is the model's answer,
 	// which a job can make say anything (M-4).
 	// UNVERIFIED: claude reports usage limits on stderr, not only in result (U2).
@@ -197,10 +203,30 @@ func (c *Claude) Parse(r Run, exitCode int, stdout, stderr, _ []byte) Result {
 		out.OK = true
 		return out
 	}
-	if exitCode != 0 && r.Job.Mode == store.ModeResume && matchesAny(c.missing, string(stderr), res.Result) {
+	switch {
+	case exitCode != 0 && r.Job.Mode == store.ModeResume && matchesAny(c.missing, string(stderr), res.Result):
 		out.ErrorClass = store.ErrClassSessionNotFound
-	} else if limited {
+	case limited:
 		out.ErrorClass = store.ErrClassRateLimited
+	case len(res.PermissionDenials) > 0:
+		// A failed run that was refused tools: retrying is refused again.
+		out.ErrorClass = store.ErrClassPermissionDenied
+		out.Message = "the CLI refused tools: " + strings.Join(deniedTools(res.PermissionDenials), ", ") + " | " + out.Message
+	}
+	return out
+}
+
+// deniedTools lists the tool_name of each permission denial, or "?" when an
+// entry has none.
+func deniedTools(denials []any) []string {
+	out := make([]string, len(denials))
+	for i, d := range denials {
+		out[i] = "?"
+		if m, ok := d.(map[string]any); ok {
+			if name, ok := m["tool_name"].(string); ok && name != "" {
+				out[i] = name
+			}
+		}
 	}
 	return out
 }

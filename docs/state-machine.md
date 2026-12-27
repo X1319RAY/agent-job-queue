@@ -26,12 +26,15 @@ awaiting_approval ──────► queued ◄──────────
 | → `awaiting_approval` | 登録 | `require_approval=true`、`jobs:propose` だけを持つトークン、または他人の CLI セッションやレーンを続けるジョブ(持ち主を除く。[API 仕様](api.md)の `POST /jobs`) |
 | → `queued` | 登録 | 上記以外 |
 | `awaiting_approval` → `queued` | `POST /jobs/{id}/approve` | `jobs:approve` |
-| `queued` → `running` | `POST /jobs/claim` | `not_before` を過ぎている、担当が一時停止中でない、固定先のワーカーである、同じセッションが実行中でない |
+| `queued` → `running` | `POST /jobs/claim` | キルスイッチが入っていない、`not_before` を過ぎている、担当が一時停止中でない、固定先のワーカーである、同じセッションが実行中でない、ワークフローの予算が残っている |
+| `queued` → `dead` | `POST /jobs/claim` | ワークフローの実行時間か claim の回数の予算を使い切った(`error_class=budget_exceeded`。上申 `budget_exceeded`) |
 | `running` → `succeeded` | complete | リースを持つ試行から、期限内 |
 | `running` → `queued` | fail | `attempt < max_attempts`。`not_before = now + 30s × 2^(attempt-1)`(上限 10 分) |
 | `running` → `queued` | fail(`rate_limited`) | 試行を消費しない(`max_attempts+1`)。担当を一時停止し、明けるまで待つ。同じジョブで `MaxRateLimitRequeues`(5)回を超えたら `rate_limit_exhausted` に置き換え、通常の失敗として扱う |
 | `running` → `queued` | fail(`session_busy`) | 試行を消費しない。30 秒待つ |
-| `running` → `dead` | fail | `attempt ≥ max_attempts`、または `error_class=protected_path_modified`(再試行しない) |
+| `running` → `dead` | fail | `attempt ≥ max_attempts`、または `error_class` が `protected_path_modified`・`dirty_overlap`・`permission_denied`(再試行しない)、またはワークフローの同じ原因の失敗が予算に達した(上申 `budget_exceeded`) |
+| `running` → `dead` | heartbeat | ワークフローの実行時間の予算を使い切った(`budget_exceeded`。heartbeat は 409) |
+| `running` → `cancelled` | `POST /killswitch {"engaged":true}` | 実行中のジョブをすべて取り消す |
 | `running` → `queued` / `dead` | リース期限切れ(claim 時、または `ajq reap`) | `attempt` と `max_attempts` の比較による |
 | 終了していない状態 → `cancelled` | `POST /jobs/{id}/cancel` | ルートを取り消すと、終わっていない子ジョブも取り消す |
 

@@ -81,6 +81,11 @@ ajq server --db /var/lib/ajq/ajq.db --tokens /etc/ajq/tokens.json --listen 100.x
 
 - `--listen` の既定は `127.0.0.1:8080` です。Tailscale のIP(`tailscale ip -4`)を指定して、**tailnet の内側だけで**待ち受けます。`0.0.0.0` は使いません。
 - `--lease` の既定は 2 分です。ワーカーの `heartbeat_seconds` は、その 1/4 程度(30 秒)にします。
+- ワークフロー(ルートジョブと、その review・fix)ごとの予算は、既定で有効です。超えるとキューがジョブを止めて `dead`(`budget_exceeded`)にし、上申を作ります([設計](design.md#予算とキルスイッチ))。
+  - `--budget-runtime`(既定 60 分):全試行の実行時間の合計。
+  - `--budget-claims`(既定 6):claim の回数。`rate_limited`・`session_busy` は数えません。
+  - `--budget-same-cause`(既定 2):同じ `error_class` の失敗の回数。
+  - 0 でその上限を外します。長い作業を流すときは、systemd の上書き設定で `ExecStart` にフラグを足します。
 - DB は WAL モードです。バックアップは `sqlite3 ajq.db ".backup backup.db"` で取ります(`-wal` ファイルを含めた整合が取れます)。
 - `--notify-file`(環境変数 `AJQ_NOTIFY_FILE`)は、Discord / Slack の Webhook 通知の設定ファイルです。既定は tokens ファイルと同じディレクトリの `notify.json` です。無ければ通知は止まっています。
   - 設定は画面の「トークン」→「通知」から、持ち主のトークンで行います。サーバーがこのファイルを 0600 で書くので、そのディレクトリにサーバーの書き込み権限が要ります。
@@ -91,6 +96,20 @@ ajq server --db /var/lib/ajq/ajq.db --tokens /etc/ajq/tokens.json --listen 100.x
 - tokens.json で、オーケストレーターにする AI のトークンに `"role": "orchestrator"` を足し、サーバーを再起動します。`jobs:read` が要ります。mcp のトークンには付けられません。
 - オーケストレーターは `ajq escalation list --state open --forwarded false` で上申を読み、新しいジョブを積んでから `ajq escalation resolve ID --action close`、ユーザーの判断が要るものは `--action forward` にします([ADR-0015](adr/0015-orchestrator-and-escalations.md))。
 - 役割を与えても、承認の権限は増えません。承認させるには、別に `jobs:approve` が要ります。push の印のあるジョブは、持ち主しか承認できません。
+
+### キルスイッチ
+
+ジョブが暴走したときに、キュー全体を止めます。オーケストレーターと持ち主(`tokens:write`)が入れられ、解除は持ち主だけです。
+
+```bash
+curl -sS -H "Authorization: Bearer $(cat <トークンファイル>)" -X POST -d '{"engaged":true}' http://<サーバー>:8080/killswitch   # 止める
+curl -sS -H "Authorization: Bearer $(cat <トークンファイル>)" http://<サーバー>:8080/killswitch                            # 状態
+curl -sS -H "Authorization: Bearer $(cat <持ち主のトークンファイル>)" -X POST -d '{"engaged":false}' http://<サーバー>:8080/killswitch  # 解除
+```
+
+- 入れると、実行中のジョブはすべて `cancelled` になり、ワーカーは次の heartbeat で CLI を止めます。以後の claim は何も返しません。
+- キュー中・承認待ちのジョブはそのまま残り、解除すると実行が再開します。不要なものは解除の前に取り消します。
+- 状態は DB に残るので、サーバーを再起動しても入ったままです。
 
 ### systemd
 
@@ -432,13 +451,16 @@ AJQ 本体と HTTP の待ち受けには手を入れていないので、元の 
 | 段階 | 対象 | 変わっていたとき |
 | --- | --- | --- |
 | block(人の操作なしで実行される) | `.claude/settings.json`、`.claude/settings.local.json`、`.claude/hooks/`、`.mcp.json`、`.codex/config.toml`、`.gemini/settings.json`、`.vscode/settings.json`、`.vscode/tasks.json`、`.git/hooks/`、`.git/config`、`.git`(ファイルのとき) | ジョブを `protected_path_modified` で失敗させ、再試行せずに `dead` にする。ワーカーは `<data_dir>/quarantine/` に印を書き、**印がある間はジョブを claim しない**(read_only も) |
-| warn(以後のプロンプトを左右する、または人や CI が実行する) | `CLAUDE.md`、`CLAUDE.local.md`、`.claude/CLAUDE.md`、`.claude/commands/`、`.claude/agents/`、`.claude/skills/`、`AGENTS.md`、`GEMINI.md`、`.agents/`、`.envrc`、`.github/workflows/`、`.husky/`、`.githooks/`、`.pre-commit-config.yaml`、`Makefile`、`package.json` | ジョブは失敗させない。結果の `protected_changes` に `{"path","change","level"}` の一覧が入る |
+| fail(エージェントの規則。ジョブに書き換えさせない) | 作業ディレクトリと親の `AGENTS.md`、`CLAUDE.md` | ジョブを `protected_path_modified` で失敗させ、再試行せずに `dead` にし、上申を作る。サンドボックスの外で実行されるものではないので、ワーカーは claim を続ける |
+| warn(以後のプロンプトを左右する、または人や CI が実行する) | `CLAUDE.local.md`、`.claude/CLAUDE.md`、`.claude/commands/`、`.claude/agents/`、`.claude/skills/`、`GEMINI.md`、`.agents/`、`.envrc`、`.github/workflows/`、`.husky/`、`.githooks/`、`.pre-commit-config.yaml`、`Makefile`、`package.json` | ジョブは失敗させない。結果の `protected_changes` に `{"path","change","level"}` の一覧が入る |
 
 止まったときの手順:
 
 1. ジョブの `error_message` か、印のファイル(`<data_dir>/quarantine/*.json`)で、変わったファイルを確かめる。
 2. 中身を確かめ、意図しないものなら元に戻す(`git diff` / `git checkout -- <path>`。`.git/hooks` と `.git/config` は git の管理外なので手で確かめる)。**確かめ終わるまで、その作業ディレクトリで Claude などの CLI を開かない**(フックが動きます)。
 3. 印のファイルを消す。ワーカーは次の poll から claim を再開します(再起動は不要)。
+
+fail(`AGENTS.md`、`CLAUDE.md`)で止まったときは印は書かれません。`error_message` に出たファイルを確かめて、意図しない変更なら元に戻します。規則を変えたいときは、人が直接編集します。
 
 意図して設定を変えたいとき(権限を足すなど)は、ジョブにさせずに人が直接編集してください。warn のファイルの変更も、レビューやマージの前に `protected_changes` を見て確かめてください。
 

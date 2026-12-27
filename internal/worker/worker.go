@@ -361,12 +361,17 @@ func (w *Worker) execute(ctx context.Context, j store.Job, attemptDir, finalDir,
 	if scan != nil {
 		changes = diffProtected(before, snapshotProtected(scan))
 	}
-	if blocked := blocking(changes); len(blocked) > 0 {
-		f := w.holdClaims(j, changes, blocked, sessionID)
+	var pf *failure
+	if blocked := atLevel(changes, levelBlock); len(blocked) > 0 {
+		pf = w.holdClaims(j, changes, blocked, sessionID)
+	} else if failed := atLevel(changes, levelFail); len(failed) > 0 {
+		pf = w.failInstructions(j, changes, failed, sessionID)
+	}
+	if pf != nil {
 		if errors.Is(context.Cause(timeoutCtx), errLeaseLost) {
 			return nil, nil, true
 		}
-		return nil, f, false
+		return nil, pf, false
 	}
 	result, f, leaseLost := w.evaluate(ctx, timeoutCtx, j, ad, run, pr, sessionID, artDir, finalDir, logDir)
 	if commit && f == nil && !leaseLost && result != nil {

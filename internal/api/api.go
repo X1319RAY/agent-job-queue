@@ -67,6 +67,8 @@ func NewWithNotify(st *store.Store, tokens *auth.TokenStore, logger *slog.Logger
 	mux.HandleFunc("PUT /workers/{name}/tiers", s.authed(s.workerTiers, auth.ScopeModelsWrite))
 	mux.HandleFunc("GET /escalations", s.authed(s.listEscalations, auth.ScopeRead))
 	mux.HandleFunc("POST /escalations/{id}/resolve", s.authed(s.resolveEscalation, auth.ScopeRead))
+	mux.HandleFunc("GET /killswitch", s.authed(s.getKillSwitch, auth.ScopeRead))
+	mux.HandleFunc("POST /killswitch", s.authed(s.setKillSwitch, auth.ScopeRead))
 	s.notifyRoutes(mux)
 	s.sessionRoutes(mux)
 	return mux

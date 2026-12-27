@@ -133,6 +133,7 @@ func cmdServer(args []string, logger *slog.Logger) error {
 	tokens := fs.String("tokens", envOr("AJQ_TOKENS_FILE", "tokens.json"), "tokens file (hashes only)")
 	lease := fs.Duration("lease", 2*time.Minute, "lease length granted by claim and heartbeat")
 	notifyFile := fs.String("notify-file", envOr("AJQ_NOTIFY_FILE", ""), "webhook setting file (0600; default notify.json next to the tokens file)")
+	budget := budgetFlags(fs)
 	fs.Parse(args)
 	if *notifyFile == "" {
 		*notifyFile = filepath.Join(filepath.Dir(*tokens), "notify.json")
@@ -142,7 +143,7 @@ func cmdServer(args []string, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	st, err := store.Open(*db, store.Options{Lease: *lease, IsWorker: ts.IsWorker, Route: ts.Route})
+	st, err := store.Open(*db, store.Options{Lease: *lease, IsWorker: ts.IsWorker, Route: ts.Route, Budget: budget()})
 	if err != nil {
 		return err
 	}
@@ -167,6 +168,17 @@ func cmdServer(args []string, logger *slog.Logger) error {
 		return err
 	}
 	return nil
+}
+
+// budgetFlags registers the per-workflow budget (Q8) and returns a function
+// that reads it after parsing. 0 removes a limit.
+func budgetFlags(fs *flag.FlagSet) func() store.Budget {
+	runtime := fs.Duration("budget-runtime", 60*time.Minute, "total running time of one workflow's attempts before it is stopped and escalated (0: no limit)")
+	claims := fs.Int("budget-claims", 6, "claims of one workflow's jobs before it is stopped and escalated; rate_limited and session_busy are free (0: no limit)")
+	sameCause := fs.Int("budget-same-cause", 2, "failures with the same error class in one workflow before it is stopped and escalated (0: no limit)")
+	return func() store.Budget {
+		return store.Budget{MaxRuntime: *runtime, MaxClaims: *claims, MaxSameCause: *sameCause}
+	}
 }
 
 func cmdReap(args []string, logger *slog.Logger) error {

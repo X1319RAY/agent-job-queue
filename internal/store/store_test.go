@@ -431,6 +431,28 @@ func TestProtectedPathModifiedIsNotRetried(t *testing.T) {
 	}
 }
 
+// A job the CLI refused a tool to is not retried: the same prompt with the
+// same permissions is refused again. It escalates like any dead job.
+func TestPermissionDeniedIsNotRetried(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	nj := produceJob("k")
+	nj.MaxAttempts = 3
+	j := mustCreate(t, s, nj)
+	c := mustClaim(t, s, "w")
+	got, err := s.Fail(ctx, j.ID, Lease{Owner: "w", Attempt: c.Attempt}, FailInput{ErrorClass: ErrClassPermissionDenied, ErrorMessage: "Bash"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != StateDead || got.ErrorClass != ErrClassPermissionDenied {
+		t.Fatalf("state=%s class=%s, want dead/%s", got.State, got.ErrorClass, ErrClassPermissionDenied)
+	}
+	es, err := s.ListEscalations(ctx, EscalationFilter{})
+	if err != nil || len(es) != 1 || es[0].Reason != ErrClassPermissionDenied {
+		t.Fatalf("escalations = %+v, %v", es, err)
+	}
+}
+
 // A job that keeps reporting rate_limited gets only MaxRateLimitRequeues free
 // requeues; then it is an ordinary failure that does not pause the agent.
 func TestRateLimitRequeuesAreCapped(t *testing.T) {

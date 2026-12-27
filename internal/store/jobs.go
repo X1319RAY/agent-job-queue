@@ -549,9 +549,24 @@ func (s *Store) ClaimFor(ctx context.Context, worker string, f ClaimFilter) (*Jo
 		if _, err := s.reapTx(ctx, tx, now); err != nil {
 			return err
 		}
-		id, err := nextClaimable(ctx, tx, now, worker, agents, roots, f.Permissions, slices.Contains(f.Features, "session_lanes"))
-		if err != nil || id == "" {
+		if stop, err := killSwitchEngaged(ctx, tx); err != nil || stop {
 			return err
+		}
+		var id string
+		for {
+			var err error
+			id, err = nextClaimable(ctx, tx, now, worker, agents, roots, f.Permissions, slices.Contains(f.Features, "session_lanes"))
+			if err != nil || id == "" {
+				return err
+			}
+			// A job whose workflow has used up its budget is stopped instead of run.
+			over, err := s.budgetSpent(ctx, tx, now, id, true)
+			if err != nil {
+				return err
+			}
+			if !over {
+				break
+			}
 		}
 		if ok, e := bindLane(ctx, tx, now, id, worker); e != nil || !ok {
 			return e
@@ -663,6 +678,7 @@ func (s *Store) Heartbeat(ctx context.Context, id string, l Lease, in HeartbeatI
 		return Job{}, err
 	}
 	var out Job
+	stopped := false
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		j, err := getJob(ctx, tx, id)
 		if err != nil {
@@ -670,6 +686,11 @@ func (s *Store) Heartbeat(ctx context.Context, id string, l Lease, in HeartbeatI
 		}
 		now := s.now()
 		if err := checkLease(j, l, now); err != nil {
+			return err
+		}
+		// Out of running time: stop the job here. The worker sees the lost
+		// lease and stops the CLI.
+		if stopped, err = s.budgetSpent(ctx, tx, now, id, false); err != nil || stopped {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET lease_until = ?, updated_at = ?,
@@ -694,6 +715,9 @@ func (s *Store) Heartbeat(ctx context.Context, id string, l Lease, in HeartbeatI
 		out, err = getJob(ctx, tx, id)
 		return err
 	})
+	if err == nil && stopped {
+		return Job{}, fmt.Errorf("%w: job %s ran out of its workflow budget", ErrLeaseMismatch, id)
+	}
 	return out, err
 }
 
@@ -815,10 +839,24 @@ func (s *Store) Fail(ctx context.Context, id string, l Lease, in FailInput) (Job
 			maxAttempts, to, notBefore = j.MaxAttempts+1, StateQueued, now+(30*time.Second).Milliseconds()
 		default:
 			if j.Attempt >= j.MaxAttempts || in.ErrorClass == ErrClassProtectedPathModified || in.ErrorClass == ErrClassDirtyOverlap ||
+				in.ErrorClass == ErrClassPermissionDenied ||
 				(j.LaneOp == "handoff" && in.ErrorClass == ErrClassSessionNotFound) {
 				to = StateDead
 			} else {
 				to, notBefore = StateQueued, now+s.backoff(j.Attempt).Milliseconds()
+			}
+		}
+		// The same cause failing again in the workflow stops it (Q8 budget).
+		var sameCause *overBudget
+		if max := s.opts.Budget.MaxSameCause; max > 0 && to == StateQueued &&
+			in.ErrorClass != ErrClassRateLimited && in.ErrorClass != ErrClassSessionBusy {
+			u, err := budgetUsage(ctx, tx, now, rootOf(j))
+			if err != nil {
+				return err
+			}
+			if n := u.SameCause[in.ErrorClass] + 1; n >= max {
+				sameCause = &overBudget{limit: BudgetSameCause, used: int64(n), max: int64(max), errorClass: in.ErrorClass}
+				to, notBefore = StateDead, nil
 			}
 		}
 		var finished any
@@ -841,6 +879,13 @@ func (s *Store) Fail(ctx context.Context, id string, l Lease, in FailInput) (Job
 			return err
 		}
 		switch {
+		case sameCause != nil:
+			// The budget escalation replaces the one for the error class.
+			if err := escalateBudget(ctx, tx, now, j, *sameCause); err != nil {
+				return err
+			}
+			out, err = getJob(ctx, tx, id)
+			return err
 		case in.ErrorClass == ErrClassRateLimited:
 			if err := addEscalation(ctx, tx, now, j.ID, ErrClassRateLimited, map[string]any{
 				"agent": j.Agent, "paused_until": time.UnixMilli(notBefore.(int64)).UTC().Format(time.RFC3339)}); err != nil {

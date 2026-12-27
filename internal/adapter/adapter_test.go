@@ -144,6 +144,38 @@ func TestClaudeParse(t *testing.T) {
 	}
 }
 
+// A failed run with tools the CLI refused is classified permission_denied; a
+// successful run keeps the refusals in the details only.
+func TestClaudeParsePermissionDenials(t *testing.T) {
+	c := NewClaude(ClaudeConfig{})
+	r := Run{Job: job(store.PermReadOnly, store.ModeNew)}
+	denials := `"permission_denials":[{"tool_name":"Bash","tool_use_id":"t1","tool_input":{"command":"git push"}}]`
+	failed := c.Parse(r, 0, []byte(`{"type":"result","subtype":"success","is_error":true,"result":"I could not run git push","session_id":"s1",`+denials+`}`), nil, nil)
+	if failed.OK || failed.ErrorClass != store.ErrClassPermissionDenied || !strings.Contains(failed.Message, "Bash") {
+		t.Fatalf("failed with denials: %+v", failed)
+	}
+	if d, ok := failed.Details["permission_denials"].([]any); !ok || len(d) != 1 {
+		t.Fatalf("details: %+v", failed.Details)
+	}
+	exit := c.Parse(r, 1, []byte(`{"type":"result","is_error":true,"result":"x",`+denials+`}`), []byte("boom"), nil)
+	if exit.OK || exit.ErrorClass != store.ErrClassPermissionDenied {
+		t.Fatalf("nonzero exit with denials: %+v", exit)
+	}
+	// A usage limit wins: the run stopped because of the limit.
+	limit := c.Parse(r, 1, []byte(`{"type":"result","is_error":true,"result":"x",`+denials+`}`), []byte("Claude AI usage limit reached|1766300000"), nil)
+	if limit.ErrorClass != store.ErrClassRateLimited {
+		t.Fatalf("rate limit with denials: %+v", limit)
+	}
+	ok := c.Parse(r, 0, []byte(`{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"s1",`+denials+`}`), nil, nil)
+	if !ok.OK || ok.Details["permission_denials"] == nil {
+		t.Fatalf("success with denials: %+v", ok)
+	}
+	empty := c.Parse(r, 0, []byte(`{"type":"result","is_error":true,"result":"x","permission_denials":[]}`), nil, nil)
+	if empty.ErrorClass != "agent_error" {
+		t.Fatalf("empty denials: %+v", empty)
+	}
+}
+
 func TestCodexNew(t *testing.T) {
 	c := NewCodex(CodexConfig{})
 	j := job(store.PermReadOnly, store.ModeNew)

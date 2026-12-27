@@ -37,6 +37,8 @@ type Options struct {
 	// empty), or returns an error the caller sees as a 400. Nil skips routing
 	// and leaves a job without a target open to any worker.
 	Route func(target string) (string, error)
+	// Budget limits each workflow (Q8). The zero value sets no limit.
+	Budget Budget
 }
 
 func (o *Options) setDefaults() {
