@@ -41,6 +41,12 @@
 </section>
 
 <main id="app" hidden>
+  <div class="toolbar" role="group" aria-label="Kill switch" data-i18n-aria-label="killswitch.title">
+    <strong data-i18n="killswitch.title">Kill switch</strong>
+    <span id="killswitch-state" role="status">Status unavailable</span>
+    <button id="killswitch-stop" type="button" class="btn danger" hidden data-i18n="killswitch.stop">Stop queue</button>
+    <button id="killswitch-release" type="button" class="btn outlined" hidden data-i18n="killswitch.release">Release kill switch</button>
+  </div>
   <div class="toolbar">
     <button type="button" class="chip" id="lane-tab" aria-pressed="false" data-i18n="lane.tab">Sessions</button>
     <div id="filters" class="chips" role="group" aria-label="Filter by state" data-i18n-aria-label="filter.state">

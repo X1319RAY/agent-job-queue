@@ -8,7 +8,8 @@ const $ = (id) => document.getElementById(id);
 const PAGE_SIZE = 10;
 const MAX_LIST_LIMIT = 1000;
 const view = { expanded: new Set(), pages: 1, state: "", root: "", search: "", selected: "", timer: null, busy: false, me: null,
-  lanes: [], laneTab: false, laneID: "", jobs: [], byId: new Map(), agents: [], workers: [], tokens: [], worker: "*", pending: 0 };
+  lanes: [], laneTab: false, laneID: "", jobs: [], byId: new Map(), agents: [], workers: [], tokens: [], worker: "*", pending: 0,
+  killSwitch: null, changingKillSwitch: false };
 const TERMINAL = new Set(["succeeded", "dead", "cancelled"]);
 const KNOWN_AGENTS = ["agy", "claude", "codex"]; // Antigravity, Claude, Codex: the order every list uses
 const STATE = {
@@ -779,6 +780,9 @@ function copyButton(text, label) {
 // --- login -----------------------------------------------------------------
 
 function showLogin(key) {
+  view.me = null;
+  view.killSwitch = null;
+  renderKillSwitch();
   view.lanes = [];
   if (view.laneTab) showLanes(false);
   stopTimer();
@@ -800,10 +804,62 @@ function showLogin(key) {
 }
 
 function can(scope) { return !!view.me && view.me.scopes.includes(scope); }
+function canStopQueue() { return can("tokens:write") || view.me?.role === "orchestrator"; }
+
+function renderKillSwitch() {
+  const engaged = view.killSwitch?.engaged;
+  const state = engaged === true ? "killswitch.stopped" : engaged === false ? "killswitch.active" : "killswitch.unknown";
+  const status = $("killswitch-state");
+  status.textContent = t(state);
+  status.className = engaged === true ? "error" : "";
+  const stop = $("killswitch-stop");
+  const release = $("killswitch-release");
+  stop.hidden = engaged !== false || !canStopQueue();
+  release.hidden = engaged !== true || !can("tokens:write");
+  stop.disabled = release.disabled = view.busy || view.changingKillSwitch;
+}
+
+async function refreshKillSwitch(me) {
+  let state = null;
+  try {
+    state = await api("/killswitch", "GET");
+  } catch (err) {
+    if (err instanceof Unauthorized && view.me === me) throw err;
+  }
+  if (view.me === me) {
+    view.killSwitch = state;
+    renderKillSwitch();
+  }
+}
+
+async function changeKillSwitch(engaged) {
+  if (view.busy || view.changingKillSwitch || view.killSwitch?.engaged !== !engaged) return;
+  if (!(engaged ? canStopQueue() : can("tokens:write"))) return;
+  if (!confirm(t(engaged ? "killswitch.confirm_stop" : "killswitch.confirm_release"))) return;
+  const me = view.me;
+  view.changingKillSwitch = true;
+  renderKillSwitch();
+  try {
+    const state = await api("/killswitch", "POST", { engaged });
+    if (view.me === me) view.killSwitch = state;
+  } catch (err) {
+    if (view.me === me) {
+      if (err instanceof Unauthorized) handleError(err);
+      else toast(() => t("killswitch.action_error") + err.message, true);
+    }
+  } finally {
+    view.changingKillSwitch = false;
+    renderKillSwitch();
+    if (!$("app").hidden) refresh();
+  }
+}
+
 function canSubmit() { return can("jobs:create") || can("jobs:propose"); }
 
 function showApp() {
   view.me = null;
+  view.killSwitch = null;
+  renderKillSwitch();
   $("login").hidden = true;
   $("app").hidden = false;
   $("logout").hidden = false;
@@ -856,9 +912,11 @@ function loadMore() {
 }
 
 async function refresh() {
-  if (view.busy) return;
+  if (view.busy || view.changingKillSwitch) return;
   view.busy = true;
+  renderKillSwitch();
   const q = jobListQuery();
+  let killSwitch;
   try {
     if (!view.me) {
       view.me = await api("/whoami");
@@ -868,8 +926,11 @@ async function refresh() {
       $("new-job").hidden = !canSubmit();
       $("approval-note").hidden = can("jobs:create");
     }
+    const me = view.me;
+    killSwitch = refreshKillSwitch(me);
     const [jobs, agents, pending, workers, lanes] = await Promise.all([
-      api("/jobs?" + q), api("/agents"), api("/jobs?state=awaiting_approval&limit=1000"), api("/workers"), api("/sessions")]);
+      api("/jobs?" + q), api("/agents"), api("/jobs?state=awaiting_approval&limit=1000"), api("/workers"), api("/sessions"), killSwitch]);
+    if (view.me !== me) return;
     // Snapshot after the requests so scrolling while they were pending is kept.
     const page = document.scrollingElement;
     const pageTop = page.scrollTop;
@@ -893,7 +954,9 @@ async function refresh() {
   } catch (err) {
     handleError(err);
   } finally {
+    await killSwitch?.catch(() => {});
     view.busy = false;
+    renderKillSwitch();
   }
   if (jobListQuery() !== q) return refresh();
   scheduleTimer();
@@ -1581,6 +1644,7 @@ function changeLanguage(lang) {
     if (node.renderMessage) node.textContent = node.renderMessage();
   }
   if (!$("app").hidden) {
+    renderKillSwitch();
     renderWorkers();
     renderWorkerFilter();
     renderAgents(view.agents);
@@ -1624,6 +1688,8 @@ document.addEventListener("DOMContentLoaded", () => {
   $("search").addEventListener("input", (e) => { changeLocalFilter("search", e.target.value); });
   $("root-clear").addEventListener("click", () => setRoot(""));
   $("refresh").addEventListener("click", refresh);
+  $("killswitch-stop").addEventListener("click", () => changeKillSwitch(true));
+  $("killswitch-release").addEventListener("click", () => changeKillSwitch(false));
   $("more").addEventListener("click", loadMore);
   $("help-btn").addEventListener("click", () => $("help").toggleAttribute("hidden"));
   $("auto").addEventListener("change", scheduleTimer);

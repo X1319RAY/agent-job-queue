@@ -105,6 +105,7 @@ ajq server --db /var/lib/ajq/ajq.db --tokens /etc/ajq/tokens.json --listen 100.x
 ### キルスイッチ
 
 ジョブが暴走したときに、キュー全体を止めます。オーケストレーターと持ち主(`tokens:write`)が入れられ、解除は持ち主だけです。
+ブラウザ UI の上部で状態を確認できます。操作できるトークンには、状態に応じて「キューを止める」または「キルスイッチを解除する」が表示されます。
 
 ```bash
 ajq killswitch status  # 状態を確認
