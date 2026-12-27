@@ -105,3 +105,21 @@ func TestAgyAllowCommands(t *testing.T) {
 		}
 	}
 }
+
+func TestAgyReviewOutput(t *testing.T) {
+	a := NewAgy(nil)
+	r := Run{Job: store.Job{OutputSchema: json.RawMessage(store.ReviewOutputSchema)}}
+	stdout := []byte(`{"status":"SUCCESS","conversation_id":"conv","response":"","json_schema":` +
+		store.ReviewOutputSchema + `,"denied_actions":[{"action":"read_file","display_name":"ReadFile"}]}`)
+	got := a.Parse(r, 0, stdout, nil, nil)
+	if got.OK || got.ErrorClass != "agent_error" || got.SessionID != "conv" || !strings.Contains(got.Message, "read_file") {
+		t.Fatalf("missing tool denial: %+v", got)
+	}
+
+	const answer = `{"verdict":"approved","severity":"none","issues":[]}`
+	stdout = []byte(`{"status":"SUCCESS","conversation_id":"conv","response":"{\"verdict\":\"approved\",\"severity\":\"none\",\"issues\":[]}","denied_actions":[{"action":"read_file"}]}`)
+	got = a.Parse(r, 0, stdout, nil, nil)
+	if !got.OK || got.Text != answer {
+		t.Fatalf("review answer was lost: %+v", got)
+	}
+}

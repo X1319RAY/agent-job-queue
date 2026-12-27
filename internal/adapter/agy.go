@@ -110,11 +110,14 @@ var agyLimits = compilePatterns(nil)
 
 func (a *Agy) Parse(r Run, exit int, stdout, stderr, _ []byte) Result {
 	var v struct {
-		ID       string `json:"conversation_id"`
-		Status   string
-		Response string
-		Error    string
-		Usage    map[string]any
+		ID            string `json:"conversation_id"`
+		Status        string
+		Response      string
+		Error         string
+		Usage         map[string]any
+		DeniedActions []struct {
+			Action string `json:"action"`
+		} `json:"denied_actions"`
 	}
 	err := json.Unmarshal(stdout, &v)
 	out := Result{SessionID: v.ID, Text: v.Response, Details: map[string]any{"usage": v.Usage}}
@@ -126,6 +129,15 @@ func (a *Agy) Parse(r Run, exit int, stdout, stderr, _ []byte) Result {
 		return Result{ErrorClass: "bad_output", Message: "invalid agy JSON or missing status"}
 	// UNVERIFIED: SUCCESS on agy 1.6.4 with Gemini Helium.
 	case strings.EqualFold(v.Status, "SUCCESS") && v.Error == "":
+		// json_schema can echo the requested schema even when no answer was produced.
+		if len(v.DeniedActions) > 0 && strings.TrimSpace(v.Response) == "" {
+			out.ErrorClass = "agent_error"
+			out.Message = "agy produced no response after a tool permission denial"
+			if action := v.DeniedActions[0].Action; action != "" {
+				out.Message += ": " + action
+			}
+			break
+		}
 		out.OK = true
 		return out
 	default:
