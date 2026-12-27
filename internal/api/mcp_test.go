@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestMCP(t *testing.T) {
@@ -188,7 +189,8 @@ func TestAgentReasonVisibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err = db.Exec("INSERT INTO agent_status(agent,paused_until,reason,consecutive_limits,updated_at) VALUES('claude',123,'PRIVATE',1,1)"); err != nil {
+	pausedUntil := time.Now().Add(time.Hour).UnixMilli()
+	if _, err = db.Exec("INSERT INTO agent_status(agent,paused_until,reason,consecutive_limits,updated_at) VALUES('claude',?,'PRIVATE',1,1)", pausedUntil); err != nil {
 		t.Fatal(err)
 	}
 	for tok, want := range map[string]bool{tokMuse: false, tokReed: true} {
