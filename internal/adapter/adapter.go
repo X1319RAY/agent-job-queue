@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/X1319RAY/agent-job-queue/internal/store"
 )
@@ -35,7 +36,8 @@ type Command struct {
 type Result struct {
 	Model      string // reported by the CLI, if available
 	OK         bool
-	ErrorClass string // set when !OK
+	ErrorClass string        // set when !OK
+	RetryAfter time.Duration // optional delay for rate_limited
 	Message    string
 	SessionID  string
 	Text       string         // the agent's final message

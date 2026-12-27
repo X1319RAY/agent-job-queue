@@ -214,6 +214,9 @@ func fakeCodex(args []string) int {
 		}
 	}
 	switch os.Getenv("FAKE_CODEX") {
+	case "rate_limit_reset":
+		fmt.Fprintf(os.Stderr, "Usage limit reached. Try again at %s.\n", os.Getenv("FAKE_RESULT_TEXT"))
+		return 1
 	case "ok":
 		writeArtifacts()
 		_ = os.WriteFile(out, []byte("done"), 0o644)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/X1319RAY/agent-job-queue/internal/store"
 )
@@ -153,8 +154,45 @@ func (c *Codex) Parse(r Run, exitCode int, stdout, stderr, outputFile []byte) Re
 		out.ErrorClass = store.ErrClassSessionNotFound
 	} else if limited {
 		out.ErrorClass = store.ErrClassRateLimited
+		now := time.Now()
+		out.RetryAfter = parseResetTime(msg, now)
+		if out.RetryAfter == 0 {
+			out.RetryAfter = parseResetTime(string(stderr), now)
+		}
 	}
 	return out
+}
+
+// UNVERIFIED: U2, Codex can report "try again at 7:40 PM" in a usage-limit
+// error. Interpret the displayed clock time in the worker's local zone.
+var codexResetTime = regexp.MustCompile(`(?i)\btry again at (0?[1-9]|1[0-2]):([0-5][0-9]) (AM|PM)\b`)
+
+func parseResetTime(message string, now time.Time) time.Duration {
+	match := codexResetTime.FindStringSubmatch(message)
+	if match == nil {
+		return 0
+	}
+	clock, err := time.Parse("3:04 PM", match[1]+":"+match[2]+" "+strings.ToUpper(match[3]))
+	if err != nil {
+		return 0
+	}
+	year, month, day := now.Date()
+	hour, minute := clock.Hour(), clock.Minute()
+	reset := time.Date(year, month, day, hour, minute, 0, 0, now.Location())
+	if reset.Hour() != hour || reset.Minute() != minute {
+		return 0
+	}
+	if reset.Before(now) {
+		reset = time.Date(year, month, day+1, hour, minute, 0, 0, now.Location())
+		if reset.Hour() != hour || reset.Minute() != minute {
+			return 0
+		}
+	}
+	delay := reset.Sub(now)
+	if delay <= 0 || delay > 24*time.Hour {
+		return 0
+	}
+	return delay
 }
 
 func eventMessage(ev map[string]any) string {

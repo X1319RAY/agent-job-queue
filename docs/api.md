@@ -180,6 +180,7 @@ CLI 例は `ajq job events --all --after 42 --type created,approved,cancelled --
 ```json
 {"attempt": 1, "error_class": "nonzero_exit", "error_message": "...", "retry_after_seconds": 0, "result": {}}
 ```
+`rate_limited` の休止時間は、サーバーのバックオフと、ワーカーが任意で送る `retry_after_seconds` のうち長い方です。
 `error_class` の一覧は [design.md](design.md#エラーの分類error_class)。
 
 ### `POST /jobs/{id}/approve`、`POST /jobs/{id}/cancel`

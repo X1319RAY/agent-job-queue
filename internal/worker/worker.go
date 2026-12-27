@@ -213,6 +213,7 @@ func (w *Worker) claim(ctx context.Context, perms []string) (*store.Job, error) 
 // failure is reported with error_class; result may carry partial output.
 type failure struct {
 	class, msg string
+	retryAfter time.Duration
 	result     map[string]any
 	session    string
 }
@@ -235,6 +236,9 @@ func (w *Worker) runJob(ctx context.Context, j store.Job) {
 	if f != nil {
 		log.Warn("attempt failed", "class", f.class, "msg", f.msg)
 		body := map[string]any{"attempt": j.Attempt, "error_class": f.class, "error_message": truncate(f.msg, 4000)}
+		if f.retryAfter > 0 {
+			body["retry_after_seconds"] = (f.retryAfter + time.Second - 1) / time.Second
+		}
 		if f.result != nil {
 			body["result"] = f.result
 		}
@@ -572,7 +576,7 @@ func (w *Worker) evaluate(ctx, timeoutCtx context.Context, j store.Job, ad adapt
 		result["model"], result["model_source"] = j.ResolvedModel, "resolved"
 	}
 	if !res.OK {
-		return nil, &failure{class: res.ErrorClass, msg: res.Message, result: result, session: res.SessionID}, false
+		return nil, &failure{class: res.ErrorClass, msg: res.Message, retryAfter: res.RetryAfter, result: result, session: res.SessionID}, false
 	}
 
 	// Deliverables are checked by the worker, not taken on the agent's word.

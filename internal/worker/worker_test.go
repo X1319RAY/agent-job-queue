@@ -292,6 +292,29 @@ func TestRateLimitPausesAgent(t *testing.T) {
 	}
 }
 
+func TestCodexRateLimitPausesUntilReset(t *testing.T) {
+	e := setupWorker(t, true)
+	reset := time.Now().Add(2 * time.Hour).Truncate(time.Minute)
+	t.Setenv("FAKE_CODEX", "rate_limit_reset")
+	t.Setenv("FAKE_RESULT_TEXT", reset.Format("3:04 PM"))
+	j := e.create(t, func(n *store.NewJob) { n.Agent = "codex" })
+	e.runOnce(t)
+	got := e.get(t, j.ID)
+	if got.ErrorClass != store.ErrClassRateLimited || got.State != store.StateQueued {
+		t.Fatalf("state=%s class=%s", got.State, got.ErrorClass)
+	}
+	agents, err := e.st.Agents(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(agents) != 1 || agents[0].PausedUntil == nil {
+		t.Fatalf("agent not paused: %+v", agents)
+	}
+	if delta := agents[0].PausedUntil.Sub(reset); delta < -time.Second || delta > 5*time.Second {
+		t.Fatalf("paused until %v, want approximately %v", agents[0].PausedUntil, reset)
+	}
+}
+
 func TestCodexTurnFailed(t *testing.T) {
 	e := setup(t)
 	t.Setenv("FAKE_CODEX", "turn_failed")
