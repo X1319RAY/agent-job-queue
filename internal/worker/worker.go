@@ -309,6 +309,16 @@ func (w *Worker) execute(ctx context.Context, j store.Job, attemptDir, finalDir,
 	}
 	run := adapter.Run{Job: j, Prompt: prompt, SessionID: sessionID, ArtifactDir: artDir,
 		OutputFile: filepath.Join(logDir, "last_message.txt")}
+	if j.Agent == "agy" && j.Kind == store.KindReview && j.Permission == store.PermReadOnly {
+		// The workflow sets ParentID to the produce or fix job under review.
+		// Build the path locally, independent of the prompt and result JSON.
+		if id, err := uuid.Parse(j.ParentID); err == nil && id.String() == j.ParentID {
+			run.ReviewArtifactDir, err = filepath.Abs(filepath.Join(w.cfg.ArtifactsDir, j.ParentID, "final"))
+			if err != nil {
+				return nil, &failure{class: "internal", msg: err.Error()}, false
+			}
+		}
+	}
 	if len(j.OutputSchema) > 0 {
 		run.SchemaFile = filepath.Join(logDir, "output_schema.json")
 		if err := os.WriteFile(run.SchemaFile, j.OutputSchema, 0o600); err != nil {

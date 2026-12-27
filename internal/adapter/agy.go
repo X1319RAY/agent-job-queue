@@ -65,11 +65,13 @@ func (a *Agy) Build(r Run) (Command, error) {
 	deny := []string{"mcp(*)", "execute_url(*)", "download_url(*)"}
 	switch {
 	case r.Job.Permission != store.PermWorkspaceWrite:
-		// UNVERIFIED: agy must match this recursive glob against resolved paths
-		// and reject traversal and symlink targets outside the working directory.
-		dir := filepath.ToSlash(filepath.Clean(r.Job.Workdir))
-		if filepath.IsAbs(r.Job.Workdir) && !strings.ContainsAny(dir, "*?[]{}()!\\") {
-			allow = append(allow, "read_file("+filepath.ToSlash(filepath.Join(r.Job.Workdir, "**"))+")")
+		// UNVERIFIED: agy must match these recursive globs against resolved paths
+		// and reject traversal and symlink targets outside the allowed directories.
+		for _, path := range []string{r.Job.Workdir, r.ReviewArtifactDir} {
+			dir := filepath.ToSlash(filepath.Clean(path))
+			if filepath.IsAbs(path) && !strings.ContainsAny(dir, "*?[]{}()!\\") {
+				allow = append(allow, "read_file("+filepath.ToSlash(filepath.Join(path, "**"))+")")
+			}
 		}
 		deny = append(deny, "command(*)", "write_file(*)")
 	case a.AllowCommands:

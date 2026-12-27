@@ -14,12 +14,13 @@ import (
 
 // Run is everything an adapter needs to build one invocation.
 type Run struct {
-	Job         store.Job
-	Prompt      string // final prompt text, prepared by the worker
-	SessionID   string // claude: pre-generated id for new sessions; any: session to resume
-	ArtifactDir string // writable directory for deliverables; empty for read-only jobs
-	OutputFile  string // file the CLI writes its last message to (codex -o)
-	SchemaFile  string // JSON Schema file for structured output, if the job has one
+	Job               store.Job
+	Prompt            string // final prompt text, prepared by the worker
+	SessionID         string // claude: pre-generated id for new sessions; any: session to resume
+	ArtifactDir       string // writable directory for deliverables; empty for read-only jobs
+	ReviewArtifactDir string // read-only directory for the review subject's published artifacts
+	OutputFile        string // file the CLI writes its last message to (codex -o)
+	SchemaFile        string // JSON Schema file for structured output, if the job has one
 }
 
 // Command is a process to start. Args[0] is the program.

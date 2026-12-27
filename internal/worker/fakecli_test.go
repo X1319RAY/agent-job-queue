@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -26,7 +27,7 @@ type fakeAdapter struct{ adapter.Adapter }
 
 func (a fakeAdapter) Build(r adapter.Run) (adapter.Command, error) {
 	cmd, err := a.Adapter.Build(r)
-	for _, k := range []string{"AJQ_FAKE_CLI", "FAKE_CHECK_ENV", "FAKE_ARGS_FILE", "FAKE_PID_FILE", "FAKE_ARTIFACTS", "FAKE_CLAUDE", "FAKE_CODEX", "FAKE_WORKDIR_WRITES", "FAKE_RESULT_TEXT"} {
+	for _, k := range []string{"AJQ_FAKE_CLI", "FAKE_CHECK_ENV", "FAKE_ARGS_FILE", "FAKE_PID_FILE", "FAKE_ARTIFACTS", "FAKE_CLAUDE", "FAKE_CODEX", "FAKE_AGY_REVIEW_DIR", "FAKE_WORKDIR_WRITES", "FAKE_RESULT_TEXT"} {
 		cmd.Env = append(cmd.Env, k+"="+os.Getenv(k))
 	}
 	cmd.Env = append(cmd.Env, "FAKE_DIR="+r.ArtifactDir)
@@ -65,6 +66,24 @@ func TestFakeCLI(t *testing.T) {
 		}
 		if os.Getenv("GEMINI_FORCE_FILE_STORAGE") != "true" || flagValue(args, "--mode") != "" {
 			os.Exit(1)
+		}
+		if dir := os.Getenv("FAKE_AGY_REVIEW_DIR"); dir != "" {
+			var settings struct {
+				Permissions struct{ Allow []string }
+			}
+			rule := "read_file(" + filepath.ToSlash(filepath.Join(dir, "**")) + ")"
+			if err := json.Unmarshal([]byte(flagValue(args, "--settings")), &settings); err != nil {
+				os.Exit(1)
+			}
+			if !slices.Contains(settings.Permissions.Allow, rule) {
+				fmt.Println(`{"status":"success","denied_actions":[{"action":"read_file"}]}`)
+				os.Exit(0)
+			}
+			if _, err := os.ReadFile(filepath.Join(dir, "report.md")); err != nil {
+				os.Exit(1)
+			}
+			fmt.Println(`{"status":"success","conversation_id":"conv","response":"{\"verdict\":\"approved\",\"severity\":\"none\",\"issues\":[]}" }`)
+			os.Exit(0)
 		}
 		fmt.Println(`{"status":"success","conversation_id":"conv","response":"ok"}`)
 		os.Exit(0)

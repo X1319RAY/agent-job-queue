@@ -1,8 +1,10 @@
 package worker
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/X1319RAY/agent-job-queue/internal/adapter"
@@ -29,5 +31,44 @@ func TestAgy(t *testing.T) {
 	e.runOnce(t)
 	if got := e.get(t, j.ID); got.State != store.StateSucceeded || got.AgentSessionID != "conv" {
 		t.Fatal(got.State, got.ErrorClass)
+	}
+}
+
+func TestAgyReviewReadsSubjectArtifacts(t *testing.T) {
+	e := setupWorker(t, true)
+	e.w.cfg.Adapters["agy"] = fakeAdapter{adapter.NewAgy(fakeCommand("agy"))}
+	e.w.agents = append(e.w.agents, "agy")
+	t.Setenv("FAKE_CLAUDE", "ok")
+	t.Setenv("FAKE_ARTIFACTS", "report.md")
+	root := e.create(t, func(n *store.NewJob) {
+		n.AutoReview = nil
+		n.ReviewAgent = "agy"
+	})
+
+	subjectDir := filepath.Join(e.artDir, root.ID, "final")
+	t.Setenv("FAKE_AGY_REVIEW_DIR", subjectDir)
+	e.runOnce(t)
+	e.runOnce(t)
+
+	args := e.lastArgs(t)
+	var settings struct {
+		Permissions struct{ Allow, Deny []string }
+	}
+	if err := json.Unmarshal([]byte(flagValue(args, "--settings")), &settings); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"read_file(" + filepath.ToSlash(filepath.Join(e.workdir, "**")) + ")",
+		"read_file(" + filepath.ToSlash(filepath.Join(subjectDir, "**")) + ")",
+	}
+	if !slices.Equal(settings.Permissions.Allow, want) {
+		t.Fatalf("allow = %v, want %v", settings.Permissions.Allow, want)
+	}
+	if slices.Contains(args, "--add-dir") || !slices.Contains(settings.Permissions.Deny, "write_file(*)") ||
+		!slices.Contains(settings.Permissions.Deny, "command(*)") {
+		t.Fatalf("expected a read-only review: %v", args)
+	}
+	if got := e.get(t, root.ID).ReviewStatus; got != store.ReviewApproved {
+		t.Fatalf("review status = %s", got)
 	}
 }
