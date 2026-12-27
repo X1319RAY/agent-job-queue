@@ -165,11 +165,6 @@ func (s *Store) CreateFor(ctx context.Context, nj NewJob, p auth.Principal, requ
 		requireApproval = true
 	}
 	if slices.Contains(nj.Ops, OpPush) {
-		// The owner cannot approve their own job and only the owner approves a push,
-		// so an owner's push job could never be approved.
-		if p.Has(auth.ScopeTokensWrite) {
-			return Job{}, false, validationErr("the owner cannot queue a push job; push directly instead")
-		}
 		// A push job always waits for the owner and is never reviewed by another run.
 		nj.AutoReview = new(bool)
 		requireApproval = true

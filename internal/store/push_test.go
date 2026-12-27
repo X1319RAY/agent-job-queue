@@ -69,19 +69,6 @@ func TestPushJobAlwaysWaitsForTheOwner(t *testing.T) {
 	}
 }
 
-func TestOwnerCannotQueuePushJob(t *testing.T) {
-	s, _, _ := newTestStore(t)
-	owner := auth.Principal{Name: "reed", Scopes: map[string]bool{auth.ScopeCreate: true, auth.ScopeTokensWrite: true}}
-	_, _, err := s.CreateFor(context.Background(), pushJob("owner-push"), owner, false)
-	if !errors.Is(err, ErrValidation) {
-		t.Fatalf("owner push job: err = %v, want validation", err)
-	}
-	// Other jobs from the owner are unaffected.
-	if _, _, err := s.CreateFor(context.Background(), produceJob("owner-plain"), owner, false); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestMCPCannotMarkPush(t *testing.T) {
 	s, _, _ := newTestStore(t)
 	ext := auth.Principal{Name: "ext", MCP: true, MaxPending: 5, Scopes: map[string]bool{auth.ScopePropose: true}}
