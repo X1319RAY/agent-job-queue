@@ -161,3 +161,50 @@ test("kill switch shows the last operator and localized time when available", ()
   assert.equal(details.hidden, true);
   assert.equal(details.textContent, "");
 });
+
+test("stop and release during a list refresh trigger one follow-up refresh", async () => {
+  for (const engaged of [true, false]) {
+    const { context } = setup({ scopes: ["tokens:write"] });
+    context.URLSearchParams = URLSearchParams;
+    context.before = { engaged: !engaged };
+    const renderedStates = [];
+    context.recordJobs = jobs => renderedStates.push(jobs[0].state);
+    let finishList;
+    let listReads = 0;
+    let scheduled = 0;
+    let state = context.before;
+    context.scheduleTimer = () => { scheduled++; };
+    const oldJobs = { jobs: [{ id: "job", state: "running" }] };
+    const newJobs = { jobs: [{ id: "job", state: "queued" }] };
+    context.api = async (path, method, body) => {
+      if (path === "/killswitch") {
+        if (method === "POST") state = { engaged: body.engaged };
+        return state;
+      }
+      if (path.startsWith("/jobs?limit=")) {
+        listReads++;
+        if (listReads === 1) return new Promise(resolve => { finishList = () => resolve(oldJobs); });
+        return newJobs;
+      }
+      return {};
+    };
+    vm.runInContext(`
+      view.killSwitch = before;
+      renderWorkers = renderWorkerFilter = renderAgents = renderPending = setStatus = () => {};
+      renderJobs = () => recordJobs(view.jobs);
+      handleError = err => { throw err; };
+    `, context);
+
+    const firstRefresh = context.refresh();
+    await context.changeKillSwitch(engaged);
+    await context.refresh();
+    assert.equal(listReads, 1);
+    assert.equal(scheduled, 0);
+
+    finishList();
+    await firstRefresh;
+    assert.equal(listReads, 2);
+    assert.deepEqual(renderedStates, ["running", "queued"]);
+    assert.equal(scheduled, 1);
+  }
+});

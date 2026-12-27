@@ -9,7 +9,7 @@ const PAGE_SIZE = 10;
 const MAX_LIST_LIMIT = 1000;
 const view = { expanded: new Set(), pages: 1, state: "", root: "", search: "", selected: "", timer: null, busy: false, me: null,
   lanes: [], laneTab: false, laneID: "", jobs: [], byId: new Map(), agents: [], workers: [], tokens: [], worker: "*", pending: 0,
-  killSwitch: null, changingKillSwitch: false, killSwitchRevision: 0 };
+  refreshPending: false, killSwitch: null, changingKillSwitch: false, killSwitchRevision: 0 };
 const TERMINAL = new Set(["succeeded", "dead", "cancelled"]);
 const KNOWN_AGENTS = ["agy", "claude", "codex"]; // Antigravity, Claude, Codex: the order every list uses
 const STATE = {
@@ -924,8 +924,12 @@ function loadMore() {
 }
 
 async function refresh() {
-  if (view.busy || view.changingKillSwitch) return;
+  if (view.busy || view.changingKillSwitch) {
+    view.refreshPending = true;
+    return;
+  }
   view.busy = true;
+  view.refreshPending = false;
   const q = jobListQuery();
   let killSwitch;
   try {
@@ -968,7 +972,7 @@ async function refresh() {
     await killSwitch?.catch(() => {});
     view.busy = false;
   }
-  if (jobListQuery() !== q) return refresh();
+  if (!$("app").hidden && (view.refreshPending || jobListQuery() !== q)) return refresh();
   scheduleTimer();
 }
 
