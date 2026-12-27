@@ -162,8 +162,10 @@ type claudeResult struct {
 	NumTurns     int                        `json:"num_turns"`
 	DurationMS   int64                      `json:"duration_ms"`
 	TotalCostUSD *float64                   `json:"total_cost_usd"`
-	// UNVERIFIED (U-PD): the shape of each entry (tool_name, tool_use_id,
-	// tool_input). Only the count and tool_name are relied on.
+	// UNVERIFIED (U-PD): availability of api_error_status in the deployed
+	// Claude CLI JSON output. The Agent SDK documents it for terminal API errors.
+	APIErrorStatus int `json:"api_error_status"`
+	// Refused tool calls are history, independent of the terminal error.
 	PermissionDenials []any `json:"permission_denials"`
 }
 
@@ -176,6 +178,7 @@ func parseClaudeJSON(stdout []byte) (claudeResult, bool) {
 	}
 	lines := strings.Split(strings.TrimSpace(string(stdout)), "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
+		var r claudeResult
 		if err := json.Unmarshal([]byte(lines[i]), &r); err == nil && r.Type == "result" {
 			return r, true
 		}
@@ -229,25 +232,9 @@ func (c *Claude) Parse(r Run, exitCode int, stdout, stderr, _ []byte) Result {
 		out.ErrorClass = store.ErrClassSessionNotFound
 	case limited:
 		out.ErrorClass = store.ErrClassRateLimited
-	case len(res.PermissionDenials) > 0:
-		// A failed run that was refused tools: retrying is refused again.
+	case ok && res.Type == "result" && res.Subtype == "success" && res.IsError && res.APIErrorStatus == 403:
 		out.ErrorClass = store.ErrClassPermissionDenied
-		out.Message = "the CLI refused tools: " + strings.Join(deniedTools(res.PermissionDenials), ", ") + " | " + out.Message
-	}
-	return out
-}
-
-// deniedTools lists the tool_name of each permission denial, or "?" when an
-// entry has none.
-func deniedTools(denials []any) []string {
-	out := make([]string, len(denials))
-	for i, d := range denials {
-		out[i] = "?"
-		if m, ok := d.(map[string]any); ok {
-			if name, ok := m["tool_name"].(string); ok && name != "" {
-				out[i] = name
-			}
-		}
+		out.Message = "Claude API permission denied (HTTP 403) | " + out.Message
 	}
 	return out
 }

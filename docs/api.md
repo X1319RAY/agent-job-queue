@@ -319,7 +319,7 @@ Discord / Slack の Webhook 通知の設定([ADR-0018](adr/0018-webhook-notifica
 | `budget_exceeded` | ワークフローの予算を使い切り、キューがジョブを止めた(ルートジョブ。[設計](design.md#予算とキルスイッチ)) | `limit`(`runtime`・`claims`・`same_cause`)、`used`、`max`(実行時間は秒)、`agent`、`same_cause` では `error_class` |
 
 `detail` に自由文は入らない。同じジョブ・同じ理由で開いている上申があれば、新しくは作らない。
-エラーの種類には `permission_denied`(CLI がツールを拒否した。再試行しない)と `budget_exceeded` も入る。
+エラーの種類には `permission_denied`(Claude の実行が API の権限エラーで終了した。再試行しない)と `budget_exceeded` も入る。
 
 ### `POST /escalations/{id}/resolve`(オーケストレーターと持ち主)
 

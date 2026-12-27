@@ -105,8 +105,7 @@ func TestInstructionFileChangeFailsOnlyTheJob(t *testing.T) {
 	}
 }
 
-// A run whose tools the CLI refused stops in one attempt: retrying the same
-// prompt with the same permissions is refused again.
+// A terminal API permission error stops in one attempt.
 func TestPermissionDeniedStopsInOneAttempt(t *testing.T) {
 	e := setup(t)
 	t.Setenv("FAKE_CLAUDE", "permission_denied")
@@ -114,6 +113,17 @@ func TestPermissionDeniedStopsInOneAttempt(t *testing.T) {
 	e.runOnce(t)
 	got := e.get(t, j.ID)
 	if got.State != store.StateDead || got.ErrorClass != store.ErrClassPermissionDenied || got.Attempt != 1 {
+		t.Fatalf("state=%s class=%s attempt=%d msg=%s", got.State, got.ErrorClass, got.Attempt, got.ErrorMessage)
+	}
+}
+
+func TestMaxTurnsWithPermissionDenialQueuesRetry(t *testing.T) {
+	e := setup(t)
+	t.Setenv("FAKE_CLAUDE", "max_turns_with_denial")
+	j := e.create(t, func(n *store.NewJob) { n.MaxAttempts = 3 })
+	e.runOnce(t)
+	got := e.get(t, j.ID)
+	if got.State != store.StateQueued || got.ErrorClass != "nonzero_exit" || got.Attempt != 1 {
 		t.Fatalf("state=%s class=%s attempt=%d msg=%s", got.State, got.ErrorClass, got.Attempt, got.ErrorMessage)
 	}
 }

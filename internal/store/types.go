@@ -92,9 +92,8 @@ const (
 	// changing any file it could commit. It is never retried, so the
 	// orchestrator or the user looks at it (an escalation is raised).
 	ErrClassNothingToCommit = "nothing_to_commit"
-	// ErrClassPermissionDenied means the CLI refused tools the job needed
-	// (Claude's permission_denials). The same prompt with the same
-	// permissions is refused again, so it is never retried.
+	// ErrClassPermissionDenied means the run ended with an explicit
+	// permission error. It is never retried.
 	ErrClassPermissionDenied = "permission_denied"
 )
 

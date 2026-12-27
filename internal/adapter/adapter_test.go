@@ -144,25 +144,39 @@ func TestClaudeParse(t *testing.T) {
 	}
 }
 
-// A failed run with tools the CLI refused is classified permission_denied; a
-// successful run keeps the refusals in the details only.
+// Tool refusals are diagnostic history. Only a terminal permission error
+// should suppress retries.
 func TestClaudeParsePermissionDenials(t *testing.T) {
 	c := NewClaude(ClaudeConfig{})
 	r := Run{Job: job(store.PermReadOnly, store.ModeNew)}
 	denials := `"permission_denials":[{"tool_name":"Bash","tool_use_id":"t1","tool_input":{"command":"git push"}}]`
-	failed := c.Parse(r, 0, []byte(`{"type":"result","subtype":"success","is_error":true,"result":"I could not run git push","session_id":"s1",`+denials+`}`), nil, nil)
-	if failed.OK || failed.ErrorClass != store.ErrClassPermissionDenied || !strings.Contains(failed.Message, "Bash") {
+	failed := c.Parse(r, 0, []byte(`{"type":"result","subtype":"success","is_error":true,"api_error_status":403,"result":"API access forbidden","session_id":"s1",`+denials+`}`), nil, nil)
+	if failed.OK || failed.ErrorClass != store.ErrClassPermissionDenied || !strings.Contains(failed.Message, "403") {
 		t.Fatalf("failed with denials: %+v", failed)
 	}
 	if d, ok := failed.Details["permission_denials"].([]any); !ok || len(d) != 1 {
 		t.Fatalf("details: %+v", failed.Details)
 	}
 	exit := c.Parse(r, 1, []byte(`{"type":"result","is_error":true,"result":"x",`+denials+`}`), []byte("boom"), nil)
-	if exit.OK || exit.ErrorClass != store.ErrClassPermissionDenied {
+	if exit.OK || exit.ErrorClass != "nonzero_exit" {
 		t.Fatalf("nonzero exit with denials: %+v", exit)
 	}
+	for _, subtype := range []string{"success", "error_max_turns", "error_during_execution"} {
+		failed := c.Parse(r, 0, []byte(`{"type":"result","subtype":"`+subtype+`","is_error":true,"result":"Permission denied",`+denials+`}`), nil, nil)
+		if failed.OK || failed.ErrorClass != "agent_error" || failed.Details["permission_denials"] == nil {
+			t.Errorf("%s with denials: %+v", subtype, failed)
+		}
+	}
+
+	// Only the final result can report the terminal API status.
+	stream := c.Parse(r, 1, []byte(`{"type":"result","subtype":"success","is_error":true}
+{"type":"system","api_error_status":403}`), nil, nil)
+	if stream.ErrorClass != "nonzero_exit" {
+		t.Fatalf("403 outside final result: %+v", stream)
+	}
+
 	// A usage limit wins: the run stopped because of the limit.
-	limit := c.Parse(r, 1, []byte(`{"type":"result","is_error":true,"result":"x",`+denials+`}`), []byte("Claude AI usage limit reached|1766300000"), nil)
+	limit := c.Parse(r, 1, []byte(`{"type":"result","subtype":"success","is_error":true,"api_error_status":403,"result":"x",`+denials+`}`), []byte("Claude AI usage limit reached|1766300000"), nil)
 	if limit.ErrorClass != store.ErrClassRateLimited {
 		t.Fatalf("rate limit with denials: %+v", limit)
 	}
